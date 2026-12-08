@@ -49,4 +49,24 @@ describe("getBatchSummaryPage", () => {
 			},
 		]);
 	});
+
+	it("keeps sub-gram precision in a batch average", async () => {
+		db.biomassLog.groupBy.mockImplementation(async (args: { skip?: number }) =>
+			args.skip === undefined
+				? [{ batchLabel: "Data sheet Sampling 1" }]
+				: [
+						{
+							batchLabel: "Data sheet Sampling 1",
+							_count: { _all: 1 },
+							_sum: { sampleCount: 30, sampleWeightKg: 0.095 },
+							_max: { recordedAt: new Date("2026-08-22T01:00:00.000Z") },
+						},
+					],
+		);
+
+		const page = await getBatchSummaryPage({ pondId: "pond-1", page: 1, pageSize: 10 });
+
+		expect(page.rows[0]?.avgWeightKg).toBeCloseTo(0.003167, 6);
+		expect((page.rows[0]?.avgWeightKg ?? 0) * 1000).toBeCloseTo(3.167, 3);
+	});
 });

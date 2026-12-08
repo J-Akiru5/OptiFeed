@@ -20,7 +20,11 @@ a mix of the manual average and the precision total.
 | Average weight | 3.100 g | **3.167 g** |
 | Average length | 7.87 cm | **7.96 cm** |
 | Fish rows | 30 (Precision sheet) | **30 (Manual sheet)** |
-| Batch label | Data sheet Sampling 1 | Data sheet Sampling 1 (group swap) |
+| Batch label | Data sheet Sampling 1 | **Data sheet Sampling 1** |
+
+The temporary `(group swap)` suffix was removed by the later
+`scripts/normalize-biomass-samples.ts` pass, which also checks all eight
+sampling logs against the workbook. See `docs/biomass-sample-normalization.md`.
 
 No `BiomassLog` is deleted and no other sampling date is touched. The previous
 values and all 30 previous fish rows are stored in a `DeviceStateEvent` audit

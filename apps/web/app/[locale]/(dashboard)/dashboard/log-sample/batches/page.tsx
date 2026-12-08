@@ -32,6 +32,11 @@ export const revalidate = 0;
 
 const BASE_PATH = "/dashboard/log-sample/batches";
 
+/** Sampling sheets are in grams; show them in grams so 95 g never reads 0.10 kg. */
+function formatSampleWeight(kg: number): string {
+	return `${(kg * 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} g`;
+}
+
 interface BatchLogsPageProps {
 	searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
@@ -226,10 +231,10 @@ export default async function BatchLogsPage({ searchParams }: BatchLogsPageProps
 													{(entry.avgWeightKg * 1000).toFixed(1)} g
 												</DashboardTd>
 												<DashboardTd className="text-right">
-													{entry.sampleLengthCm.toFixed(1)} cm
+													{entry.sampleLengthCm.toFixed(2)} cm
 												</DashboardTd>
 												<DashboardTd className="text-right">
-													{entry.sampleWeightKg.toFixed(2)} kg
+													{formatSampleWeight(entry.sampleWeightKg)}
 												</DashboardTd>
 												<DashboardTd className="text-right text-xs uppercase tracking-wide text-gray-600 dark:text-gray-400">
 													{entry.source
@@ -320,10 +325,10 @@ export default async function BatchLogsPage({ searchParams }: BatchLogsPageProps
 												{(entry.avgWeightKg * 1000).toFixed(1)} g
 											</DashboardCardRow>
 											<DashboardCardRow label={t("batchEntryLength")}>
-												{entry.sampleLengthCm.toFixed(1)} cm
+												{entry.sampleLengthCm.toFixed(2)} cm
 											</DashboardCardRow>
 											<DashboardCardRow label={t("batchEntryTotalWeight")}>
-												{entry.sampleWeightKg.toFixed(2)} kg
+												{formatSampleWeight(entry.sampleWeightKg)}
 											</DashboardCardRow>
 											<DashboardCardRow label={t("batchEntrySource")}>
 												{entry.source

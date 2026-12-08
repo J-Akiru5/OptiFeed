@@ -1,6 +1,6 @@
 import { ChartSkeleton } from "@/components/charts/chart-skeleton";
-import { Link } from "@/i18n/routing";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 /** Column/heading copy a chart needs from the message catalogue. */

@@ -5444,6 +5444,7 @@
 			"biomass-batches": "Ang mga na-save nga sampling batch nagagrupo sang sampol base sa weighing session, agod makita sa ulihi kon ano ang gintimbang upod.",
 			"history-log": "Ang event log nagalista sang kada nakumpirma nga pagpagwa, pinakabag-o anay, kag sarang hanapon kag pahinahan.",
 			"history-charts": "Ang mga tsart nag-summarize sang feed nga gin-dispense kada adlaw sa nagligad nga 30 ka adlaw kag ang lebel sang hopper sa pinili nga panahon.",
+			"history-manual-feed": "Ang Log Feed nagarekord sang hand-fed nga adlaw-total ukon manual nga dispense nga wala ginsulat sang device.",
 			"history-export": "Ang Export nagadownload sang records bilang CSV ukon ZIP, sa mga data type nga imo pilion.",
 			"history-import": "Ang Import nagadala sang daan nga records halin sa spreadsheet. Wala sing ginasulat hasta makumpirma mo ang preview.",
 			"history-feed-level": "Ang feed-level cards nagabasa sang hopper sensor. Ang greyed level amo ang last known value halin sa offline nga feeder.",

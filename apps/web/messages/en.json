@@ -5444,6 +5444,7 @@
 			"biomass-batches": "Saved sampling batches group samples by weighing session, so a later review can see what was measured together.",
 			"history-log": "The event log lists each confirmed dispense, newest first, and can be searched and paged.",
 			"history-charts": "The charts summarise feed dispensed per day over the last 30 days and the hopper level over the chosen window.",
+			"history-manual-feed": "Log Feed records a hand-fed daily total or a manual dispense that the device did not report.",
 			"history-export": "Export downloads the records as CSV or ZIP, with the data types you choose.",
 			"history-import": "Import brings in older records from a spreadsheet. Nothing is written until you confirm the preview.",
 			"history-feed-level": "The feed-level cards read the hopper sensor. A greyed level is the last known value from an offline feeder.",

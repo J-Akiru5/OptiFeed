@@ -5452,6 +5452,7 @@
 			"biomass-batches": "Pinagsasama-sama ng mga naka-save na sampling batch ang mga sample ayon sa sesyon ng pagtimbang, para makita sa susunod na pagsusuri kung ano ang magkasamang tinimbang.",
 			"history-log": "Inililista ng event log ang bawat kumpirmadong paglabas, pinakabago muna, at maaaring hanapin at i-page.",
 			"history-charts": "Binubuod ng mga chart ang inilabas na pakain kada araw sa nakalipas na 30 araw at ang antas ng hopper sa napiling agwat ng oras.",
+			"history-manual-feed": "Ang Log Feed ay nagtatala ng hand-fed na araw-total o manu-manong dispense na hindi iniulat ng device.",
 			"history-export": "Dinodownload ng Export ang mga record bilang CSV o ZIP, kasama ang mga data type na pinili mo.",
 			"history-import": "Nagdadala ang Import ng mas lumang mga record mula sa spreadsheet. Walang naisusulat hanggang kumpirmahin mo ang preview.",
 			"history-feed-level": "Binabasa ng mga feed-level card ang sensor ng hopper. Ang naka-grey na antas ay ang huling kilalang value mula sa offline na feeder.",

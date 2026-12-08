@@ -66,11 +66,13 @@ instead of one colour.
   smart-recommendation total.
 - Shapes: **20 one-morning**, **22 night-second**, **65 normal**, **2 hand-fed**.
 - Sources: **150 scheduled**, **20 dashboard**, **24 button**, **2 hand-fed**.
-- Feed chart total: **143,099.70 g** over 109 days.
+- Feed chart total: **143,154.90 g** over 109 days.
 - Latest two-feed day: **2,998.80 g** (2 × 1,499.40 g), matching the AI card's
   recommended 1,499 g per meal.
 - The 2026-08-22 biomass correction re-priced the first 15 days from 53.40 g to
-  54.60 g/day; the source mix stayed the same.
+  54.60 g/day; the Oct 6 correction raised the 16 days from 2026-10-06 to
+  2026-10-20 from 1,145.00 g to 1,149.80 g on two-feed days. The source mix
+  stayed the same.
 
 Existing rows are zeroed, not deleted. Every changed row and every created row
 is stored in a `data_imported` audit event (`metadata.kind =

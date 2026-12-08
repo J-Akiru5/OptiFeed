@@ -1,3 +1,4 @@
+import { formatChartNumber } from "@/components/charts/chart-data";
 import {
 	DashboardCard,
 	DashboardCardRow,
@@ -34,7 +35,7 @@ const BASE_PATH = "/dashboard/log-sample/batches";
 
 /** Sampling sheets are in grams; show them in grams so 95 g never reads 0.10 kg. */
 function formatSampleWeight(kg: number): string {
-	return `${(kg * 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} g`;
+	return formatChartNumber(kg * 1000, "g");
 }
 
 interface BatchLogsPageProps {

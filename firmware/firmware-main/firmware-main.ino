@@ -52,6 +52,11 @@
     - 1.11.0: the physical button dose cap is raised from 500 g to 5,000 g so a
       button press can match a scheduled per-meal dose. The daily cap, hourly
       limit, safe mode and relay-time envelope still bound every press.
+    - 1.11.1: a version-only release so OTA can deliver the Sync now echo to
+      units already on 1.11.0. Two 1.11.0 binaries existed (the button-cap image
+      and the later image that also carries the sync heartbeat); OTA refuses a
+      version that is not newer, so the sync image needs its own number. No
+      behaviour change beyond that echo.
     - 1.12.0: safe mode becomes adaptive and supervised. The quiet window is
       chosen from the reset history (brownout-only = short power window, any
       panic/watchdog = the full window) and doubles for each repeat before a

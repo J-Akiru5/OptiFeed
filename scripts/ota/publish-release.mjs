@@ -157,8 +157,12 @@ const storageUrl = (base, bucket, path) =>
 	`${base.replace(/\/+$/, "")}/storage/v1/object/${bucket}/${path.split("/").map(encodeURIComponent).join("/")}`;
 
 async function getObject(base, key, bucket, path) {
-	const response = await fetch(storageUrl(base, bucket, path), {
-		headers: { Authorization: `Bearer ${key}`, apikey: key },
+	// Storage serves reads through a CDN, so a GET immediately after an upsert
+	// can return the previous object. Verification reads are only useful if they
+	// reach origin: a unique query string gives each one its own cache key.
+	const cacheBustedUrl = `${storageUrl(base, bucket, path)}?cb=${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+	const response = await fetch(cacheBustedUrl, {
+		headers: { Authorization: `Bearer ${key}`, apikey: key, "Cache-Control": "no-cache" },
 	});
 	if (response.status === 404) return null;
 	if (!response.ok) throw new PublishError(`download ${path}: HTTP ${response.status}`);

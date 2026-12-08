@@ -9,7 +9,13 @@ packages:
 overrides:
   baseline-browser-mapping: ^2.11.0
   browserslist: ^4.28.7
-  dompurify: ^3.4.17
+  # Advisories 1250823/1251546/1251581: command injection in cross-spawn
+  # <7.1.1. Reached through @react-three/drei -> cross-env; it is a build-time
+  # spawn helper, not browser code, and cross-env accepts the 7.1 line.
+  cross-spawn: ^7.1.2
+  # Advisory 1251537: DOMPurify SAFE_FOR_TEMPLATES bypass, patched in 3.5.0.
+  # jspdf 4.2.1 accepts ^3.3.1, so the 3.5 line stays inside its range.
+  dompurify: ^3.5.1
   # Advisory 1248071: ReDoS in effect <=3.22.0. @prisma/config 6.19.3 pins
   # effect 3.21.0 exactly; no compatible Prisma release moves it yet, so pin the
   # patched Effect line here. Prisma generate/validate must pass with it.

@@ -41,7 +41,19 @@ async function executeLogBiomass(
 	}
 
 	const result = await saveBiomassLog(formData);
-	if (!result.success) return fail(result.error);
+	if (!result.success) {
+		// Objective 3: only a sample a staff member explicitly confirmed may move
+		// the feeder. The assistant cannot vouch for a measurement on their
+		// behalf (that is what makes "staff-validated" true), so it never sends
+		// `confirmed` — and it explains the refusal instead of surfacing the raw
+		// code as a dead end.
+		if (result.error === "confirmationRequired") {
+			return fail(
+				"Nothing was saved and the feeder did not change: a biomass sample only counts once a staff member confirms it. Open the Biomass Log form, enter these measurements and tick the confirmation box to record the sample.",
+			);
+		}
+		return fail(result.error);
+	}
 	const effective = result.feed.effectiveGrams;
 	return {
 		success: true,

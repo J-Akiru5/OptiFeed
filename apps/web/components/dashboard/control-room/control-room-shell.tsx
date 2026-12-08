@@ -143,27 +143,30 @@ export function ControlPanel({
 
 /**
  * Mobile stacking order, then `xl:order-none` so the rail keeps its DOM order
- * inside the right column. Values are static strings on purpose: Tailwind only
- * generates the utilities it can see in the source.
+ * inside the right column. The phone order mirrors what a farmer needs first
+ * (#990): the offline banner, the greeting, Feed Now, the live readings, the
+ * schedule/canvas/charts, then the pond and history cards, and the alerts last.
+ * Values are static strings on purpose: Tailwind only generates the utilities
+ * it can see in the source.
  */
 export const CONTROL_ROOM_ORDER = {
 	alert: "order-[1] xl:order-none",
 	header: "order-[2] xl:order-none",
 	feedNow: "order-[3] xl:order-none",
-	hero: "order-[4] xl:order-none",
-	canvas: "order-[5] xl:order-none",
-	charts: "order-[6] xl:order-none",
-	pond: "order-[7] xl:order-none",
-	device: "order-[8] xl:order-none",
-	water: "order-[9] xl:order-none",
-	alerts: "order-[10] xl:order-none",
-	advisorSummary: "order-[11] xl:order-none",
-	advisorFull: "order-[12] xl:order-none",
-	growOut: "order-[13] xl:order-none",
-	feedings: "order-[14] xl:order-none",
-	biomass: "order-[15] xl:order-none",
-	stats: "order-[16] xl:order-none",
-	controller: "order-[17] xl:order-none",
+	device: "order-[4] xl:order-none",
+	water: "order-[5] xl:order-none",
+	hero: "order-[6] xl:order-none",
+	canvas: "order-[7] xl:order-none",
+	charts: "order-[8] xl:order-none",
+	pond: "order-[9] xl:order-none",
+	advisorSummary: "order-[10] xl:order-none",
+	advisorFull: "order-[11] xl:order-none",
+	growOut: "order-[12] xl:order-none",
+	feedings: "order-[13] xl:order-none",
+	biomass: "order-[14] xl:order-none",
+	stats: "order-[15] xl:order-none",
+	controller: "order-[16] xl:order-none",
+	alerts: "order-[17] xl:order-none",
 } as const;
 
 /** Column placement for the three blocks that make up the left-hand view. */

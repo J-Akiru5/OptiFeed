@@ -44,3 +44,28 @@ export function feedPerMealG(
 	if (daily === null) return null;
 	return round2(daily / feedsPerDay);
 }
+
+/**
+ * Daily total the saved schedule will dispense (#992).
+ *
+ * This is deliberately the device's own per-meal dose × feeds per day, not the
+ * biomass recommendation: the strip pairs the saved dose with the total it
+ * actually adds up to, so it never promises a ration the device is not set to
+ * dispense. Returns null when the dose is unknown or feeds per day is invalid,
+ * so the strip shows an em dash instead of inventing a total.
+ */
+export function dailyTotalFeedG(perFeedingG: number | null, feedsPerDay: number): number | null {
+	if (perFeedingG === null || !Number.isFinite(perFeedingG)) return null;
+	if (!Number.isFinite(feedsPerDay) || feedsPerDay <= 0) return null;
+	return round2(perFeedingG * feedsPerDay);
+}
+
+/**
+ * Grams for the control strip: thousands-grouped, at most two decimals, so
+ * `2040` reads as `2,040` and the per-feeding and daily figures are easy to
+ * compare. Unknown values render as an em dash, never as a made-up zero.
+ */
+export function formatFeedGramsGrouped(grams: number | null | undefined): string {
+	if (typeof grams !== "number" || !Number.isFinite(grams)) return "—";
+	return Math.max(0, grams).toLocaleString("en-US", { maximumFractionDigits: 2 });
+}

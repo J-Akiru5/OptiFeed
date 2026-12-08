@@ -2,7 +2,7 @@
 
 import { mobileStickyActions } from "@/components/mobile/form-actions";
 import { useRouter } from "@/i18n/routing";
-import { type FeedCalculationResult, saveBiomassLog } from "@/lib/actions/biomass";
+import { saveBiomassLog } from "@/lib/actions/biomass";
 import { dailyFeedG, feedPerMealG, totalBiomassG } from "@/lib/feed-calc";
 import { shouldQueueOffline } from "@/lib/offline/classify";
 import { enqueueBiomassSample, newClientEventId } from "@/lib/offline/outbox";
@@ -40,6 +40,72 @@ interface IndividualFishEntry {
 	lengthCm: string;
 }
 
+/**
+ * What the save action reports back once a staff-confirmed sample is accepted.
+ *
+ * The confirmation-aware action (#3 objective) returns
+ * `{ success: true, applied, gramsPerFeeding?, dailyFeedG?, skippedReason? }`
+ * or `{ success: false, error: "confirmationRequired" }`. The `feed` branch is
+ * the previous shape; it is still normalised so this form renders honestly
+ * whichever revision of the action the app is running.
+ */
+interface BiomassSaveResponse {
+	success: true;
+	applied?: boolean;
+	gramsPerFeeding?: number | null;
+	dailyFeedG?: number | null;
+	skippedReason?: string | null;
+	feed?: {
+		status?: string;
+		effectiveGrams?: number | null;
+		dailyFeedG?: number | null;
+		deviceOffline?: boolean;
+	} | null;
+}
+
+interface SaveOutcome {
+	/** `applied` = the device schedule changed; `skipped` = a guard blocked it. */
+	kind: "applied" | "unchanged" | "skipped";
+	gramsPerFeeding: number | null;
+	dailyFeedG: number | null;
+	reason?: string;
+	deviceOffline: boolean;
+}
+
+/** Old statuses that map onto one of the action's current skip reasons. */
+const LEGACY_SKIP_REASONS: Record<string, string> = {
+	rejected_deviation: "deviation",
+	rejected_out_of_range: "out_of_range",
+	skipped_no_population: "population",
+	skipped_no_device: "no_device",
+	skipped_config: "config",
+	skipped_target_plan: "target_plan_window",
+};
+
+const finiteOrNull = (value: number | null | undefined): number | null =>
+	typeof value === "number" && Number.isFinite(value) ? value : null;
+
+function normaliseSaveOutcome(result: BiomassSaveResponse): SaveOutcome {
+	const gramsPerFeeding =
+		finiteOrNull(result.gramsPerFeeding) ?? finiteOrNull(result.feed?.effectiveGrams);
+	const dailyFeedG = finiteOrNull(result.dailyFeedG) ?? finiteOrNull(result.feed?.dailyFeedG);
+	const deviceOffline = result.feed?.deviceOffline === true;
+	const base = { gramsPerFeeding, dailyFeedG, deviceOffline };
+
+	if (result.applied === true) return { ...base, kind: "applied" };
+	if (result.applied === false) {
+		// `applied: false` without a reason means the schedule already matched,
+		// which is not a blocked dose and must not be phrased as one.
+		const reason = result.skippedReason ?? undefined;
+		return { ...base, kind: reason ? "skipped" : "unchanged", reason };
+	}
+
+	const status = result.feed?.status;
+	if (status === "updated") return { ...base, kind: "applied" };
+	if (status === "unchanged") return { ...base, kind: "unchanged" };
+	return { ...base, kind: "skipped", reason: LEGACY_SKIP_REASONS[status ?? ""] ?? "other" };
+}
+
 export function LogSampleForm({
 	pondId,
 	feedingRatePct,
@@ -63,7 +129,10 @@ export function LogSampleForm({
 
 	const [inputMode, setInputMode] = useState<InputMode>("average");
 	const [batchLabel, setBatchLabel] = useState<string>("");
-	const [feedResult, setFeedResult] = useState<FeedCalculationResult | null>(null);
+	const [outcome, setOutcome] = useState<SaveOutcome | null>(null);
+	// A dose only changes from a measurement a staff member vouches for, so the
+	// save button stays disabled until this is ticked.
+	const [confirmed, setConfirmed] = useState(false);
 
 	const [weightGrams, setWeightGrams] = useState<string>("");
 	const [lengthCm, setLengthCm] = useState<string>("");
@@ -153,6 +222,14 @@ export function LogSampleForm({
 		setError(null);
 		setRowErrors({});
 
+		// The button is disabled without this, but a programmatic or
+		// Enter-key submit must be answered the same way rather than silently
+		// applying a dose from an unconfirmed entry.
+		if (!confirmed) {
+			setError(tLog("errorConfirmation"));
+			return;
+		}
+
 		let sampleWeightKg: number;
 		let sampleLengthCm: number;
 		let sampleCount: number;
@@ -229,6 +306,9 @@ export function LogSampleForm({
 		formData.append("sampleLengthCm", sampleLengthCm.toString());
 		formData.append("sampleCount", sampleCount.toString());
 		formData.append("batchLabel", batchLabel.trim());
+		// The action refuses a dose change without it, so it travels with the
+		// same request as the measurements it vouches for.
+		formData.append("confirmed", "true");
 
 		if (inputMode === "individual" && fishSamplesData.length > 0) {
 			formData.append("fishSamples", JSON.stringify(fishSamplesData));
@@ -268,10 +348,12 @@ export function LogSampleForm({
 			try {
 				const result = await saveBiomassLog(formData);
 				if (!result.success) {
-					setError(result.error);
+					setError(
+						result.error === "confirmationRequired" ? tLog("errorConfirmation") : result.error,
+					);
 					return;
 				}
-				setFeedResult(result.feed);
+				setOutcome(normaliseSaveOutcome(result));
 			} catch (saveError) {
 				// Only a request that never reached the server is worth replaying;
 				// an application error would fail again and must stay visible.
@@ -296,8 +378,9 @@ export function LogSampleForm({
 	};
 
 	const resetForAnother = () => {
-		setFeedResult(null);
+		setOutcome(null);
 		setQueuedOffline(false);
+		setConfirmed(false);
 		setError(null);
 		setRowErrors({});
 		setBatchLabel("");
@@ -344,65 +427,44 @@ export function LogSampleForm({
 		);
 	}
 
-	if (feedResult) {
-		const headlineGrams = feedResult.calculatedGrams ?? feedResult.effectiveGrams;
-		const statusCls: Record<FeedCalculationResult["status"], string> = {
-			updated:
-				"border-green-200 bg-green-50 text-green-700 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300",
-			unchanged:
-				"border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300",
-			rejected_deviation:
-				"border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
-			rejected_out_of_range:
-				"border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
-			skipped_config:
-				"border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
-			skipped_no_device:
-				"border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
-			skipped_no_population:
-				"border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
-			skipped_target_plan:
-				"border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300",
-		};
-		// Literal keys rather than a computed one: the status is a closed union, and
-		// each message stays greppable from the key that renders it.
-		const statusText: Record<FeedCalculationResult["status"], string> = {
-			updated: tLog("statusUpdated", {
-				previous: feedResult.previousGrams ?? "—",
-				current: feedResult.effectiveGrams ?? "—",
-			}),
-			unchanged: tLog("statusUnchanged", { current: feedResult.effectiveGrams ?? "—" }),
-			rejected_deviation: tLog("statusRejectedDeviation", {
-				previous: feedResult.previousGrams ?? "—",
-				calculated: feedResult.calculatedGrams ?? "—",
-			}),
-			rejected_out_of_range: tLog("statusRejectedOutOfRange", {
-				previous: feedResult.previousGrams ?? "—",
-				calculated: feedResult.calculatedGrams ?? "—",
-			}),
-			skipped_config: tLog("statusSkippedConfig"),
-			skipped_no_device: tLog("statusSkippedNoDevice"),
-			skipped_no_population: tLog("statusSkippedNoPopulation"),
-			skipped_target_plan: tLog("statusSkippedTargetPlan"),
-		};
-		const status = feedResult.status;
+	if (outcome) {
+		const applied = outcome.kind === "applied";
+		const skipped = outcome.kind === "skipped";
+		const gramsText = outcome.gramsPerFeeding === null ? "—" : fmtG2(outcome.gramsPerFeeding);
+		const dailyText = outcome.dailyFeedG === null ? "—" : fmtG2(outcome.dailyFeedG);
+		const toneCls = applied
+			? "border-green-200 bg-green-50 text-green-700 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300"
+			: skipped
+				? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+				: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300";
 		// Green and "Feed to dispense" only mean the device schedule changed.
-		// A rejected or skipped calculation must not look like a success.
-		const applied = status === "updated";
-		const rejected = status === "rejected_deviation" || status === "rejected_out_of_range";
-		const skipped = !applied && !rejected && status !== "unchanged";
+		// Every other outcome names what actually happened instead.
 		const headlineLabel = applied
 			? tLog("feedPerFeeding")
-			: rejected
-				? tLog("resultRejectedTitle")
-				: status === "unchanged"
-					? tLog("resultUnchangedTitle")
-					: tLog("resultSkippedTitle");
-		const headlineTone = applied
-			? "text-[#E85A2A]"
-			: rejected
-				? "text-amber-700 dark:text-amber-300"
-				: "text-[#0A3D62] dark:text-[#8fc0ea]";
+			: skipped
+				? tLog("resultSkippedTitle")
+				: tLog("resultUnchangedTitle");
+		const headlineTone = applied ? "text-[#E85A2A]" : "text-[#0A3D62] dark:text-[#8fc0ea]";
+		// Literal keys rather than a computed one: each skip reason is its own
+		// sentence, and an unrecognised reason falls back to the generic line
+		// instead of silently borrowing another cause.
+		const skippedText: Record<string, string> = {
+			population: tLog("skippedPopulation"),
+			daily_cap: tLog("skippedDailyCap"),
+			relay_window: tLog("skippedRelayWindow"),
+			deviation: tLog("skippedDeviation"),
+			out_of_range: tLog("skippedOutOfRange"),
+			no_device: tLog("skippedNoDevice"),
+			config: tLog("skippedConfig"),
+			target_plan_window: tLog("skippedTargetPlanWindow"),
+			other: tLog("skippedOther"),
+		};
+		const resultText = applied
+			? tLog("resultApplied", { grams: gramsText, daily: dailyText })
+			: outcome.kind === "unchanged"
+				? tLog("statusUnchanged", { current: gramsText })
+				: (skippedText[outcome.reason ?? "other"] ?? tLog("skippedOther"));
+		const savedLabel = batchLabel.trim();
 
 		return (
 			<div className="space-y-6 py-4 text-center">
@@ -412,7 +474,7 @@ export function LogSampleForm({
 							"flex h-14 w-14 items-center justify-center rounded-full",
 							applied
 								? "bg-green-100 dark:bg-green-500/15"
-								: rejected
+								: skipped
 									? "bg-amber-100 dark:bg-amber-500/15"
 									: "bg-blue-100 dark:bg-blue-500/15",
 						)}
@@ -422,7 +484,7 @@ export function LogSampleForm({
 								aria-hidden="true"
 								className="h-8 w-8 text-green-600 dark:text-green-300"
 							/>
-						) : rejected ? (
+						) : skipped ? (
 							<AlertTriangle
 								aria-hidden="true"
 								className="h-8 w-8 text-amber-600 dark:text-amber-300"
@@ -433,44 +495,46 @@ export function LogSampleForm({
 					</div>
 				</div>
 
-				<div>
-					<p className="text-xs uppercase font-extrabold tracking-wider text-[#3D5568] dark:text-gray-400">
-						{headlineLabel}
-					</p>
-					{skipped ? null : (
-						<p className={cn("mt-1 text-5xl font-black", headlineTone)}>
-							{headlineGrams !== null ? headlineGrams.toFixed(2) : "—"}
-							<span className="text-2xl"> g</span>
+				{/* Announced without moving focus, so a screen-reader user hears
+				    what the save did before the buttons that follow it. The
+				    sentence naming the cause lives inside the region too. */}
+				<div role="status" aria-live="polite" className="space-y-4">
+					<div>
+						<p className="text-xs uppercase font-extrabold tracking-wider text-[#3D5568] dark:text-gray-400">
+							{headlineLabel}
 						</p>
-					)}
-					{feedResult.dailyFeedG !== null && (
-						<p className="mt-1 text-sm font-medium text-[#3D5568] dark:text-gray-400">
-							{tLog("dailyTotal", {
-								grams: feedResult.dailyFeedG.toFixed(2),
-								feeds: feedResult.feedsPerDay,
-							})}
+						{skipped ? null : (
+							<p className={cn("mt-1 text-5xl font-black", headlineTone)}>
+								{gramsText}
+								<span className="text-2xl"> g</span>
+							</p>
+						)}
+						{outcome.dailyFeedG !== null && (
+							<p className="mt-1 text-sm font-medium text-[#3D5568] dark:text-gray-400">
+								{tLog("dailyTotal", { grams: dailyText, feeds: feedsPerDay })}
+							</p>
+						)}
+						<p className="mt-2 text-sm text-[#3D5568] dark:text-gray-400">
+							{savedLabel
+								? tLog.rich("savedTo", {
+										label: savedLabel,
+										bold: (chunks) => (
+											<strong className="text-[#0A3D62] dark:text-gray-100">{chunks}</strong>
+										),
+									})
+								: tLog("savedToUnlabeled")}
 						</p>
-					)}
-					<p className="mt-2 text-sm text-[#3D5568] dark:text-gray-400">
-						{feedResult.batchLabel
-							? tLog.rich("savedTo", {
-									label: feedResult.batchLabel,
-									bold: (chunks) => (
-										<strong className="text-[#0A3D62] dark:text-gray-100">{chunks}</strong>
-									),
-								})
-							: tLog("savedToUnlabeled")}
-					</p>
-				</div>
+					</div>
 
-				<div className={`rounded-xl border p-4 text-sm font-medium text-left ${statusCls[status]}`}>
-					{statusText[status]}
-					{feedResult.deviceOffline && (
-						<span className="mt-1.5 block font-normal">
-							<AlertTriangle aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 -mt-0.5" />
-							{tLog("deviceOfflineNote")}
-						</span>
-					)}
+					<div className={`rounded-xl border p-4 text-sm font-medium text-left ${toneCls}`}>
+						{resultText}
+						{outcome.deviceOffline && (
+							<span className="mt-1.5 block font-normal">
+								<AlertTriangle aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 -mt-0.5" />
+								{tLog("deviceOfflineNote")}
+							</span>
+						)}
+					</div>
 				</div>
 
 				<div className="flex flex-col gap-3 sm:flex-row sm:justify-center">
@@ -501,7 +565,10 @@ export function LogSampleForm({
 			{/* Sample form: the fields the farmer fills in. */}
 			<div className="min-w-0 space-y-6 xl:col-start-1 xl:row-start-1">
 				{error && (
-					<div className="p-4 rounded-xl bg-red-50 text-red-600 border border-red-200 text-sm font-medium dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+					<div
+						role="alert"
+						className="p-4 rounded-xl bg-red-50 text-red-600 border border-red-200 text-sm font-medium dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+					>
 						{error}
 					</div>
 				)}
@@ -862,6 +929,41 @@ export function LogSampleForm({
 					</p>
 				)}
 
+				<fieldset className="rounded-2xl border border-[#0A3D62]/15 bg-[#0A3D62]/5 p-4 dark:border-white/10 dark:bg-white/5">
+					<legend className="px-1 text-sm font-black text-[#0A3D62] dark:text-[#5b9bd5]">
+						{tLog("confirmTitle")}
+					</legend>
+					{/* Say what the save will do before it does it, not only after. */}
+					<p
+						id="biomass-confirm-effect"
+						className="mt-1 text-xs leading-relaxed text-[#3D5568] dark:text-gray-400"
+					>
+						{nextFeedingG !== null && dailyFeed !== null
+							? tLog("confirmExplainApplied", {
+									grams: fmtG2(nextFeedingG),
+									daily: fmtG2(dailyFeed),
+								})
+							: tLog("confirmExplainPending")}
+					</p>
+					<div className="mt-3 flex items-start gap-3">
+						<input
+							id="biomass-confirm"
+							type="checkbox"
+							required
+							checked={confirmed}
+							onChange={(e) => setConfirmed(e.target.checked)}
+							aria-describedby="biomass-confirm-effect"
+							className="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300 accent-[var(--ofd-cta)] focus:ring-2 focus:ring-[#E85A2A] focus:ring-offset-0 dark:border-gray-600 dark:bg-gray-800"
+						/>
+						<label
+							htmlFor="biomass-confirm"
+							className="text-sm font-semibold leading-snug text-[#0A3D62] dark:text-gray-100"
+						>
+							{tLog("confirmCheckbox")}
+						</label>
+					</div>
+				</fieldset>
+
 				<div
 					className={cn(
 						"flex justify-end border-t border-gray-100 pt-4 dark:border-gray-700/50",
@@ -870,7 +972,7 @@ export function LogSampleForm({
 				>
 					<button
 						type="submit"
-						disabled={isPending || submitting || avgWeightG === 0 || !canWrite}
+						disabled={isPending || submitting || avgWeightG === 0 || !canWrite || !confirmed}
 						className="w-full md:w-auto bg-[var(--ofd-cta)] text-white px-8 py-3.5 rounded-2xl font-black shadow-lg hover:bg-[var(--ofd-cta-hover)] hover:shadow-xl transition-all transform active:scale-95 disabled:opacity-50 disabled:pointer-events-none flex justify-center items-center gap-2"
 					>
 						{isPending || submitting ? (

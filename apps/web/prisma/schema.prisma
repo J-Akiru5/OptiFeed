@@ -267,6 +267,11 @@ model BiomassLog {
   batchLabel     String? // optional free-text label shared by all fish in this log session
   source         String? // "form" | "import" | "seed"; null = legacy rows
   recordedAt     DateTime @default(now())
+  /// Staff validation (Objective 3). Only a validated sample recalculates the
+  /// feeder dose; an unvalidated row stays history and never moves the device.
+  validatedAt    DateTime?
+  /// The farm user (actor) who confirmed the sample.
+  validatedBy    String?
   farmId         String? // immutable ownership stamp — no FK by design (survives farm lifecycle)
 
   pond        Pond         @relation(fields: [pondId], references: [id])

@@ -46,6 +46,15 @@ describe("summarizeBatches", () => {
 		expect(b.avgWeightKg).toBeCloseTo(0.22, 3);
 	});
 
+	it("keeps sub-gram precision for a small sample average", () => {
+		const [summary] = summarizeBatches([
+			row({ batchLabel: "Data sheet Sampling 1", sampleCount: 30, sampleWeightKg: 0.095 }),
+		]);
+
+		expect(summary.avgWeightKg).toBeCloseTo(0.003167, 6);
+		expect((summary.avgWeightKg * 1000).toFixed(1)).toBe("3.2");
+	});
+
 	it("puts null labels in a single Unlabeled group", () => {
 		const summaries = summarizeBatches([
 			row({ batchLabel: null }),

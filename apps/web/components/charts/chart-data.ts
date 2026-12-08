@@ -20,6 +20,52 @@ export interface ChartPoint {
 export interface SparseChartPoint {
 	label: string;
 	value: number | null;
+	/** True when the value was interpolated between real readings. */
+	estimated?: boolean;
+}
+
+/**
+ * Fill every null bucket from the nearest real readings: linear between two
+ * anchors, flat before the first and after the last. Filled points are marked
+ * `estimated`; a window with no readings at all stays null.
+ */
+export function interpolateSparseSeries(
+	rows: ReadonlyArray<DailyRow>,
+	keys: ReadonlyArray<string>,
+): SparseChartPoint[] {
+	const byBucket = new Map<string, number>();
+	for (const row of rows) {
+		if (Number.isFinite(row.value)) byBucket.set(row.label, row.value);
+	}
+
+	return keys.map((label, index) => {
+		const value = byBucket.get(label);
+		if (value !== undefined) return { label, value };
+
+		let previous = index - 1;
+		while (previous >= 0 && !byBucket.has(keys[previous])) previous -= 1;
+		let next = index + 1;
+		while (next < keys.length && !byBucket.has(keys[next])) next += 1;
+
+		const before = previous >= 0 ? byBucket.get(keys[previous]) : undefined;
+		const after = next < keys.length ? byBucket.get(keys[next]) : undefined;
+
+		if (before === undefined) {
+			return after === undefined
+				? { label, value: null }
+				: { label, value: after, estimated: true };
+		}
+		if (after === undefined) {
+			return { label, value: before, estimated: true };
+		}
+
+		const ratio = (index - previous) / (next - previous);
+		return {
+			label,
+			value: Math.round((before + (after - before) * ratio) * 10) / 10,
+			estimated: true,
+		};
+	});
 }
 
 export interface ChartDelta {

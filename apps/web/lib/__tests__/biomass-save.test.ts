@@ -39,6 +39,8 @@ function buildFormData(overrides: Record<string, string>): FormData {
 	fd.set("sampleWeightKg", "10");
 	fd.set("sampleLengthCm", "24");
 	fd.set("sampleCount", "5");
+	// Objective 3: the form must confirm the sample before it may move the feeder.
+	fd.set("confirmed", "true");
 	for (const [key, value] of Object.entries(overrides)) {
 		fd.set(key, value);
 	}
@@ -125,9 +127,24 @@ describe("saveBiomassLog result shape", () => {
 					hopperCapacityG: number | null;
 			  }>)
 			| null;
+		/** An ACTIVE cycle with a harvest target; it owns the adjustment. */
+		targetCycle?: { id: string } | null;
+		/** The ACTIVE cycle the live count is derived from. */
+		liveCycle?: { stockingCount: number; stockingDate: Date } | null;
+		/** Fish already lost in this grow-out. */
+		mortality?: number;
+		/** The newest validated row the dose is derived from (null → the new row). */
+		newestValidated?: { id: string; avgWeightKg: number; sampleCount: number } | null;
 	}
 
-	async function runTransaction({ pondConfig, device }: TxMocks) {
+	async function runTransaction({
+		pondConfig,
+		device,
+		targetCycle = null,
+		liveCycle = null,
+		mortality = 0,
+		newestValidated = null,
+	}: TxMocks) {
 		const mockTx = {
 			pond: {
 				findUnique: vi.fn().mockResolvedValue({
@@ -135,14 +152,38 @@ describe("saveBiomassLog result shape", () => {
 					...pondConfig,
 				}),
 			},
-			biomassLog: { create: vi.fn().mockResolvedValue({ id: "log-1" }) },
+			biomassLog: {
+				create: vi.fn().mockResolvedValue({ id: "log-1" }),
+				findFirst: vi.fn().mockResolvedValue(newestValidated),
+			},
 			fishSample: { createMany: vi.fn().mockResolvedValue({ count: 0 }) },
 			energyDevice: {
-				findFirst: vi.fn().mockResolvedValue(device === null ? null : { id: "dev-1", ...device }),
+				findFirst: vi.fn().mockResolvedValue(
+					device === null
+						? null
+						: {
+								id: "dev-1",
+								gramsPerSecond: 4,
+								dailyCapG: null,
+								hopperCapacityG: null,
+								...device,
+							},
+				),
 				update: vi.fn().mockResolvedValue({}),
 			},
 			deviceStateEvent: { create: vi.fn().mockResolvedValue({}) },
-			cropCycle: { findFirst: vi.fn().mockResolvedValue(null) },
+			// Two callers ask the same delegate: the target-cycle check filters on
+			// `targetHarvestWeightG`, the live count does not.
+			cropCycle: {
+				findFirst: vi
+					.fn()
+					.mockImplementation(async (args: { where: Record<string, unknown> }) =>
+						args.where.targetHarvestWeightG ? targetCycle : liveCycle,
+					),
+			},
+			mortalityLog: {
+				aggregate: vi.fn().mockResolvedValue({ _sum: { count: mortality } }),
+			},
 		};
 		const prisma = (await import("@/lib/prisma")).default;
 		const transactionMock = prisma.$transaction as unknown as ReturnType<typeof vi.fn>;
@@ -159,6 +200,41 @@ describe("saveBiomassLog result shape", () => {
 	// sampleWeightKg 0.44 / count 2 → avg 0.22kg → biomass 22,000g →
 	// daily 990g → per-meal 330g (feedsPerDay 3).
 	const validSample = { sampleWeightKg: "0.44", sampleCount: "2" };
+
+	it("refuses the write until the sample is confirmed (Objective 3)", async () => {
+		const fd = buildFormData(validSample);
+		fd.set("confirmed", "false");
+
+		const result = await saveBiomassLog(fd);
+
+		expect(result).toEqual({ success: false, error: "confirmationRequired" });
+		const prisma = (await import("@/lib/prisma")).default;
+		expect(prisma.$transaction).not.toHaveBeenCalled();
+	});
+
+	it("also refuses when the confirmation field is missing entirely", async () => {
+		const fd = buildFormData(validSample);
+		fd.delete("confirmed");
+
+		const result = await saveBiomassLog(fd);
+
+		expect(result).toEqual({ success: false, error: "confirmationRequired" });
+	});
+
+	it("stamps the sample as staff-validated with the session actor", async () => {
+		const mockTx = await runTransaction({
+			pondConfig: validPond,
+			device: { gramsPerFeeding: 300, lastSeenAt: new Date() },
+		});
+
+		await saveBiomassLog(buildFormData(validSample));
+
+		const create = mockTx.biomassLog.create.mock.calls[0]?.[0] as {
+			data: Record<string, unknown>;
+		};
+		expect(create.data.validatedAt).toBeInstanceOf(Date);
+		expect(create.data.validatedBy).toBe("test-farm");
+	});
 
 	it("returns a user-facing error instead of throwing for invalid aggregates", async () => {
 		const fd = buildFormData({ sampleCount: "0" });
@@ -220,6 +296,9 @@ describe("saveBiomassLog result shape", () => {
 		const result = await saveBiomassLog(fd);
 		expect(result).toEqual({
 			success: true,
+			applied: false,
+			gramsPerFeeding: 300,
+			skippedReason: "pond configuration is incomplete (feedingRatePct=0, feedsPerDay=0)",
 			feed: {
 				calculatedGrams: null,
 				effectiveGrams: 300,
@@ -231,6 +310,7 @@ describe("saveBiomassLog result shape", () => {
 				status: "skipped_config",
 				deviceOffline: false,
 				batchLabel: "Batch 2026-10 A",
+				reason: "pond configuration is incomplete (feedingRatePct=0, feedsPerDay=0)",
 			},
 		});
 		expect(mockTx.biomassLog.create).toHaveBeenCalledWith({
@@ -243,6 +323,19 @@ describe("saveBiomassLog result shape", () => {
 			],
 		});
 		expect(mockTx.energyDevice.update).not.toHaveBeenCalled();
+		// Requirement 6: the skipped path records its reason on the device.
+		expect(mockTx.deviceStateEvent.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					eventType: "biomass_logged",
+					metadata: expect.objectContaining({
+						status: "skipped_config",
+						applied: false,
+						reason: "pond configuration is incomplete (feedingRatePct=0, feedsPerDay=0)",
+					}),
+				}),
+			}),
+		);
 	});
 
 	it("updates the device schedule when the recommendation is within 50% deviation", async () => {
@@ -254,6 +347,10 @@ describe("saveBiomassLog result shape", () => {
 		const result = await saveBiomassLog(buildFormData(validSample));
 		expect(result.success).toBe(true);
 		if (result.success) {
+			expect(result.applied).toBe(true);
+			expect(result.gramsPerFeeding).toBe(330);
+			expect(result.dailyFeedG).toBe(990);
+			expect(result.skippedReason).toBeUndefined();
 			expect(result.feed).toMatchObject({
 				status: "updated",
 				calculatedGrams: 330,
@@ -264,6 +361,7 @@ describe("saveBiomassLog result shape", () => {
 				feedingRatePct: 4.5,
 				population: 100,
 				batchLabel: null,
+				reason: expect.stringContaining("330g"),
 			});
 		}
 		expect(mockTx.energyDevice.update).toHaveBeenCalledWith({
@@ -281,6 +379,9 @@ describe("saveBiomassLog result shape", () => {
 		const result = await saveBiomassLog(buildFormData(validSample));
 		expect(result.success).toBe(true);
 		if (result.success) {
+			expect(result.applied).toBe(false);
+			expect(result.gramsPerFeeding).toBe(100);
+			expect(result.skippedReason).toMatch(/one-step limit/);
 			expect(result.feed).toMatchObject({
 				status: "rejected_deviation",
 				calculatedGrams: 330,
@@ -292,7 +393,11 @@ describe("saveBiomassLog result shape", () => {
 		expect(mockTx.deviceStateEvent.create).toHaveBeenCalledWith(
 			expect.objectContaining({
 				data: expect.objectContaining({
-					metadata: expect.objectContaining({ autoAdjustRejected: true }),
+					metadata: expect.objectContaining({
+						autoAdjustRejected: true,
+						deviationPct: expect.any(Number),
+						reason: expect.stringContaining("50% one-step limit"),
+					}),
 				}),
 			}),
 		);
@@ -309,6 +414,7 @@ describe("saveBiomassLog result shape", () => {
 		if (result.success) {
 			expect(result.feed.status).toBe("unchanged");
 			expect(result.feed.effectiveGrams).toBe(330);
+			expect(result.applied).toBe(false);
 		}
 	});
 
@@ -327,8 +433,78 @@ describe("saveBiomassLog result shape", () => {
 				effectiveGrams: 300,
 				population: 0,
 			});
+			expect(result.skippedReason).toMatch(/live population not set/);
 		}
 		expect(mockTx.energyDevice.update).not.toHaveBeenCalled();
+	});
+
+	it("derives the dose from the live count, not the stocked count (#709)", async () => {
+		// 100 stocked, 40 lost: 60 fish x 0.22 kg x 4.5% = 594 g/day = 198 g/meal.
+		const mockTx = await runTransaction({
+			pondConfig: { ...validPond, population: 100 },
+			device: { gramsPerFeeding: 198, lastSeenAt: new Date() },
+			liveCycle: { stockingCount: 100, stockingDate: new Date("2026-10-01T00:00:00.000Z") },
+			mortality: 40,
+		});
+
+		const result = await saveBiomassLog(buildFormData(validSample));
+
+		expect(result.success).toBe(true);
+		if (result.success) {
+			expect(result.feed.population).toBe(60);
+			expect(result.feed.calculatedGrams).toBe(198);
+			expect(result.feed.status).toBe("unchanged");
+		}
+		expect(mockTx.mortalityLog.aggregate).toHaveBeenCalledWith({
+			where: { pondId: "pond-1", recordedAt: { gte: new Date("2026-10-01T00:00:00.000Z") } },
+			_sum: { count: true },
+		});
+	});
+
+	it("falls back to Pond.population when no cycle exists", async () => {
+		const mockTx = await runTransaction({
+			pondConfig: validPond,
+			device: { gramsPerFeeding: 300, lastSeenAt: new Date() },
+			liveCycle: null,
+			mortality: 0,
+		});
+
+		const result = await saveBiomassLog(buildFormData(validSample));
+
+		expect(result.success).toBe(true);
+		if (result.success) expect(result.feed.population).toBe(100);
+		expect(mockTx.mortalityLog.aggregate).toHaveBeenCalledWith({
+			where: { pondId: "pond-1" },
+			_sum: { count: true },
+		});
+	});
+
+	it("uses a newer validated sample instead of a backdated one", async () => {
+		// Staff log a sample dated last week while a validated row from yesterday
+		// exists: the newer measurement stays the source of the dose.
+		const mockTx = await runTransaction({
+			pondConfig: validPond,
+			device: { gramsPerFeeding: 300, lastSeenAt: new Date() },
+			newestValidated: { id: "log-newer", avgWeightKg: 0.3, sampleCount: 5 },
+		});
+
+		const result = await saveBiomassLog(
+			buildFormData({ ...validSample, recordedAt: "2026-11-01T08:00:00.000Z" }),
+		);
+
+		expect(result.success).toBe(true);
+		// 100 fish x 0.3 kg x 4.5% / 3 meals = 450 g, which is a 50% step from
+		// 300 g — exactly at the gate, so it applies.
+		if (result.success) expect(result.feed.calculatedGrams).toBe(450);
+		expect(mockTx.biomassLog.findFirst).toHaveBeenCalledWith({
+			where: { pondId: "pond-1", validatedAt: { not: null } },
+			orderBy: [{ recordedAt: "desc" }, { id: "desc" }],
+			select: { id: true, avgWeightKg: true, sampleCount: true },
+		});
+		const event = mockTx.deviceStateEvent.create.mock.calls[0]?.[0] as {
+			data: { metadata: Record<string, unknown> };
+		};
+		expect(event.data.metadata.doseSampleId).toBe("log-newer");
 	});
 
 	it("reports skipped_no_device when no device is linked", async () => {
@@ -347,8 +523,11 @@ describe("saveBiomassLog result shape", () => {
 				previousGrams: null,
 				deviceOffline: false,
 			});
+			expect(result.skippedReason).toMatch(/no feeder is linked/);
 		}
 		expect(mockTx.energyDevice.update).not.toHaveBeenCalled();
+		// A pond with no feeder has nowhere to attach a DeviceStateEvent.
+		expect(mockTx.deviceStateEvent.create).not.toHaveBeenCalled();
 	});
 
 	it("rejects a recommendation over the daily ceiling but still saves the log", async () => {
@@ -368,6 +547,7 @@ describe("saveBiomassLog result shape", () => {
 				previousGrams: 300,
 				effectiveGrams: 300,
 			});
+			expect(result.skippedReason).toMatch(/daily feed ceiling/);
 		}
 		expect(mockTx.biomassLog.create).toHaveBeenCalled();
 		expect(mockTx.energyDevice.update).not.toHaveBeenCalled();
@@ -442,6 +622,8 @@ describe("saveBiomassLog result shape", () => {
 		expect(result.success).toBe(true);
 		if (result.success) {
 			expect(result.feed.status).toBe("unchanged");
+			expect(result.applied).toBe(false);
+			expect(result.feed.reason).toMatch(/already saved/);
 		}
 	});
 });

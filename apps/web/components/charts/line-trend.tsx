@@ -15,6 +15,7 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
+import type { AxisDomain } from "recharts/types/util/types";
 
 /** A plotted point. `null` is a gap in the sensor history, not a zero. */
 export type LineTrendPoint = { label: string; value: number | null };
@@ -37,10 +38,15 @@ export interface LineTrendProps extends ChartProps {
 	/** Show a dot for every reading, not only the latest/hovered one. */
 	showDots?: boolean;
 	/**
-	 * Join across null buckets. Water temperature changes slowly enough that a
-	 * missing hour can be connected; hopper level must keep its gaps visible.
+	 * Join across null buckets. The line stays continuous; the summary and the
+	 * hidden table still report how many actual readings are in the window.
 	 */
 	connectGaps?: boolean;
+	/**
+	 * Optional Y domain. Temperature should sit on its own 24-32 C axis, not a
+	 * 0-based one that flattens the trend; percentages keep the default.
+	 */
+	yDomain?: AxisDomain;
 	/**
 	 * Mark the most recent non-null reading with a dot and print its value on
 	 * the plot, so a sparse series still tells the reader what the last
@@ -64,6 +70,7 @@ export function LineTrend({
 	temporal = false,
 	showDots = false,
 	connectGaps = false,
+	yDomain,
 	markLatest = false,
 	className,
 	plotClassName,
@@ -109,7 +116,15 @@ export function LineTrend({
 			table={<SingleSeriesTable points={visible} labels={labels} caption={summary} />}
 		>
 			<ResponsiveContainer width="100%" height={height}>
-				<LineChart data={visible} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+				<LineChart
+					data={visible}
+					margin={{
+						top: markLatest ? 24 : 8,
+						right: markLatest ? 28 : 12,
+						left: 0,
+						bottom: 0,
+					}}
+				>
 					<CartesianGrid strokeDasharray="3 3" stroke={theme.grid} vertical={false} />
 					<XAxis
 						dataKey="label"
@@ -121,6 +136,7 @@ export function LineTrend({
 					/>
 					<YAxis
 						width={48}
+						domain={yDomain}
 						tick={{ fill: theme.axis, fontSize: 11 }}
 						tickLine={false}
 						axisLine={false}
@@ -165,8 +181,8 @@ export function LineTrend({
 							ifOverflow="extendDomain"
 							label={{
 								value: formatChartNumber(latest.value, unit),
-								position: latest.index === 0 ? "right" : "left",
-								offset: 8,
+								position: "top",
+								offset: 6,
 								fill: theme.axis,
 								fontSize: 11,
 								fontWeight: 700,

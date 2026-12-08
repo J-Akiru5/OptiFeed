@@ -2256,6 +2256,7 @@
 			"syncComplete": "Device synced; readings refreshed.",
 			"syncNoResponse": "No reply. Showing last readings and timestamps.",
 			"syncFailed": "Sync failed. Try again.",
+			"syncNoPermission": "Your role cannot sync this device. Ask an admin or operator with feeder control.",
 			"restartDevice": "Restart Device",
 			"restartUnavailable": "Remote restart unsupported; use the device reset button.",
 			"lastHeartbeat": "Last heartbeat",

@@ -2314,6 +2314,7 @@
 			"syncComplete": "Naka-sync; na-refresh ang readings.",
 			"syncNoResponse": "Wala sabat. Ginapakita ang katapusan nga readings.",
 			"syncFailed": "Wala nag-sync. Sulayi liwat.",
+			"syncNoPermission": "Indi ka makasync sa sini nga device. Pamangkota ang admin ukon operator nga may kontrol sa feeder.",
 			"restartDevice": "I-restart ang Device",
 			"restartUnavailable": "Wala sang remote restart; gamita ang reset button sang device.",
 			"lastHeartbeat": "Katapusan nga heartbeat",

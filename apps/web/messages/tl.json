@@ -498,6 +498,7 @@
 			"syncComplete": "Naka-sync; na-refresh ang readings.",
 			"syncNoResponse": "Walang sagot. Huling readings ang ipinapakita.",
 			"syncFailed": "Hindi nag-sync. Subukan muli.",
+			"syncNoPermission": "Hindi mo ma-sync ang device na ito. Hilingin sa admin o operator na may kontrol sa feeder.",
 			"restartDevice": "I-restart ang Device",
 			"restartUnavailable": "Walang remote restart; gamitin ang reset button ng device.",
 			"lastHeartbeat": "Huling heartbeat",

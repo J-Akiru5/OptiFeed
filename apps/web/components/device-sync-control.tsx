@@ -5,6 +5,7 @@ import { getDeviceSyncStatus, requestDeviceSync } from "@/lib/actions/energy";
 import { RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
+import { toast } from "sonner";
 
 type SyncState = "idle" | "waiting" | "synced" | "timeout" | "failed";
 
@@ -24,6 +25,7 @@ export function DeviceSyncControl({ deviceId, canSync }: { deviceId: string; can
 			const request = await requestDeviceSync(deviceId);
 			if (!request.success || !request.requestId) {
 				setState("failed");
+				toast.error(request.error ?? t("syncFailed"));
 				return;
 			}
 
@@ -34,10 +36,14 @@ export function DeviceSyncControl({ deviceId, canSync }: { deviceId: string; can
 				const status = await getDeviceSyncStatus(deviceId, request.requestId);
 				if (!status.success) {
 					setState("failed");
+					toast.error(status.error ?? t("syncFailed"));
 					return;
 				}
 				if (status.state === "synced") {
 					setState("synced");
+					// The inline line stays the detailed status; the toast makes the
+					// result impossible to miss after the 20 s wait.
+					toast.success(t("syncComplete"));
 					router.refresh();
 					return;
 				}
@@ -45,9 +51,11 @@ export function DeviceSyncControl({ deviceId, canSync }: { deviceId: string; can
 			}
 
 			setState("timeout");
+			toast.error(t("syncNoResponse"));
 			router.refresh();
 		} catch {
 			setState("failed");
+			toast.error(t("syncFailed"));
 		} finally {
 			setBusy(false);
 		}
@@ -69,6 +77,7 @@ export function DeviceSyncControl({ deviceId, canSync }: { deviceId: string; can
 			<button
 				type="button"
 				disabled={!canSync || busy}
+				aria-describedby={!canSync ? "device-sync-unavailable" : undefined}
 				onClick={() => void syncNow()}
 				className="flex min-h-[var(--ofd-touch-min)] w-full items-center justify-between rounded-xl border border-[#0A3D62]/10 bg-white px-4 font-bold text-[#0A3D62] transition-colors hover:bg-[#0A3D62]/5 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800"
 			>
@@ -80,6 +89,11 @@ export function DeviceSyncControl({ deviceId, canSync }: { deviceId: string; can
 					{t("syncPollHint")}
 				</span>
 			</button>
+			{!canSync ? (
+				<p id="device-sync-unavailable" className="text-xs text-gray-500 dark:text-gray-400">
+					{t("syncNoPermission")}
+				</p>
+			) : null}
 			{statusText ? (
 				<p
 					role={state === "failed" || state === "timeout" ? "alert" : "status"}

@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The 2026-11-10 feed history is corrected to the normal two-feed total.** The day held 20 manual-test dispenses totaling 9,038 g. The override keeps the first two events at 999.6 g each, zeroes the remaining 18, tags all 20 as `dataSource = "adjusted"`, and stores every original gram value in a `data_imported` audit event; `--restore` reverses it. The runbook is `docs/feed-day-override.md`.
+
 - **The water-temperature chart fits its own axis and keeps its note inside the card.** The 0-based axis put 24–31 °C in the top third of the plot. The chart now pads the measured range, so the month view reads 24/26/28/30/32, the History card aligns with the hopper card, and the “reconstructed readings” note is part of the card instead of a detached line. The dashboard summary also reports the last plotted reading rather than the offline probe's last live value.
 
 - **The hopper trend fills short gaps between readings.** A missing day used to leave the line as isolated dots. `getHopperLevelSeries` now interpolates up to seven days between two real daily averages, flags those points as `estimated`, and the chart reports the count in a small note. Longer outages stay blank, so the chart does not invent a week of telemetry. The dashboard summary counts only the real readings.

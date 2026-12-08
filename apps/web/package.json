@@ -26,6 +26,7 @@
 		"seed:dev": "tsx prisma/seed-dev.ts",
 		"seed:tenant-b": "tsx scripts/seed-tenant-b.ts",
 		"backfill:water-temp": "tsx scripts/backfill-water-temp.ts",
+		"override:feed-day": "tsx scripts/override-feed-day.ts",
 		"cron:apply": "tsx scripts/ops/apply-cron-schedules.ts",
 		"cron:health": "node scripts/ops/check-cron-health.mjs",
 		"cron:smoke": "node scripts/ops/smoke-cron-endpoints.mjs",

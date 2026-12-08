@@ -15,8 +15,14 @@ interface NextFeedingStripProps {
 	statusLabel: string;
 	volumeLabel: string;
 	volumeValue: string;
+	/** Clarifies the saved dose, e.g. "per feeding" (#992). */
+	volumeDetail?: string | null;
 	rateLabel: string;
 	rateValue: string;
+	/** Daily total of the saved schedule, next to the per-feeding dose (#992). */
+	dailyTotalLabel?: string;
+	dailyTotalValue?: string;
+	dailyTotalDetail?: string | null;
 	basedOn: string | null;
 	updateLabel: string;
 	/** Route of the biomass sample form. */
@@ -37,8 +43,12 @@ export function NextFeedingStrip({
 	statusLabel,
 	volumeLabel,
 	volumeValue,
+	volumeDetail,
 	rateLabel,
 	rateValue,
+	dailyTotalLabel,
+	dailyTotalValue,
+	dailyTotalDetail,
 	basedOn,
 	updateLabel,
 	updateHref,
@@ -100,7 +110,7 @@ export function NextFeedingStrip({
 					</span>
 				</div>
 
-				<dl className="flex flex-wrap items-end gap-4">
+				<dl className="flex flex-wrap items-start gap-4">
 					<div>
 						<dt className="text-[10px] font-bold uppercase tracking-wider text-[#3D5568] dark:text-gray-400">
 							{volumeLabel}
@@ -110,8 +120,31 @@ export function NextFeedingStrip({
 							data-fit="hero-volume"
 						>
 							{volumeValue}
+							{volumeDetail && (
+								<span className="mt-0.5 block text-[10px] font-bold uppercase leading-tight tracking-wider text-[#3D5568] dark:text-gray-400">
+									{volumeDetail}
+								</span>
+							)}
 						</dd>
 					</div>
+					{dailyTotalValue && (
+						<div>
+							<dt className="text-[10px] font-bold uppercase tracking-wider text-[#3D5568] dark:text-gray-400">
+								{dailyTotalLabel}
+							</dt>
+							<dd
+								className="whitespace-nowrap text-xl font-black text-[#0A3D62] dark:text-white md:text-2xl"
+								data-fit="hero-daily-total"
+							>
+								{dailyTotalValue}
+								{dailyTotalDetail && (
+									<span className="mt-0.5 block text-[10px] font-bold uppercase leading-tight tracking-wider text-[#3D5568] dark:text-gray-400">
+										{dailyTotalDetail}
+									</span>
+								)}
+							</dd>
+						</div>
+					)}
 					<div>
 						<dt className="text-[10px] font-bold uppercase tracking-wider text-[#3D5568] dark:text-gray-400">
 							{rateLabel}

@@ -63,6 +63,7 @@ import { getDeviceHealthSafe } from "@/lib/device-health";
 import { HEALTHY_VIEW, deviceHealthNeedsAction } from "@/lib/device-health-model";
 import { toHopperSnapshot } from "@/lib/device-hopper";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
+import { dailyTotalFeedG, formatFeedGramsGrouped } from "@/lib/feed-calc";
 import { formatFeedAmountLabel } from "@/lib/feed-figures";
 import { feedSourceKey } from "@/lib/feed-sources";
 import { IN_FLIGHT_FEED_STATUSES } from "@/lib/feed/commands";
@@ -388,6 +389,20 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 	// the strip never claims a dose the device is not actually set to dispense.
 	const nextFeedingVolumeG = energyDevice?.gramsPerFeeding ?? null;
 
+	// #992: pair the saved dose with the total the schedule will dispense in a
+	// day. Both come from the device's own dose, never from the advisor's
+	// recommendation, so the two figures always agree.
+	const dailyFeedTotalG = dailyTotalFeedG(nextFeedingVolumeG, feedsPerDay);
+	const volumeDetail = pond.isFallow || nextFeedingVolumeG === null ? null : t("feedVolumeDetail");
+	const dailyTotalValue =
+		pond.isFallow || dailyFeedTotalG === null
+			? "—"
+			: t("dailyTotalValue", { grams: formatFeedGramsGrouped(dailyFeedTotalG) });
+	const dailyTotalDetail =
+		pond.isFallow || dailyFeedTotalG === null
+			? null
+			: t("dailyTotalDetail", { count: feedsPerDay });
+
 	// Calculate days until next physical weighing (assuming every 14 days)
 	const daysSinceSample = latestBiomass
 		? Math.floor((now.getTime() - latestBiomass.recordedAt.getTime()) / (1000 * 60 * 60 * 24))
@@ -687,6 +702,10 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 								? `${nextFeedingVolumeG.toFixed(1)} g`
 								: "—"
 					}
+					volumeDetail={volumeDetail}
+					dailyTotalLabel={t("dailyTotalLabel")}
+					dailyTotalValue={dailyTotalValue}
+					dailyTotalDetail={dailyTotalDetail}
 					rateLabel={t("feedRateLabel")}
 					rateValue={`${feedingRatePct}${t("feedRateSuffix")}`}
 					basedOn={

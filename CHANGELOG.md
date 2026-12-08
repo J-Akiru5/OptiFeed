@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Firmware 1.11.1 delivers the Sync now echo to units already on 1.11.0.** Two different images both called themselves 1.11.0: the earlier button-cap build, and the later build that also implements the `sync_request_id` heartbeat echo. The OTA updater refuses a version that is not newer, so a unit already on the first 1.11.0 could never receive the second. 1.11.1 is a version-only release of the sync-capable image (`min_from_version` 1.11.0), so those units can update and Device Actions can finally acknowledge a sync.
+
 ## [1.61.5] - 2026-12-08
 
 ### Added

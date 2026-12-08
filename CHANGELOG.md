@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Safe mode can deliver one supervised dose, and its quiet window now adapts to the fault (firmware 1.12.0).** The latch still forces the relay off and still refuses every schedule, but an operator no longer has to wait out a fixed 30 minutes to feed fish that need it. A **brownout-only** trip clears on a short supply window (5 minutes by default); any **panic or watchdog** keeps the 30-minute window; each repeat before a full healthy window doubles it, capped at 24 hours. The heartbeat now reports the exact `safe_mode_remaining_s`. Two deliberate paths can deliver one capped dose without clearing the latch: a **double press** of the physical feed button (single press is still refused), and **Feed now (supervised)** on the hardware page, restricted to `control_feeder`, tenant-scoped, reason-required and capped at 100 g server-side. The device re-caps at the safe-mode button dose and relay window, and the daily ceiling, gap, hourly limit, motor floor and OTA guards still apply. Every override writes an audit row and is acknowledged by the device; schedules stay blocked and safe mode stays on until its own window elapses.
+
 ## [1.61.5] - 2026-12-08
 
 ### Added

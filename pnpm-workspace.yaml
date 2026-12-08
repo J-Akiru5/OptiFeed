@@ -9,13 +9,23 @@ packages:
 overrides:
   baseline-browser-mapping: ^2.11.0
   browserslist: ^4.28.7
-  dompurify: ^3.4.17
+  # Advisories 1250823/1251546/1251581: command injection in cross-spawn
+  # <7.1.1. Reached through @react-three/drei -> cross-env; it is a build-time
+  # spawn helper, not browser code, and cross-env accepts the 7.1 line.
+  cross-spawn: ^7.1.2
+  # Advisory 1251537: DOMPurify SAFE_FOR_TEMPLATES bypass, patched in 3.5.0.
+  # jspdf 4.2.1 accepts ^3.3.1, so the 3.5 line stays inside its range.
+  dompurify: ^3.5.1
   # Advisory 1248071: ReDoS in effect <=3.22.0. @prisma/config 6.19.3 pins
   # effect 3.21.0 exactly; no compatible Prisma release moves it yet, so pin the
   # patched Effect line here. Prisma generate/validate must pass with it.
   effect: ^3.22.1
   proxy-addr: ^2.0.8
   source-map-js: ^1.2.2
+  # Advisory 1252168: Zip Slip in unzipper <=0.12.3, patched in 0.12.4.
+  # ExcelJS 4.4.0 declares ^0.10.11 and is the only consumer; the XLSX
+  # import/export suite covers the reader that ExcelJS drives.
+  unzipper: ^0.12.5
   exceljs>uuid: 11.1.1
   uuid@^8.3.0: 11.1.1
   minimatch@^3.0.4: 3.1.5

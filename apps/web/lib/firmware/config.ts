@@ -182,6 +182,51 @@ export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 		group: "gate",
 		editable: true,
 	},
+	// Adaptive safe mode (firmware 1.12.0). These are firmware defaults with no
+	// superadmin input yet: they ride the same `config` object so the firmware's
+	// envelope test and this table cannot drift, but `editable: false` keeps
+	// them out of the gate form. `safe_mode_button_feed_g` is also the default
+	// for the dashboard's supervised dose.
+	{
+		id: "safe_mode_brownout_quiet_s",
+		key: "safe_mode_brownout_quiet_s",
+		min: 60,
+		max: 86400,
+		integer: true,
+		defaultValue: 300,
+		group: "gate",
+		editable: false,
+	},
+	{
+		id: "safe_mode_max_quiet_s",
+		key: "safe_mode_max_quiet_s",
+		min: 60,
+		max: 86400,
+		integer: true,
+		defaultValue: 86400,
+		group: "gate",
+		editable: false,
+	},
+	{
+		id: "safe_mode_button_feed_g",
+		key: "safe_mode_button_feed_g",
+		min: 1,
+		max: 500,
+		integer: false,
+		defaultValue: 50,
+		group: "gate",
+		editable: false,
+	},
+	{
+		id: "safe_mode_button_max_dispense_ms",
+		key: "safe_mode_button_max_dispense_ms",
+		min: 1000,
+		max: 30000,
+		integer: true,
+		defaultValue: 15000,
+		group: "gate",
+		editable: false,
+	},
 	{
 		// #661: the motor floor. 250 ms is 1 g at the shipped 4 g/s rate, the
 		// smallest dose any feeding field allows, so the default refuses nothing

@@ -30,6 +30,7 @@ vi.mock("@/lib/prisma", () => ({
 		deviceStateEvent: {
 			findFirst: vi.fn(),
 			create: vi.fn(),
+			update: vi.fn(),
 		},
 		notification: {
 			create: vi.fn(),
@@ -110,6 +111,8 @@ describe("POST /api/ingest — feed_dispensed dedupe (Gap #2)", () => {
 		mockFeedRequest.updateMany.mockResolvedValue({ count: 1 } as never);
 		mockFeedRequest.findMany.mockResolvedValue([] as never);
 		mockDeviceStateEvent.create.mockResolvedValue({} as never);
+		mockDeviceStateEvent.findFirst.mockResolvedValue(null as never);
+		mockDeviceStateEvent.update.mockResolvedValue({} as never);
 		mockNotification.create.mockResolvedValue({} as never);
 	});
 
@@ -118,6 +121,63 @@ describe("POST /api/ingest — feed_dispensed dedupe (Gap #2)", () => {
 		expect(res.status).toBe(204);
 		expect(mockFeedEvent.create).toHaveBeenCalledTimes(1);
 		expect(mockFeedRequest.updateMany).toHaveBeenCalledTimes(1);
+		// No override marker on an ordinary dose, so no audit row is closed.
+		expect(mockDeviceStateEvent.update).not.toHaveBeenCalled();
+	});
+
+	it("closes the supervised override audit row when the marked dose is confirmed", async () => {
+		mockDeviceStateEvent.findFirst.mockResolvedValueOnce({
+			id: "override-event-1",
+			metadata: {
+				feedRequestId: "req-1",
+				grams: 50,
+				reason: "Operator checking the auger after a panic reboot",
+				requestedBy: "farm-1",
+				at: new Date().toISOString(),
+			},
+		} as never);
+
+		const res = await POST(
+			ingestRequest({
+				...feedDispensedBody("evt-override-1", "req-1"),
+				safe_mode_override: true,
+				armed_by: "dashboard",
+			}),
+		);
+
+		expect(res.status).toBe(204);
+		// The marker was looked up by the request id, not by the device alone.
+		expect(mockDeviceStateEvent.findFirst).toHaveBeenCalledWith({
+			where: {
+				deviceId: DEVICE.id,
+				eventType: "safe_mode_override_requested",
+				metadata: { path: ["feedRequestId"], equals: "req-1" },
+			},
+			orderBy: { createdAt: "desc" },
+			select: { id: true, metadata: true },
+		});
+		expect(mockDeviceStateEvent.update).toHaveBeenCalledWith({
+			where: { id: "override-event-1" },
+			data: {
+				metadata: expect.objectContaining({
+					feedRequestId: "req-1",
+					acknowledgedBy: "device",
+					dispensedGrams: 150,
+					armedBy: "dashboard",
+					acknowledgedAt: expect.any(String),
+				}),
+			},
+		});
+		// The dispensed row itself carries the supervised markers for History.
+		expect(mockDeviceStateEvent.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({
+				eventType: "feed_dispensed",
+				metadata: expect.objectContaining({
+					safeModeOverride: true,
+					armedBy: "dashboard",
+				}),
+			}),
+		});
 	});
 
 	it("treats a retry with the same requestId and a different event_id as a duplicate", async () => {

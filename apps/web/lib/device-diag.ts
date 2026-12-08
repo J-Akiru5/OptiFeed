@@ -19,8 +19,10 @@
 
 // #582 adds the hardware variant and OTA-refusal fields; keep room for them
 // without dropping older diagnostics. The byte cap below is still the real
-// size bound.
-export const DIAG_KEYS_MAX = 32;
+// size bound. 1.12.0 adds `safe_mode_remaining_s` while the two expected-sensor
+// flags also ride the same object, so the key cap is raised to keep the trailing
+// connectivity/refusal keys from being truncated.
+export const DIAG_KEYS_MAX = 40;
 export const DIAG_STRING_MAX = 120;
 export const DIAG_ARRAY_MAX = 8;
 export const DIAG_BYTES_MAX = 2048;

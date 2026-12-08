@@ -20,7 +20,7 @@ import type { CommandDb } from "@/lib/feed/commands";
  * as "in progress", so the server says so up front.
  */
 
-function fakeDb(healthMetadata: unknown | null) {
+function fakeDb(healthMetadata: unknown | null, usedTodayG = 0) {
 	const feedRequestCreate = vi.fn(async () => ({ id: "req-1" }));
 	const db = {
 		energyDevice: {
@@ -37,7 +37,7 @@ function fakeDb(healthMetadata: unknown | null) {
 		feedRequest: {
 			updateMany: vi.fn(async () => ({ count: 0 })),
 			findFirst: vi.fn(async () => null),
-			aggregate: vi.fn(async () => ({ _sum: { grams: 0 } })),
+			aggregate: vi.fn(async () => ({ _sum: { grams: usedTodayG } })),
 			create: feedRequestCreate,
 		},
 		deviceStateEvent: {
@@ -89,5 +89,44 @@ describe("createManualFeedRequest and safe mode", () => {
 
 		expect(outcome).toMatchObject({ ok: true });
 		expect(feedRequestCreate).toHaveBeenCalledTimes(1);
+	});
+
+	it("queues exactly one dose when the supervised override is authorized", async () => {
+		const { db, feedRequestCreate } = fakeDb({
+			safeMode: true,
+			faultsPresent: 16,
+			faultsLatched: 16,
+		});
+
+		const outcome = await createManualFeedRequest(db, {
+			...INPUT,
+			triggerSource: "safe_mode_override",
+			allowSafeMode: true,
+		});
+
+		expect(outcome).toMatchObject({ ok: true });
+		expect(feedRequestCreate).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps every other guard on the supervised path", async () => {
+		// The daily ceiling is still the only gram cap, and a request over the
+		// remaining allowance is refused even with allowSafeMode.
+		const { db, feedRequestCreate } = fakeDb(
+			{
+				safeMode: true,
+				faultsPresent: 16,
+				faultsLatched: 16,
+			},
+			5000,
+		);
+
+		const outcome = await createManualFeedRequest(db, {
+			...INPUT,
+			grams: 50,
+			allowSafeMode: true,
+		});
+
+		expect(outcome).toMatchObject({ ok: false, code: "daily_cap" });
+		expect(feedRequestCreate).not.toHaveBeenCalled();
 	});
 });

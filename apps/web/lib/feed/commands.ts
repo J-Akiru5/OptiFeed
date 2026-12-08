@@ -63,6 +63,18 @@ export type ManualFeedInput = {
 	/** Actor recorded on the DeviceStateEvent (farmId for tenant, user id for platform). */
 	actorId: string;
 	triggerSource: string;
+	/**
+	 * The supervised safe-mode override (firmware 1.12.0).
+	 *
+	 * Safe mode refuses every normal dose, so this flag is the ONE narrow escape
+	 * hatch: `requestSupervisedFeed` sets it only after `getDeviceRecoverySafe`
+	 * reports `state === "SAFE_MODE"`, and the feed-command route delivers the
+	 * request only with the matching `safe_mode_override_requested` marker. It
+	 * bypasses the safe-mode refusal and nothing else: the daily ceiling, relay
+	 * time, pending/in-flight checks, fallow pond and offline checks all still
+	 * apply. Never set it from a generic feed action.
+	 */
+	allowSafeMode?: boolean;
 };
 
 const FEED_ALREADY_PENDING_CODE = "feed_already_pending";
@@ -252,12 +264,17 @@ async function queueManualFeedRequest(
 		select: { metadata: true },
 	});
 	if (latestHealth && healthFromMetadata(latestHealth.metadata).safeMode) {
-		return {
-			ok: false,
-			code: "safe_mode",
-			error:
-				"The feeder is in safe mode after repeated resets and refuses every dose. Check its power supply; it clears after 30 quiet minutes, or hold the Wi-Fi reset button for 5 seconds.",
-		};
+		if (!input.allowSafeMode) {
+			return {
+				ok: false,
+				code: "safe_mode",
+				error:
+					"The feeder is in safe mode after repeated resets and refuses every dose. Check its power supply; it clears after 30 quiet minutes, or hold the Wi-Fi reset button for 5 seconds.",
+			};
+		}
+		// Supervised override: the caller has already verified SAFE_MODE and the
+		// request carries an audit marker. The dose is still one capped feeding;
+		// the daily ceiling and relay-time checks below are not bypassed.
 	}
 
 	const requestedGrams = input.grams ?? device.gramsPerFeeding;

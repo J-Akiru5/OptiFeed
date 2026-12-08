@@ -359,11 +359,68 @@ describe("GET /api/feed-command", () => {
 		expect(body.feed_request_id).toBe("req-1");
 		// Clamped to the 5,000 g payload sanity bound, not a feed cap.
 		expect(body.grams).toBe(5000);
+		// No override marker for an ordinary request.
+		expect(body.safe_mode_override_id).toBeUndefined();
 		// #670: the claim is a status-guarded update, not an update by id alone.
 		expect(mockFeedRequest.updateMany).toHaveBeenCalledWith({
 			where: { id: "req-1", status: "pending" },
 			data: { status: "dispatched" },
 		});
+	});
+
+	it("marks only the claimed request that carries the override audit row", async () => {
+		mockFeedRequest.findFirst.mockResolvedValue({
+			id: "req-override",
+			grams: 50,
+			kind: "feed",
+			status: "pending",
+			createdAt: new Date(),
+		} as never);
+		mockDeviceStateEvent.findFirst.mockImplementation((async (args: {
+			where?: { eventType?: string; metadata?: unknown };
+		}) => {
+			if (args?.where?.eventType === "safe_mode_override_requested") {
+				return { id: "override-event-1", metadata: {} };
+			}
+			return null;
+		}) as never);
+
+		const body = await (await GET(pollRequest("test-token"))).json();
+
+		expect(body.feed_requested).toBe(true);
+		expect(body.safe_mode_override_id).toBe("override-event-1");
+		expect(body.safe_mode_override_grams).toBe(50);
+		// The lookup is bound to the claimed request id, not to the device alone.
+		expect(mockDeviceStateEvent.findFirst).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					deviceId: DEVICE.id,
+					eventType: "safe_mode_override_requested",
+					metadata: { path: ["feedRequestId"], equals: "req-override" },
+				}),
+			}),
+		);
+	});
+
+	it("does not override a calibration request", async () => {
+		mockFeedRequest.findFirst.mockResolvedValue({
+			id: "req-cal",
+			grams: 50,
+			kind: "calibration",
+			status: "pending",
+			createdAt: new Date(),
+		} as never);
+
+		const body = await (await GET(pollRequest("test-token"))).json();
+
+		expect(body.feed_requested).toBe(true);
+		expect(body.calibration).toBe(true);
+		expect(body.safe_mode_override_id).toBeUndefined();
+		expect(mockDeviceStateEvent.findFirst).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({ eventType: "sync_requested" }),
+			}),
+		);
 	});
 
 	it("returns 503 with Retry-After when the route throws (#724)", async () => {

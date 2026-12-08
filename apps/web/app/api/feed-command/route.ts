@@ -200,12 +200,39 @@ export const GET = withApi(
 				// daily ceiling is enforced when the request is queued.
 				const calibration = pendingRequest.kind === "calibration";
 
+				// Firmware 1.12.0 supervised safe-mode dose. The marker is written
+				// in the same transaction as the feed request, and only the claimed
+				// request with that exact marker may be accepted while the unit is
+				// latched. A calibration request never carries it.
+				let safeModeOverride: { id: string } | null = null;
+				if (!calibration) {
+					const marker = await prisma.deviceStateEvent.findFirst({
+						where: {
+							deviceId: device.id,
+							eventType: "safe_mode_override_requested",
+							metadata: { path: ["feedRequestId"], equals: pendingRequest.id },
+						},
+						orderBy: { createdAt: "desc" },
+						select: { id: true },
+					});
+					if (marker) safeModeOverride = { id: marker.id };
+				}
+
 				return Response.json({
 					feed_requested: true,
 					feed_request_id: pendingRequest.id,
 					grams: clamp(pendingRequest.grams, 0, MAX_ACCEPTED_FEED_GRAMS),
 					calibration,
 					sync_request_id: syncRequestId,
+					// Present only for the marked request. The firmware treats it as
+					// the one-shot permission to dispense despite safe mode; the
+					// grams are still the request's own, re-capped on the device.
+					...(safeModeOverride
+						? {
+								safe_mode_override_id: safeModeOverride.id,
+								safe_mode_override_grams: clamp(pendingRequest.grams, 0, MAX_ACCEPTED_FEED_GRAMS),
+							}
+						: {}),
 					...deviceConfig(device),
 					config,
 				});

@@ -39,7 +39,8 @@ const LOCKFILE_PATH = join(repoRoot, "pnpm-lock.yaml");
 const EXPECTED_OVERRIDES = new Map([
 	["baseline-browser-mapping", "^2.11.0"],
 	["browserslist", "^4.28.7"],
-	["dompurify", "^3.4.17"],
+	["cross-spawn", "^7.1.2"],
+	["dompurify", "^3.5.1"],
 	["effect", "^3.22.1"],
 	["proxy-addr", "^2.0.8"],
 	["source-map-js", "^1.2.2"],
@@ -55,7 +56,8 @@ const EXPECTED_OVERRIDES = new Map([
  * wholesale (minimatch 3.x -> 3.1.5).
  */
 const TARGETS = [
-	{ name: "dompurify", floor: "3.4.17" },
+	{ name: "cross-spawn", floor: "7.1.2" },
+	{ name: "dompurify", floor: "3.5.1" },
 	{ name: "effect", floor: "3.22.1" },
 	{ name: "minimatch", floor: "3.1.5", exactForMajor: { 3: "3.1.5" } },
 	{ name: "uuid", floor: "11.1.1", required: true },

@@ -616,6 +616,10 @@ Preferences prefs;  // NVS storage for WiFi credentials and device state
 // API call.
 String provisionedDeviceId;
 String provisionedDeviceToken;
+// One-shot user sync request delivered over the existing device poll. It is
+// acknowledged by the next heartbeat; no inbound connection is required.
+String pendingSyncRequestId;
+unsigned long syncHeartbeatDueMs = 0;
 bool provisionedFlag = false;  // NVS "provisioned" marker written on a full save
 // #582: hardware variant stored at first boot and reported in the heartbeat.
 // Once set, it is authoritative: an image built for another relay pin cannot
@@ -3959,6 +3963,15 @@ void loop() {
     lastPoll = millis();
   }
 
+  // A sync request received in the poll above asks for one extra heartbeat.
+  // Wait >1 s so the server's per-device ingest guard accepts it. Never make
+  // that extra network call while the relay is energized; the normal heartbeat
+  // cadence can carry the acknowledgement when the dose is finished.
+  if (pendingSyncRequestId.length() > 0 && !feederActive && syncHeartbeatDueMs != 0 &&
+      (long)(millis() - syncHeartbeatDueMs) >= 0) {
+    sendTelemetry();
+  }
+
   // Signed update check at the configured interval, behind the pre-flight gate.
   // gate. It blocks only while it is actually due (or downloading).
   maybeCheckForUpdate();
@@ -4412,6 +4425,12 @@ void pollDashboardFeedCommand() {
     otaHealthSawPoll = true;
     JsonDocument doc;
     if (!deserializeJson(doc, https.getString())) {
+      const String syncRequestId = doc["sync_request_id"] | "";
+      if (syncRequestId.length() > 0) {
+        pendingSyncRequestId = syncRequestId;
+        syncHeartbeatDueMs = millis() + 1100UL;
+        Serial.println("[SYNC] one-shot heartbeat requested by dashboard");
+      }
       // The farm offset is top-level in every response, independent of the
       // versioned `config` object below.
       applyFarmOffset(doc["farm_offset_minutes"], "feed-command");
@@ -4922,6 +4941,8 @@ void sendTelemetry() {
   doc["timestamp"]         = rtcAvailable ? getRTCiso8601() : "unknown";
   doc["rtc_ok"]            = rtcAvailable;
   doc["feeder_active"]     = feederActive;
+  const String syncRequestId = pendingSyncRequestId;
+  if (syncRequestId.length() > 0) doc["sync_request_id"] = syncRequestId;
   // 1.5.3: rejected button edges since boot. Zod strips unknown heartbeat keys,
   // so the ingest route accepts and ignores this field (no server change); the
   // same counter is named by the `[BUTTON] rejected glitch` Serial line.
@@ -5018,6 +5039,11 @@ void sendTelemetry() {
     // #455: the ingest route rate-limits every event on lastSeenAt (1 s); the
     // deferred trip report waits until this heartbeat is old enough.
     lastHeartbeatOkMs = millis();
+    if (syncRequestId.length() > 0 && syncRequestId == pendingSyncRequestId) {
+      pendingSyncRequestId = "";
+      syncHeartbeatDueMs = 0;
+      Serial.println("[SYNC] request acknowledged by server");
+    }
   } else {
     heartbeatRetry.recordFailure(millis(), netJitter());
   }

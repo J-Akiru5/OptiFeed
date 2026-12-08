@@ -28,6 +28,7 @@ import {
 	isDeviceUnreachable,
 	isValidRssiDbm,
 } from "@/lib/device-status";
+import { readDeviceSyncMetadata } from "@/lib/device-sync";
 import { estimateDaysOfFeedRemaining } from "@/lib/feed-level";
 import { normalizeNotificationPrefs } from "@/lib/limits";
 import {
@@ -102,6 +103,9 @@ const baseSchema = z.object({
 const heartbeatSchema = baseSchema.extend({
 	rtc_ok: z.boolean(),
 	feeder_active: z.boolean(),
+	// Returned only after a user asks for an immediate refresh. The same id
+	// acknowledges the request so the UI knows a post-request heartbeat arrived.
+	sync_request_id: z.string().min(1).max(64).optional(),
 	// Additive OTA diagnostics — unknown keys were stripped before T-12b, so
 	// old servers and new units never disagreed about a heartbeat.
 	ota_state: z.string().min(1).max(32).optional(),
@@ -834,6 +838,38 @@ export const POST = withApi(
 					// feeder was silently marked recovered when this one reconnected.
 					if (wasOffline && device.pondId) {
 						await closeEpisode(tx, offlineEpisodeKey(device.id));
+					}
+
+					// Confirm the one-shot sync marker only when the authenticated
+					// device echoes its exact id. A regular heartbeat or a client-side
+					// refresh cannot falsely report that the unit answered the request.
+					if (parsed.data.sync_request_id) {
+						const syncRequest = await tx.deviceStateEvent.findFirst({
+							where: {
+								id: parsed.data.sync_request_id,
+								deviceId: device.id,
+								eventType: "sync_requested",
+							},
+							select: { id: true, createdAt: true, metadata: true },
+						});
+						if (syncRequest && !readDeviceSyncMetadata(syncRequest.metadata).acknowledgedAt) {
+							operations.push(
+								tx.deviceStateEvent.update({
+									where: { id: syncRequest.id },
+									data: {
+										metadata: {
+											requestedAt: syncRequest.createdAt.toISOString(),
+											acknowledgedAt: new Date().toISOString(),
+											protocol: "poll-heartbeat-v1",
+											firmwareVersion: parsed.data.firmware_version ?? null,
+											deviceTime: parsed.data.timestamp,
+											rtcOk: parsed.data.rtc_ok,
+											feederActive: parsed.data.feeder_active,
+										},
+									},
+								}),
+							);
+						}
 					}
 
 					for (const operation of operations) {

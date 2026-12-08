@@ -18,6 +18,12 @@ const mocks = vi.hoisted(() => {
 		biomassLog: {
 			findFirst: vi.fn(),
 		},
+		cropCycle: {
+			findFirst: vi.fn(),
+		},
+		mortalityLog: {
+			aggregate: vi.fn(),
+		},
 	};
 	return {
 		tx,
@@ -115,6 +121,8 @@ beforeEach(() => {
 	});
 	mocks.tx.pond.update.mockResolvedValue({});
 	mocks.tx.biomassLog.findFirst.mockResolvedValue({ avgWeightKg: 0.17 });
+	mocks.tx.cropCycle.findFirst.mockResolvedValue(null);
+	mocks.tx.mortalityLog.aggregate.mockResolvedValue({ _sum: { count: 0 } });
 	mocks.prisma.$transaction.mockImplementation(async (callback: (tx: unknown) => unknown) =>
 		callback(mocks.tx),
 	);
@@ -555,6 +563,10 @@ describe("applyGrowthPlanForPond success path", () => {
 			fcrAssumption: 1.5,
 			initialized: false,
 			note: "Weekly review.",
+			adjustmentWindowOverridden: false,
+			livePopulation: 500,
+			populationSource: "legacy_population",
+			deadFish: 0,
 		});
 
 		expect(mocks.revalidatePath.mock.calls).toEqual([
@@ -617,4 +629,101 @@ describe("applyGrowthPlanForPond success path", () => {
 			});
 		},
 	);
+});
+
+describe("applyGrowthPlanForPond with a staff-validated sample (Objective 3)", () => {
+	it("opens the 15-day interval only when the caller overrides it", async () => {
+		// The plan says the interval is closed and the transaction sees a recent
+		// event; both gates must stand down for a validated sample.
+		usePlan({ lastAdjustmentAt: "2026-02-25" });
+		mocks.tx.deviceStateEvent.findFirst.mockResolvedValue({ id: "event-1" });
+
+		const result = await applyGrowthPlanForPond({
+			pondId: POND,
+			ownerId: OWNER,
+			actorId: OWNER,
+			overrideAdjustmentWindow: true,
+		});
+
+		expect(result.success).toBe(true);
+		expect(mocks.tx.energyDevice.updateMany).toHaveBeenCalled();
+		expect(eventMetadata()).toMatchObject({ adjustmentWindowOverridden: true });
+	});
+
+	it("still refuses a non-window block when the interval is overridden", async () => {
+		usePlan({ latestSample: null });
+
+		const result = await applyGrowthPlanForPond({
+			pondId: POND,
+			ownerId: OWNER,
+			actorId: OWNER,
+			overrideAdjustmentWindow: true,
+		});
+
+		expect(result).toEqual({
+			success: false,
+			error: "The plan is not ready for an adjustment yet.",
+		});
+		expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+	});
+
+	it("still enforces the 10% one-step cap when the interval is overridden", async () => {
+		const result = await applyGrowthPlanForPond({
+			pondId: POND,
+			ownerId: OWNER,
+			actorId: OWNER,
+			grams: 700,
+			overrideAdjustmentWindow: true,
+		});
+
+		expect(result).toEqual({
+			success: false,
+			error: "A single adjustment is limited to 10%.",
+		});
+		expect(mocks.tx.energyDevice.updateMany).not.toHaveBeenCalled();
+	});
+
+	it("derives the dose from the live count (stocked − mortality)", async () => {
+		mocks.tx.cropCycle.findFirst.mockResolvedValue({
+			stockingCount: 500,
+			stockingDate: new Date("2026-01-01T00:00:00.000Z"),
+		});
+		mocks.tx.mortalityLog.aggregate.mockResolvedValue({ _sum: { count: 100 } });
+
+		const result = await applyGrowthPlanForPond({
+			pondId: POND,
+			ownerId: OWNER,
+			actorId: OWNER,
+		});
+
+		expect(result.success).toBe(true);
+		expect(eventMetadata()).toMatchObject({
+			livePopulation: 400,
+			deadFish: 100,
+			populationSource: "crop_cycle",
+		});
+		const rateUpdate = mocks.tx.pond.update.mock.calls[0]?.[0] as {
+			data: { feedingRatePct: number };
+		};
+		expect(rateUpdate.data.feedingRatePct).toBeCloseTo(3, 6);
+	});
+
+	it("scopes the mortality total to the active grow-out", async () => {
+		const stockingDate = new Date("2026-01-01T00:00:00.000Z");
+		mocks.tx.cropCycle.findFirst.mockResolvedValue({
+			stockingCount: 500,
+			stockingDate,
+		});
+
+		await applyGrowthPlanForPond({ pondId: POND, ownerId: OWNER, actorId: OWNER });
+
+		expect(mocks.tx.cropCycle.findFirst).toHaveBeenCalledWith({
+			where: { pondId: POND, status: "ACTIVE" },
+			select: { stockingCount: true, stockingDate: true },
+		});
+		expect(mocks.tx.mortalityLog.aggregate).toHaveBeenCalledWith({
+			where: { pondId: POND, recordedAt: { gte: stockingDate } },
+			_sum: { count: true },
+		});
+	});
 });

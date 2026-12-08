@@ -4,10 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-- `applyGrowthPlanForPond` is no longer a browser-callable server action that trusted the caller's `ownerId`; a static guard test prevents regressions.
-- Device-token reveals are audited and rate limited.
 
 ## [Unreleased]
+
+## [1.61.5] - 2026-12-08
 
 ### Added
 
@@ -25,7 +25,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Device Actions “Sync now” requests and confirms a fresh ESP32 heartbeat instead of being disabled.** Because the ESP32 initiates HTTPS from behind NAT, the server cannot push an inbound ping. Sync now records a short-lived request, the authenticated `/api/feed-command` poll returns its marker id, and the firmware sends an extra heartbeat after that poll. The ingest route only marks the request complete when the same authenticated device echoes that exact id; the settings page waits for this acknowledgement and refreshes the actual status/readings. Requests are tenant-scoped, permission-checked, coalesced, and expire rather than being presented as success when the unit is offline. No schema migration. Remote restart remains disabled because the current firmware does not expose a restart command.
 
-- **A verified OTA publish path with a rollback (#896).** Publishing used to be two hand-written uploads, which is how a channel and an image drift apart. `scripts/ota/publish-release.mjs` now verifies the envelope against the binary (size, sha256), the signature against the committed public key, and the manifest against the envelope (version, size, sha, key id, variant, relay pin); refuses a version that is not newer than the live channel; uploads; then downloads both objects again and re-checks them, so "published" means readable and identical. Every publish archives `channels/history/<version>.json`, and `--rollback <version>` repoints the fleet at an archived release after re-verifying its signature and stored image — no re-signing, no rebuild. `--dry-run` performs every check and uploads nothing. Eleven tests cover the guards in both directions.
+### Security
+
+- Pin the transitive `effect` dependency to `^3.22.1` (resolved `3.22.5`) to remediate advisory 1248071 (ReDoS in `Schema.TemplateLiteral`). `@prisma/config` 6.19.3 pins `3.21.0` exactly and no compatible Prisma release moves it yet; the override is registered in `pnpm-workspace.yaml`, `pnpm-lock.yaml`, and the security-override gate. Verified with `prisma validate`, `prisma generate`, the production build, and `pnpm audit --prod`.
+
+- `applyGrowthPlanForPond` is no longer a browser-callable server action that trusted the caller's `ownerId`; a static guard test prevents regressions.
+- Device-token reveals are audited and rate limited.
+
+## [1.61.4] - 2026-11-19
+
+### Changed
+
+- **The growth page and FCR calculator no longer carry the stored-report provenance note and markers (#966).** The note and the visual markers around a stored-report figure were removed; the FCR shown is computed from the current sampling window.
+
+## [1.61.3] - 2026-11-19
+
+### Changed
+
+- **The farmer calendar header carries the grow-out controls instead of a separate page header (#950).** The calendar page no longer renders its own `DashboardPageHeader`; `HarvestCalendar` renders the heading, the cycle controls and the capability badge in one compact row, with title, controls and badge in reading order. Covered by a compact-header contract test.
+
+## [1.61.2] - 2026-11-19
+
+### Fixed
+
+- **The water-temperature trend keeps a continuous timeline and starts at the release date (#951).** The 24-hour view returned only the hours that had a reading, so a short burst of telemetry compressed the axis and made the trend look broken. The window now returns every hour (or every day in the 7-day view) with `null` for a missing reading, the line connects those gaps for temperature while hopper keeps its gaps visible, the summary counts actual readings, and the axis starts at the active cycle's stocking date when that falls inside the selected window.
+
+## [1.61.1] - 2026-11-19
 
 ### Fixed
 
@@ -57,16 +82,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Hopper history shows the readings that exist, and the growth charts show their values (#947).** The History page opened on a seven-day window; when the feeder had been offline for most of that week the chart collapsed to a single unlabelled dot even though older readings existed. It now opens on the 30-day window, returns every day in the window (a missing day is a gap, not 0 %), counts only days that actually reported, and labels the newest reading on the plot. The Growth page's feed-level and ABW sparklines were custom SVGs with no axes, no values and no hover state; both use the shared line chart now, so they have date/value axes, point tooltips, a latest-point value label and a hidden data table. The feed-level chart also queries the 30-day daily series instead of the last 30 rows, and the ABW card states the latest sample date (#947).
 
+## [1.61.0] - 2026-11-11
+
+### Added
+
+- **The physical button dose can now match a scheduled meal above 500 g.** The firmware's `button_feed_grams` envelope, the server field table/schema, and the dashboard input now share a 1-5,000 g range (previously 1-500 g). The button remains a manual trigger: the daily ceiling, the rolling-hour limit, safe mode and the relay-time envelope still refuse an unsafe dose. The device applies the new value on its next poll; once this image is installed, no further reflash is needed to change the button dose within that range.
+
+### Fixed
+
 - **The feed-button GPIO interrupt is masked while the relay is on, fixing a field panic.** A 500 g dose on the CICT unit reproduced `LoadProhibited` in `__onPinInterrupt` (`esp32-hal-gpio.c:155`); the core dump showed the button ISR firing on motor noise while `feederActive`, with a corrupted handler pointer. The firmware now disables the button's GPIO interrupt before energizing the relay and re-enables it after the post-dose quiet window, with a 200 ms grace for any latched edge. The button is already ignored during a dispense, so no feeding behavior changes. An RC filter on GPIO23 is still recommended to reduce the line noise itself.
 
+## [1.60.0] - 2026-11-09
+
+### Added
+
+- **A verified OTA publish path with a rollback (#896).** Publishing used to be two hand-written uploads, which is how a channel and an image drift apart. `scripts/ota/publish-release.mjs` now verifies the envelope against the binary (size, sha256), the signature against the committed public key, and the manifest against the envelope (version, size, sha, key id, variant, relay pin); refuses a version that is not newer than the live channel; uploads; then downloads both objects again and re-checks them, so "published" means readable and identical. Every publish archives `channels/history/<version>.json`, and `--rollback <version>` repoints the fleet at an archived release after re-verifying its signature and stored image — no re-signing, no rebuild. `--dry-run` performs every check and uploads nothing. Eleven tests cover the guards in both directions.
+
+### Changed
+
+- **Dependency refresh and the Biome 2.6.5 migration (#919–#923, #928).** Supabase, Next/React, Playwright, Biome and supporting packages were updated. The Biome config was migrated to v2 while preserving the v1 file scope, import sort and a11y rule set; the combined first-load JS budgets were re-baselined from the CI measurements with the documented 2% headroom.
+- **Dashboard notifications now run inside the request-scoped tenant transaction (#711).** The read path resolves the member org scope and applies the RLS context before querying. RLS is still not enforced: the app connection remains `postgres` with `BYPASSRLS`, and the remaining slices and the role switch stay tracked in the issue.
+
+### Fixed
+
+- **The feed-button GPIO interrupt is masked while the relay is on, fixing a field panic.** A 500 g dose on the CICT unit reproduced `LoadProhibited` in `__onPinInterrupt` (`esp32-hal-gpio.c:155`); the core dump showed the button ISR firing on motor noise while `feederActive`, with a corrupted handler pointer. The firmware now disables the button's GPIO interrupt before energizing the relay and re-enables it after the post-dose quiet window, with a 200 ms grace for any latched edge. The button is already ignored during a dispense, so no feeding behavior changes. An RC filter on GPIO23 is still recommended to reduce the line noise itself.
 - **The device page shows the firmware version, and RTC health is stated explicitly (#661).** `getDeviceDetail` read `diag.version`, but every unit reports `diag.fw`, so the version row was blank on real hardware while fixture data masked it. The loader now reads `fw` with `version` as a fallback. RTC reads "OK" or "RTC not set" instead of falling back to "No RTC", which conflated an unset clock with a missing module — the distinction matters because an unset clock still feeds, just on a drifting schedule.
 
 - **A cleared safe-mode refusal no longer keeps the dashboard's health alert glowing (#729).** `deviceHealthNeedsAction` treated any refusal inside the 24-hour lookback as an active alert, so the field unit's 22:00 safe-mode refusal kept the alerts panel lit after safe mode cleared at 22:30 — hours after nothing was wrong. A refusal is now actionable for 15 minutes; it remains visible as history for the rest of the window, and `safeMode`/`faults` stay the authority on whether the unit needs attention now.
 
+- **The dashboard welcome greeting is back above the alerts in the right rail (#918).** The actionable alert cards now sit second, directly below the greeting.
 
 ### Security
 
-- **Next.js is upgraded from 16.4.2 to 16.4.6.** The seven moderate advisories affecting 16.4.2 (image SVG bypass, HttpOnly cookie exposure, cross-client response injection, `use cache` cache disclosure/poisoning across binary arguments/root params, and `unstable_cache()` root-param disclosure) are fixed in 16.4.5; 16.4.6 adds the latest 16.4.x backports. The minimum-patch choice avoids the broader 16.5.1 minor. React, next-intl, Prisma and the app configuration are unchanged; `next typegen` + typecheck and the focused advisor/Next-config tests pass.
+- **Next.js is upgraded from 16.4.2 to 16.4.5.** The seven moderate advisories affecting 16.4.2 (image SVG bypass, HttpOnly cookie exposure, cross-client response injection, `use cache` cache disclosure/poisoning across binary arguments/root params, and `unstable_cache()` root-param disclosure) are fixed in 16.4.5. The minimum-patch choice avoids the broader 16.5.1 minor. React, next-intl, Prisma and the app configuration are unchanged; `next typegen` + typecheck and the focused advisor/Next-config tests pass.
 
 ## [1.59.1] - 2026-11-08
 

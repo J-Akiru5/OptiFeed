@@ -34,7 +34,7 @@ Fidelity ceiling: **clean product-visual quality, not photoreal.** The clear hop
 Verified environment:
 
 - Blender `5.2.3 LTS` at `C:\Program Files\Blender Foundation\Blender 5.2\blender.exe`
-- Next.js `16.4.6`, React `19.2.4`, pnpm `10.33.3`
+- Next.js `16.4.5`, React `19.3.1`, pnpm `10.33.3`
 - `origin/develop` at `9ab1cab`, package version `1.25.0`
 - `@react-three/fiber` `9.8.2` peer range is React `>=19 <19.4` — compatible
 - CSP is `script-src 'self' 'unsafe-inline'`; no CDN scripts, no WASM eval

@@ -22,10 +22,6 @@ overrides:
   effect: ^3.22.1
   proxy-addr: ^2.0.8
   source-map-js: ^1.2.2
-  # Advisory 1252168: Zip Slip in unzipper <=0.12.3, patched in 0.12.4.
-  # ExcelJS 4.4.0 declares ^0.10.11 and is the only consumer; the XLSX
-  # import/export suite covers the reader that ExcelJS drives.
-  unzipper: ^0.12.5
   exceljs>uuid: 11.1.1
   uuid@^8.3.0: 11.1.1
   minimatch@^3.0.4: 3.1.5

@@ -7,6 +7,13 @@
 			"reason": "Build/CLI only, never shipped: the path is @prisma/client -> optional prisma CLI -> @prisma/config, which merges prisma.config.ts while the CLI runs. The generated runtime client does not import it, and no request-controlled object reaches the merge. The fix is deepmerge-ts 8 (a major) inside a Prisma 6.19.3 tree that pins 7.1.5 exactly; take it with the Prisma upgrade instead of forcing a major override here.",
 			"expires": "2027-01-27",
 			"owner": "I-62"
+		},
+		{
+			"id": 1252168,
+			"package": "unzipper",
+			"reason": "Reached only through exceljs 4.4.0 -> unzipper. ExcelJS pins unzipper to ^0.10.11 and the patched line (0.12.4+) is outside that declared range, so a forced override would be a major of a transitive dependency rather than a floor pin (supply-chain policy §5). The app parses uploads with ExcelJS's buffer reader (workbook.xlsx.load), which uses JSZip; it never uses the streaming reader that invokes unzipper, so the Zip Slip write path is not reachable. Follow-up: move XLSX parsing to a maintained reader, or take the unzipper line when ExcelJS releases a compatible version.",
+			"expires": "2027-03-08",
+			"owner": "I-62"
 		}
 	]
 }

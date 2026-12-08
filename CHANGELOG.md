@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.61.5] - 2026-12-08
+
+### Added
+
+- **Device Actions “Sync now” requests and confirms a fresh ESP32 heartbeat instead of being disabled.** Because the ESP32 initiates HTTPS from behind NAT, the server cannot push an inbound ping. Sync now records a short-lived request, the authenticated `/api/feed-command` poll returns its marker id, and the firmware sends an extra heartbeat after that poll. The ingest route only marks the request complete when the same authenticated device echoes that exact id; the settings page waits for this acknowledgement and refreshes the actual status/readings. Requests are tenant-scoped, permission-checked, coalesced, and expire rather than being presented as success when the unit is offline. No schema migration. Remote restart remains disabled because the current firmware does not expose a restart command.
+
 ### Security
 
 - Pin the transitive `effect` dependency to `^3.22.1` (resolved `3.22.5`) to remediate advisory 1248071 (ReDoS in `Schema.TemplateLiteral`). `@prisma/config` 6.19.3 pins `3.21.0` exactly and no compatible Prisma release moves it yet; the override is registered in `pnpm-workspace.yaml`, `pnpm-lock.yaml`, and the security-override gate. Verified with `prisma validate`, `prisma generate`, the production build, and `pnpm audit --prod`.

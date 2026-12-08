@@ -535,7 +535,7 @@ export function FeedingPredictionCard({
 									</div>
 									<div className="rounded-2xl border border-gray-100 bg-white/80 p-3 dark:border-gray-700/60 dark:bg-gray-900/60">
 										<p className="text-[9px] font-black uppercase tracking-wider text-gray-400 dark:text-gray-500">
-											{t("dailyTotal")}
+											{t("recommendedDailyTotal")}
 										</p>
 										<p className="mt-1 text-sm font-black text-gray-900 dark:text-gray-100">
 											{factors.dailyFeedG !== null ? `${factors.dailyFeedG.toFixed(1)} g` : "—"}

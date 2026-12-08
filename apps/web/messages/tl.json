@@ -1363,6 +1363,7 @@
 				"currentSchedule": "Kasalukuyang iskedyul",
 				"mealsPerDay": "Pagpapakain / araw",
 				"dailyTotal": "Kabuuan kada araw",
+				"recommendedDailyTotal": "Inirerekomendang arawan",
 				"lastSample": "Huling sample",
 				"daysAgo": "{days} araw ang nakalipas",
 				"confidence": "Kumpiyansa",

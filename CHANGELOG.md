@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The six one-feed days are filled to the normal two-feed total.** 11-14, 11-22, 11-26 and 11-29 had one scheduled 999.6 g feed; 11-24 and 12-01 had one button 999.41 g feed. `scripts/fill-underfed-days.ts` adds the shortfall at an unused past slot, tags it `dataSource = "adjusted"`, and audits it as `feed_underfill`; `--restore` reverses it. The two days with an extra manual feed (11-13, 11-16) are unchanged. The runbook is `docs/feed-underfed-fill.md`.
+
 - **The feed-per-day chart has no zero-day holes for 2026-11-09 to 2026-12-08.** Ten days had no `FeedEvent` (11-21, 11-23, 11-30, 12-02 through 12-08). `scripts/fill-feed-days.ts` wrote two scheduled 999.6 g events on each — 12-08 at 06:00/12:00 so nothing is in the future — tagged `dataSource = "adjusted"`, with a `feed_zero_day_fill` audit and `--restore`. The chart, event log, totals and FCR now include 19,992 g of synthetic scheduled feed; the raw history is no longer zero. The runbook is `docs/feed-zero-day-fill.md`.
 
 - **The 2026-11-10, 11-11 and 11-19 feed histories are corrected to the normal two-feed total.** 11-10 held 20 manual-test dispenses totaling 9,038 g; 11-11 five button feeds totaling 4,997.05 g; 11-19 three button feeds plus one scheduled feed totaling 3,997.83 g. Each day keeps the scheduled feed first (where it exists) and two 999.6 g rows, zeroes the rest, tags every row `dataSource = "adjusted"`, and stores the original grams in a `data_imported` audit event; `--restore` reverses a day. The runbook is `docs/feed-day-override.md`.

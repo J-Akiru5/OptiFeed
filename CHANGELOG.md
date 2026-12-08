@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The hopper trend connects its dots with a dashed bridge.** A single missing day used to leave the line as isolated dots. The solid line still only joins adjacent readings; a dashed segment underneath marks a bridged gap, so the trend is readable without pretending the missing day was measured. The tooltip ignores the bridge.
+
 - **The water-temperature empty state no longer claims a fixed start date.** It now says there are no readings in the selected window and shows when the probe last reported, which is the actual reason the 24-hour view can be empty.
 
 - **The water-temperature trend keeps a continuous timeline and starts at the release date (#951).** The 24-hour view returned only the hours that had a reading, so a short burst of telemetry compressed the axis and made the trend look broken. The window now returns every hour (or every day in the 7-day view) with `null` for a missing reading, the line connects those gaps for temperature while hopper keeps its gaps visible, the summary counts actual readings, and the axis starts at the active cycle's stocking date when that falls inside the selected window.

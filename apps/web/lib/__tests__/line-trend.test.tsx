@@ -30,10 +30,20 @@ vi.mock("recharts", async () => {
 				children,
 			),
 		CartesianGrid: () => null,
-		Line: ({ connectNulls }: { connectNulls?: boolean }) =>
+		Line: ({
+			connectNulls,
+			strokeDasharray,
+			tooltipType,
+		}: {
+			connectNulls?: boolean;
+			strokeDasharray?: string;
+			tooltipType?: string;
+		}) =>
 			React.createElement("span", {
 				"data-testid": "line",
 				"data-connect-nulls": String(connectNulls),
+				"data-dash": strokeDasharray ?? "",
+				"data-tooltip-type": tooltipType ?? "",
 			}),
 		Tooltip: () => null,
 		XAxis: () => null,
@@ -133,5 +143,39 @@ describe("LineTrend", () => {
 			/>,
 		);
 		expect(connected).toContain('data-connect-nulls="true"');
+	});
+
+	it("bridges gaps with a dashed line while the solid line stays broken", () => {
+		const points = [
+			{ label: "2026-12-03", value: 62 },
+			{ label: "2026-12-04", value: null },
+			{ label: "2026-12-06", value: 60.7 },
+		];
+
+		const bridged = renderToStaticMarkup(
+			<LineTrend
+				title="Hopper level"
+				summary="Hopper level history"
+				labels={LABELS}
+				points={points}
+				bridgeGaps
+			/>,
+		);
+		expect(bridged).toContain('data-connect-nulls="true"');
+		expect(bridged).toContain('data-connect-nulls="false"');
+		expect(bridged).toContain('data-dash="4 4"');
+		expect(bridged).toContain('data-tooltip-type="none"');
+
+		const connected = renderToStaticMarkup(
+			<LineTrend
+				title="Hopper level"
+				summary="Hopper level history"
+				labels={LABELS}
+				points={points}
+				bridgeGaps
+				connectGaps
+			/>,
+		);
+		expect(connected).not.toContain('data-dash="4 4"');
 	});
 });

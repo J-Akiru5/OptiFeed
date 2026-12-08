@@ -359,6 +359,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 						decimals={1}
 						height={260}
 						showDots
+						bridgeGaps
 						markLatest
 					/>
 				</div>

@@ -751,6 +751,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							decimals={0}
 							height="100%"
 							showDots
+							bridgeGaps
 							markLatest
 						/>
 						<div className="flex min-h-0 min-w-0 flex-col">

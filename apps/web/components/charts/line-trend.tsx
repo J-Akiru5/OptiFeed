@@ -38,9 +38,15 @@ export interface LineTrendProps extends ChartProps {
 	showDots?: boolean;
 	/**
 	 * Join across null buckets. Water temperature changes slowly enough that a
-	 * missing hour can be connected; hopper level must keep its gaps visible.
+	 * missing hour can be connected; hopper level keeps the solid line broken.
 	 */
 	connectGaps?: boolean;
+	/**
+	 * Draw a dashed bridge across gaps instead of a solid one. The solid line
+	 * still only joins adjacent readings, so a missing day stays visibly
+	 * inferred while the dots remain connected.
+	 */
+	bridgeGaps?: boolean;
 	/**
 	 * Mark the most recent non-null reading with a dot and print its value on
 	 * the plot, so a sparse series still tells the reader what the last
@@ -64,6 +70,7 @@ export function LineTrend({
 	temporal = false,
 	showDots = false,
 	connectGaps = false,
+	bridgeGaps = false,
 	markLatest = false,
 	className,
 	plotClassName,
@@ -145,6 +152,22 @@ export function LineTrend({
 							title,
 						]}
 					/>
+					{bridgeGaps && !connectGaps && valueCount > 1 ? (
+						<Line
+							type="monotone"
+							dataKey="value"
+							name={title}
+							stroke={stroke}
+							strokeWidth={2.5}
+							dot={false}
+							activeDot={false}
+							legendType="none"
+							tooltipType="none"
+							strokeDasharray="4 4"
+							isAnimationActive={false}
+							connectNulls
+						/>
+					) : null}
 					<Line
 						type="monotone"
 						dataKey="value"

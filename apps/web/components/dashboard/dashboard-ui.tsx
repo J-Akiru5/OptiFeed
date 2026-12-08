@@ -63,10 +63,16 @@ export function DashboardPageHeader({
 	className,
 }: DashboardPageHeaderProps) {
 	return (
+		// `@container` sizes the header from its own box, not the viewport
+		// (#990). The same component is a full-width page heading on most
+		// routes and a ~22rem column inside the dashboard rail; there the
+		// viewport-based `sm:` row squeezed the greeting until `break-words`
+		// split "Welcome" mid-word. The title takes the full row while the
+		// container is narrow and the action wraps underneath it.
 		<header
-			className={cn("flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between", className)}
+			className={cn("@container flex flex-wrap items-start justify-between gap-4", className)}
 		>
-			<div className="flex min-w-0 items-start gap-3">
+			<div className="flex w-full min-w-0 items-start gap-3 @[32rem]:w-auto @[32rem]:flex-1">
 				{mascot && (
 					<span className="mt-0.5 shrink-0 sm:hidden">
 						<Mascot pose={mascot} size={40} />
@@ -91,10 +97,11 @@ export function DashboardPageHeader({
 					    greeting header is the exception: it wants the warm line. */}
 					{/* Long translated greetings (Tagalog is longer than English) must
 					    wrap inside the column instead of clipping or squeezing the
-					    actions beside them. */}
+					    actions beside them. `break-normal` keeps a word whole: only
+					    real word boundaries may break, never "Welcom/e back," (#990). */}
 					<h1
 						className={cn(
-							"font-black tracking-tight break-words text-balance text-[#0A3D62] dark:text-[#5b9bd5]",
+							"font-black tracking-tight text-balance break-normal text-[#0A3D62] dark:text-[#5b9bd5]",
 							mascot
 								? "text-xl sm:text-2xl lg:text-3xl"
 								: "sr-only text-2xl lg:not-sr-only lg:text-3xl",
@@ -116,10 +123,11 @@ export function DashboardPageHeader({
 				</div>
 			</div>
 
-			{/* Full-width row under the text below `sm` so the action can never
-			    overlap the greeting; right-aligned beside it from `sm` up. */}
+			{/* Full-width row under the text while the header is narrow so the
+			    action can never overlap the greeting; right-aligned beside it
+			    once the container is at least 32rem wide. */}
 			{actions && (
-				<div className="flex w-full shrink-0 flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end">
+				<div className="flex w-full shrink-0 flex-wrap items-center justify-start gap-2 @[32rem]:w-auto @[32rem]:justify-end">
 					{actions}
 				</div>
 			)}

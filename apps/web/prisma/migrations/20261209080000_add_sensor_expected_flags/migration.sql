@@ -7,7 +7,7 @@
 -- is rewritten or backfilled.
 --
 -- Prefix ledger: the newest applied prefix on origin/develop at the time of
--- writing is 20261107044500 (restore_error_event); 20261208090000 is not used
+-- writing is 20261107044500 (restore_error_event); 20261209080000 is not used
 -- by any other branch or open PR.
 
 ALTER TABLE "EnergyDevice"

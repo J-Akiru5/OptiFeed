@@ -45,9 +45,17 @@ Before this pass the imported Nov/Dec labels were `Sampling 7/8/9`, so Sampling
 | 3 | 775 g | 25.8 g | 14.80 cm | 30 |
 | 4 | 2,105 g | 70.2 g | 19.80 cm | 30 |
 | 5 | 4,208 g | 140.3 g | 24.31 cm | 30 |
-| 6 | 5,638 g | 187.9 g | 26.55 cm | 30 |
-| 7 | 6,572 g | 219.1 g | 28.24 cm | 30 |
-| 8 | 7,505 g | 250.2 g | 29.78 cm | 30 |
+| 6 | 5,700 g | 190.0 g | 26.98 cm | 30 |
+| 7 | 7,200 g | 240.0 g | 29.25 cm | 30 |
+| 8 | 8,160 g | 272.0 g | 30.54 cm | 30 |
+
+The Nov/Dec rows come from the updated workbook
+`Precision_3.0_Samplings_1.0.xlsx`, which supersedes the earlier Nov 06 /
+Nov 21 / Dec 06 totals. The newest file
+`Precision_3.0_Samplings_1.0 (1).xlsx` keeps those values and fixes the August
+sheet names (`Precision_Aug22_30` now holds the 95 g precision group); the
+script falls back to that name automatically, and a dry run reports **0 logs
+need an update**.
 
 The script re-reads every changed log after writing and checks the total,
 average, length, label and fish-row sum. It exits with code 2 on a mismatch.

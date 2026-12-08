@@ -325,6 +325,15 @@ try {
 
 	const plans: PlanRow[] = [];
 	for (const sample of SAMPLES) {
+		// The updated workbook fixed the August labels and renamed the sheets:
+		// Manual_Aug22_30 is now the 106 g manual group, while Precision_Aug22_30
+		// holds the corrected 95 g precision group. Fall back to that name when
+		// the original swapped sheet is absent.
+		const sheetName = workbook.getWorksheet(sample.sheet)
+			? sample.sheet
+			: sample.date === "2026-08-22" && workbook.getWorksheet("Precision_Aug22_30")
+				? "Precision_Aug22_30"
+				: sample.sheet;
 		const dayStart = localDayStart(sample.date);
 		const dayEnd = new Date(dayStart.getTime() + DAY_MS - 1);
 		const logs = await prisma.biomassLog.findMany({
@@ -351,7 +360,7 @@ try {
 				date: sample.date,
 				sheet: sample.sheet,
 				sampling: sample.sampling,
-				values: readSheet(workbook, sample.sheet, sample.sampling),
+				values: readSheet(workbook, sheetName, sample.sampling),
 				existing: {
 					id: "missing",
 					batchLabel: null,
@@ -369,7 +378,7 @@ try {
 			});
 			continue;
 		}
-		const values = readSheet(workbook, sample.sheet, sample.sampling);
+		const values = readSheet(workbook, sheetName, sample.sampling);
 		const labelChanged = existing.batchLabel !== values.label;
 		const valuesChanged =
 			existing.sampleCount !== values.sampleCount ||

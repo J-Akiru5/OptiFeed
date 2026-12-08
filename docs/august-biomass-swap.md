@@ -1,11 +1,10 @@
 # August 22 sampling group swap
 
-The workbook labels the two **2026-08-22** sampling groups the wrong way round:
-
-- `Manual_Aug22_30` is the **precision** group: 30 fish, **95 g**, **3.167 g**
-  average, **7.96 cm** average length.
-- `Precision_Aug22_30` is the **manual** group: 30 fish, 106 g, 3.533 g average,
-  7.867 cm average length.
+In the original workbook, the **2026-08-22** group labels were swapped: the
+precision sample was in `Manual_Aug22_30` (**95 g**, **3.167 g**, **7.96 cm**)
+and the manual sample was in `Precision_Aug22_30` (106 g, 3.533 g, 7.867 cm).
+The updated `Precision_3.0_Samplings_1.0.xlsx` now labels the **95 g** group as
+Precision Feeding, matching this correction.
 
 The database had imported the `Precision_Aug22_30` sheet, so the August 22
 `BiomassLog` held 106 g / 3.533 g / 7.867 cm. Its `avgWeightKg` was also 3.1 g,

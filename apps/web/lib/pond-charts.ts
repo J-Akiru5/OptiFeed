@@ -307,3 +307,25 @@ export async function getWaterTempSeries(
 		keys,
 	);
 }
+
+/**
+ * How many rows in the current water-temperature window were reconstructed by
+ * the backfill job. The chart shows a small note when this is non-zero so an
+ * estimated reading is never presented as a raw probe measurement.
+ */
+export async function countBackfilledWaterTemp(
+	deviceIds: ReadonlyArray<string>,
+	range: WaterTempRange,
+	now = new Date(),
+	startAt: Date | null = null,
+): Promise<number> {
+	if (deviceIds.length === 0) return 0;
+	const { start, end } = resolveWaterTempWindow(range, now, startAt);
+	return prisma.waterTempLog.count({
+		where: {
+			deviceId: { in: [...deviceIds] },
+			dataSource: "backfill",
+			recordedAt: { gte: start, lt: end },
+		},
+	});
+}

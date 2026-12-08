@@ -70,7 +70,12 @@ import { IN_FLIGHT_FEED_STATUSES } from "@/lib/feed/commands";
 import { getFeedNowLimitForDevice } from "@/lib/feed/feed-now-limit";
 import { getLiveCountForPond, mortalityRatePct } from "@/lib/growth/live-count";
 import type { DashboardSnapshotData } from "@/lib/offline/snapshots";
-import { getFeedPerDayBySource, getHopperLevelSeries, getWaterTempSeries } from "@/lib/pond-charts";
+import {
+	countBackfilledWaterTemp,
+	getFeedPerDayBySource,
+	getHopperLevelSeries,
+	getWaterTempSeries,
+} from "@/lib/pond-charts";
 import { getActivePond } from "@/lib/pond-selection";
 import { computeDeterministicPrediction } from "@/lib/prediction";
 import prisma from "@/lib/prisma";
@@ -235,6 +240,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		currentConfig,
 		feedingHistory,
 		waterTempPoints,
+		waterTempBackfill,
 		feedChart,
 		hopperPoints,
 		driftWindow,
@@ -254,6 +260,14 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		energyDevice
 			? getWaterTempSeries([energyDevice.id], waterRange, now, activeCycle?.stockingDate ?? null)
 			: Promise.resolve([]),
+		energyDevice
+			? countBackfilledWaterTemp(
+					[energyDevice.id],
+					waterRange,
+					now,
+					activeCycle?.stockingDate ?? null,
+				)
+			: Promise.resolve(0),
 		getFeedPerDayBySource(deviceIds),
 		getHopperLevelSeries(deviceIds, DEFAULT_HOPPER_RANGE),
 		// One loader for every surface (#6): device output only, seven days.
@@ -405,12 +419,27 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		name: tCommon("charts.name"),
 		empty: tCommon("charts.empty"),
 	};
-	const waterRangeLabel = waterRange === "24h" ? t("waterRange24h") : t("waterRange7d");
+	const waterRangeLabel =
+		waterRange === "24h"
+			? t("waterRange24h")
+			: waterRange === "7d"
+				? t("waterRange7d")
+				: t("waterRange30d");
 	const latestWaterTemp =
 		energyDevice?.waterTempOk && energyDevice.waterTempC !== null
 			? `${energyDevice.waterTempC.toFixed(1)}°C`
 			: "—";
 	const waterTempReadings = waterTempPoints.filter((point) => point.value !== null).length;
+	const waterTempLastReading = energyDevice?.waterTempUpdatedAt
+		? formatFarmDateTime(energyDevice.waterTempUpdatedAt, tDates)
+		: null;
+	const waterEmptyLabel = waterTempLastReading
+		? t("waterChartEmptyLast", {
+				range: waterRangeLabel,
+				date: waterTempLastReading.date,
+				time: waterTempLastReading.time,
+			})
+		: t("waterChartEmpty", { range: waterRangeLabel });
 
 	const sourceSeriesLabels = Object.fromEntries(
 		feedChart.stack.sources.map((source) => [source, tHist(`source_${feedSourceKey(source)}`)]),
@@ -685,7 +714,11 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 											: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800",
 									)}
 								>
-									{option === "24h" ? t("waterRange24h") : t("waterRange7d")}
+									{option === "24h"
+										? t("waterRange24h")
+										: option === "7d"
+											? t("waterRange7d")
+											: t("waterRange30d")}
 								</Link>
 							))}
 						</nav>
@@ -720,23 +753,30 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							showDots
 							markLatest
 						/>
-						<LazyLineTrend
-							className="ofd-chart-card min-w-0"
-							plotClassName="ofd-plot"
-							title={t("waterChartTitle")}
-							summary={t("waterChartSummary", {
-								range: waterRangeLabel,
-								points: waterTempReadings,
-								latest: latestWaterTemp,
-							})}
-							labels={{ ...chartLabels, empty: t("waterChartEmpty") }}
-							points={waterTempPoints}
-							unit="°C"
-							decimals={1}
-							height="100%"
-							showDots
-							connectGaps
-						/>
+						<div className="flex min-h-0 min-w-0 flex-col">
+							<LazyLineTrend
+								className="ofd-chart-card min-w-0 flex-1"
+								plotClassName="ofd-plot"
+								title={t("waterChartTitle")}
+								summary={t("waterChartSummary", {
+									range: waterRangeLabel,
+									points: waterTempReadings,
+									latest: latestWaterTemp,
+								})}
+								labels={{ ...chartLabels, empty: waterEmptyLabel }}
+								points={waterTempPoints}
+								unit="°C"
+								decimals={1}
+								height="100%"
+								showDots
+								connectGaps
+							/>
+							{waterTempBackfill > 0 && (
+								<p className="mt-1 px-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
+									{t("waterEstimatedNote", { count: waterTempBackfill })}
+								</p>
+							)}
+						</div>
 					</div>
 				</div>
 

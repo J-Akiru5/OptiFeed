@@ -39,12 +39,18 @@ describe("parseHopperRange", () => {
 });
 
 describe("parseWaterTempRange", () => {
-	it("accepts the week view and defaults to 24 hours", () => {
+	it("accepts the day, week and month views", () => {
 		expect(parseWaterTempRange("7d")).toBe("7d");
 		expect(parseWaterTempRange("24h")).toBe("24h");
+		expect(parseWaterTempRange("30d")).toBe("30d");
 		for (const value of [undefined, null, "", "7", "30", "abc"]) {
-			expect(parseWaterTempRange(value)).toBe("24h");
+			expect(parseWaterTempRange(value)).toBe("7d");
 		}
+	});
+
+	it("uses the requested fallback for the history page", () => {
+		expect(parseWaterTempRange(undefined, "30d")).toBe("30d");
+		expect(parseWaterTempRange("7d", "30d")).toBe("7d");
 	});
 });
 
@@ -110,6 +116,16 @@ describe("resolveWaterTempWindow", () => {
 		expect(window.start.toISOString()).toBe("2026-10-20T16:00:00.000Z");
 		expect(window.keys).toHaveLength(7);
 		expect(window.keys[0]).toBe("2026-10-21");
+		expect(window.keys.at(-1)).toBe("2026-10-27");
+	});
+
+	it("uses thirty daily buckets for the month view", () => {
+		const window = resolveWaterTempWindow("30d", NOW);
+
+		expect(window.bucket).toBe("day");
+		expect(window.start.toISOString()).toBe("2026-09-27T16:00:00.000Z");
+		expect(window.keys).toHaveLength(30);
+		expect(window.keys[0]).toBe("2026-09-28");
 		expect(window.keys.at(-1)).toBe("2026-10-27");
 	});
 

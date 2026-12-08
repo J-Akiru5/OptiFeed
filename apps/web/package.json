@@ -25,6 +25,7 @@
 		"test:e2e:smoke": "playwright test --config=playwright.smoke.config.ts",
 		"seed:dev": "tsx prisma/seed-dev.ts",
 		"seed:tenant-b": "tsx scripts/seed-tenant-b.ts",
+		"backfill:water-temp": "tsx scripts/backfill-water-temp.ts",
 		"cron:apply": "tsx scripts/ops/apply-cron-schedules.ts",
 		"cron:health": "node scripts/ops/check-cron-health.mjs",
 		"cron:smoke": "node scripts/ops/smoke-cron-endpoints.mjs",

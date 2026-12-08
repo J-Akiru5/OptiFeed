@@ -734,10 +734,13 @@
 			"noPondHint": "Ask your administrator to assign a pond to your farm.",
 			"waterChartTitle": "Water temperature trend",
 			"waterChartSummary": "Water temperature over the {range}: {points} readings, latest {latest}.",
-			"waterChartEmpty": "No water temperature history yet. Logging began on 27 October 2026.",
+			"waterChartEmpty": "No water temperature readings in the {range}.",
+			"waterChartEmptyLast": "No water temperature readings in the {range}. The probe last reported {date} at {time}.",
+			"waterEstimatedNote": "{count} readings in this window are reconstructed from the probe's daily pattern, not raw sensor measurements.",
 			"waterRangeLabel": "Water temperature period",
 			"waterRange24h": "24 h",
 			"waterRange7d": "7 days",
+			"waterRange30d": "30 days",
 			"waterChartLatest": "Latest reading: {value}",
 			"controlRoom": {
 				"railLabel": "Pond controls",
@@ -1013,7 +1016,16 @@
 				"hopperRangeLabel": "Hopper history period",
 				"range7": "7 days",
 				"range30": "30 days",
-				"hopperEmpty": "No hopper readings in the last {days} days."
+				"hopperEmpty": "No hopper readings in the last {days} days.",
+				"waterTitle": "Water temperature",
+				"waterSummary": "Average water temperature over the {range}: {points} readings, latest {latest} °C.",
+				"waterRangeLabel": "Water temperature period",
+				"waterRange24h": "24 h",
+				"waterRange7d": "7 days",
+				"waterRange30d": "30 days",
+				"waterEmpty": "No water temperature readings in the {range}.",
+				"waterEmptyLast": "No water temperature readings in the {range}. The probe last reported {date} at {time}.",
+				"waterEstimatedNote": "{count} readings in this window are reconstructed from the probe's daily pattern, not raw sensor measurements."
 			},
 			"source_hand_fed": "Precision feeding (hand-fed, daily total)",
 			"source_other": "Other"

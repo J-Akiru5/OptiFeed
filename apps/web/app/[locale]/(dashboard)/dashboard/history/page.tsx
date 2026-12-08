@@ -11,16 +11,25 @@ import { getFeedEvents } from "@/lib/actions/history";
 import { canWrite } from "@/lib/auth/session";
 import {
 	DEFAULT_HISTORY_HOPPER_RANGE,
+	DEFAULT_HISTORY_WATER_TEMP_RANGE,
 	FEED_CHART_DAYS,
 	HOPPER_RANGE_DAYS,
+	WATER_TEMP_RANGES,
 	parseHopperRange,
+	parseWaterTempRange,
 } from "@/lib/chart-windows";
 import { formatFarmDateTime } from "@/lib/date-local";
 import { toHopperSnapshot } from "@/lib/device-hopper";
 import { formatFeedAmount, isDailyTotalSource } from "@/lib/feed-figures";
 import { FEED_EVENT_SOURCES, feedSourceKey } from "@/lib/feed-sources";
 import type { HistorySnapshotData } from "@/lib/offline/snapshots";
-import { getFeedPerDayBySource, getFeedTotals, getHopperLevelSeries } from "@/lib/pond-charts";
+import {
+	countBackfilledWaterTemp,
+	getFeedPerDayBySource,
+	getFeedTotals,
+	getHopperLevelSeries,
+	getWaterTempSeries,
+} from "@/lib/pond-charts";
 import { getActivePond } from "@/lib/pond-selection";
 import prisma from "@/lib/prisma";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
@@ -45,6 +54,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 	const tDates = await getTranslations("dates");
 	const params = await searchParams;
 	const hopperRange = parseHopperRange(first(params.hopper), DEFAULT_HISTORY_HOPPER_RANGE);
+	const waterRange = parseWaterTempRange(first(params.water), DEFAULT_HISTORY_WATER_TEMP_RANGE);
 	const pond = await getActivePond();
 
 	if (!pond) {
@@ -67,6 +77,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 			id: true,
 			feedLevelPercent: true,
 			feedLevelUpdatedAt: true,
+			waterTempUpdatedAt: true,
 			lastSeenAt: true,
 			hopperCapacityG: true,
 			gramsPerFeeding: true,
@@ -82,16 +93,19 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 	// ids as the table, so the charts cannot show another pond's history.
 	const pageSize = await getListPageSize();
 	const statusPolicy = await getDeviceStatusPolicy();
-	const [initialPage, feedChart, hopperPoints, feedTotals] = await Promise.all([
-		getFeedEvents({
-			deviceIds,
-			page: 1,
-			pageSize,
-		}),
-		getFeedPerDayBySource(deviceIds),
-		getHopperLevelSeries(deviceIds, hopperRange),
-		getFeedTotals(deviceIds),
-	]);
+	const [initialPage, feedChart, hopperPoints, feedTotals, waterPoints, waterBackfill] =
+		await Promise.all([
+			getFeedEvents({
+				deviceIds,
+				page: 1,
+				pageSize,
+			}),
+			getFeedPerDayBySource(deviceIds),
+			getHopperLevelSeries(deviceIds, hopperRange),
+			getFeedTotals(deviceIds),
+			getWaterTempSeries(deviceIds, waterRange),
+			countBackfilledWaterTemp(deviceIds, waterRange),
+		]);
 	const events = initialPage.items;
 
 	// Feed figures (#236). Each card names its own window; none of them sum an
@@ -126,6 +140,25 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 	const hopperReadings = hopperPoints.filter((point) => point.value !== null).length;
 	const hopperLatest =
 		[...hopperPoints].reverse().find((point) => point.value !== null)?.value ?? null;
+	const waterReadings = waterPoints.filter((point) => point.value !== null).length;
+	const waterLatest =
+		[...waterPoints].reverse().find((point) => point.value !== null)?.value ?? null;
+	const waterRangeLabel =
+		waterRange === "24h"
+			? t("charts.waterRange24h")
+			: waterRange === "7d"
+				? t("charts.waterRange7d")
+				: t("charts.waterRange30d");
+	const waterLastReading = energyDevice?.waterTempUpdatedAt
+		? formatFarmDateTime(energyDevice.waterTempUpdatedAt, tDates)
+		: null;
+	const waterEmptyLabel = waterLastReading
+		? t("charts.waterEmptyLast", {
+				range: waterRangeLabel,
+				date: waterLastReading.date,
+				time: waterLastReading.time,
+			})
+		: t("charts.waterEmpty", { range: waterRangeLabel });
 
 	const writeAccess = await canWrite();
 	const hopper = energyDevice ? toHopperSnapshot(energyDevice, new Date(), statusPolicy) : null;
@@ -272,7 +305,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 			<section
 				aria-label={t("charts.label")}
 				data-help="history-charts"
-				className="grid grid-cols-1 gap-6 xl:grid-cols-2"
+				className="grid grid-cols-1 gap-6 xl:grid-cols-3"
 			>
 				<LazyStackedBars
 					title={t("charts.feedTitle")}
@@ -297,7 +330,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 						{HOPPER_RANGE_DAYS.map((option) => (
 							<Link
 								key={option}
-								href={`/dashboard/history?hopper=${option}`}
+								href={`/dashboard/history?hopper=${option}&water=${waterRange}`}
 								aria-current={option === hopperRange ? "page" : undefined}
 								className={`inline-flex min-h-11 items-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
 									option === hopperRange
@@ -328,6 +361,54 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 						showDots
 						markLatest
 					/>
+				</div>
+
+				<div id="water-temp" className="flex min-w-0 flex-col gap-2 scroll-mt-24">
+					<nav
+						aria-label={t("charts.waterRangeLabel")}
+						className="flex flex-wrap items-center justify-end gap-1.5"
+					>
+						{WATER_TEMP_RANGES.map((option) => (
+							<Link
+								key={option}
+								href={`/dashboard/history?water=${option}&hopper=${hopperRange}`}
+								aria-current={option === waterRange ? "page" : undefined}
+								className={`inline-flex min-h-11 items-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
+									option === waterRange
+										? "bg-[#0A3D62] text-white shadow-sm"
+										: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800"
+								}`}
+							>
+								{option === "24h"
+									? t("charts.waterRange24h")
+									: option === "7d"
+										? t("charts.waterRange7d")
+										: t("charts.waterRange30d")}
+							</Link>
+						))}
+					</nav>
+					<LazyLineTrend
+						className="flex-1"
+						title={t("charts.waterTitle")}
+						summary={t("charts.waterSummary", {
+							range: waterRangeLabel,
+							points: waterReadings,
+							latest: waterLatest ?? "—",
+						})}
+						labels={{ ...chartLabels, empty: waterEmptyLabel }}
+						points={waterPoints}
+						unit="°C"
+						decimals={1}
+						height={260}
+						showDots
+						connectGaps
+						markLatest
+					/>
+					{waterBackfill > 0 && (
+						<p className="px-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
+							{t("charts.waterEstimatedNote", { count: waterBackfill })}
+						</p>
+					)}
 				</div>
 			</section>
 

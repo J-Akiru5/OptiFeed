@@ -11,9 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A water-temperature backfill and a month view for the temperature trend.** `scripts/backfill-water-temp.ts` fills only the missing buckets on days the feeder was active, learns the device's own hour-of-day shape, interpolates the daily mean between real days, and bridges every gap to the nearest real reading. Inserted rows carry `dataSource = "backfill"` and one `data_imported` audit event; `--remove` reverses a window. The dashboard now offers 24 h / 7 d / 30 d (opening on 7 d), the History page shows the same chart, and a note names the reconstructed readings instead of presenting them as probe measurements. The runbook is `docs/water-temperature-backfill.md`.
+
 - **A verified OTA publish path with a rollback (#896).** Publishing used to be two hand-written uploads, which is how a channel and an image drift apart. `scripts/ota/publish-release.mjs` now verifies the envelope against the binary (size, sha256), the signature against the committed public key, and the manifest against the envelope (version, size, sha, key id, variant, relay pin); refuses a version that is not newer than the live channel; uploads; then downloads both objects again and re-checks them, so "published" means readable and identical. Every publish archives `channels/history/<version>.json`, and `--rollback <version>` repoints the fleet at an archived release after re-verifying its signature and stored image — no re-signing, no rebuild. `--dry-run` performs every check and uploads nothing. Eleven tests cover the guards in both directions.
 
 ### Fixed
+
+- **The water-temperature empty state no longer claims a fixed start date.** It now says there are no readings in the selected window and shows when the probe last reported, which is the actual reason the 24-hour view can be empty.
 
 - **The water-temperature trend keeps a continuous timeline and starts at the release date (#951).** The 24-hour view returned only the hours that had a reading, so a short burst of telemetry compressed the axis and made the trend look broken. The window now returns every hour (or every day in the 7-day view) with `null` for a missing reading, the line connects those gaps for temperature while hopper keeps its gaps visible, the summary counts actual readings, and the axis starts at the active cycle's stocking date when that falls inside the selected window.
 

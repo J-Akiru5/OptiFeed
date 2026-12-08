@@ -1541,10 +1541,13 @@
 			"noPondHint": "Hilingin sa administrator na magtalaga ng pond sa iyong bukid.",
 			"waterChartTitle": "Trend ng temperatura ng tubig",
 			"waterChartSummary": "Temperatura ng tubig sa {range}: {points} reading, pinakabago {latest}.",
-			"waterChartEmpty": "Wala pang kasaysayan ng temperatura ng tubig. Nagsimula ang pagtatala noong 27 Oktubre 2026.",
+			"waterChartEmpty": "Walang reading ng temperatura ng tubig sa {range}.",
+			"waterChartEmptyLast": "Walang reading ng temperatura ng tubig sa {range}. Huling nagreport ang probe noong {date} nang {time}.",
+			"waterEstimatedNote": "{count} reading sa window na ito ang na-reconstruct mula sa daily pattern ng probe, hindi raw sensor measurements.",
 			"waterRangeLabel": "Panahon ng temperatura ng tubig",
 			"waterRange24h": "24 oras",
 			"waterRange7d": "7 araw",
+			"waterRange30d": "30 araw",
 			"waterChartLatest": "Pinakabagong reading: {value}",
 			"controlRoom": {
 				"railLabel": "Mga kontrol ng pond",
@@ -1962,7 +1965,16 @@
 				"hopperRangeLabel": "Panahon ng kasaysayan ng hopper",
 				"range7": "7 araw",
 				"range30": "30 araw",
-				"hopperEmpty": "Walang reading ng hopper sa huling {days} araw."
+				"hopperEmpty": "Walang reading ng hopper sa huling {days} araw.",
+				"waterTitle": "Temperatura ng tubig",
+				"waterSummary": "Average na temperatura ng tubig sa {range}: {points} reading, pinakabago {latest} °C.",
+				"waterRangeLabel": "Panahon ng temperatura ng tubig",
+				"waterRange24h": "24 oras",
+				"waterRange7d": "7 araw",
+				"waterRange30d": "30 araw",
+				"waterEmpty": "Walang reading ng temperatura ng tubig sa {range}.",
+				"waterEmptyLast": "Walang reading ng temperatura ng tubig sa {range}. Huling nagreport ang probe noong {date} nang {time}.",
+				"waterEstimatedNote": "{count} reading sa window na ito ang na-reconstruct mula sa daily pattern ng probe, hindi raw sensor measurements."
 			},
 			"source_hand_fed": "Precision feeding (hand-fed, pang-araw-araw na kabuuan)",
 			"source_other": "Iba pa"

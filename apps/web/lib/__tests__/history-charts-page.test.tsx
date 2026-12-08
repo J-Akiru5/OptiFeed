@@ -101,6 +101,11 @@ vi.mock("@/lib/pond-charts", () => ({
 		{ label: "2026-10-26", value: 82 },
 		{ label: "2026-10-27", value: 79.5 },
 	]),
+	getWaterTempSeries: vi.fn(async () => [
+		{ label: "2026-10-26", value: 28.4 },
+		{ label: "2026-10-27", value: 29.1 },
+	]),
+	countBackfilledWaterTemp: vi.fn(async () => 0),
 }));
 
 vi.mock("@/components/DataImportExport", () => ({
@@ -113,7 +118,7 @@ vi.mock("@/components/FeedEventHistoryTable", () => ({
 vi.mock("@/components/pwa/snapshot-writer", () => ({ SnapshotWriter: () => null }));
 
 import HistoryPage from "@/app/[locale]/(dashboard)/dashboard/history/page";
-import { getHopperLevelSeries } from "@/lib/pond-charts";
+import { getHopperLevelSeries, getWaterTempSeries } from "@/lib/pond-charts";
 import { renderPageHtml } from "./helpers/render-page";
 
 beforeEach(() => {
@@ -156,9 +161,11 @@ describe("history charts (#188)", () => {
 		const html = renderToStaticMarkup(await HistoryPage({ searchParams: Promise.resolve({}) }));
 
 		expect(getHopperLevelSeries).toHaveBeenCalledWith(["device-1"], 30);
-		expect(html).toContain('href="/dashboard/history?hopper=7"');
+		expect(html).toContain('href="/dashboard/history?hopper=7&amp;water=30d"');
 		expect(html).toContain("Average hopper level over the last 30 days: 2 daily readings");
 		expect(html).toContain('aria-current="page"');
+		expect(getWaterTempSeries).toHaveBeenCalledWith(["device-1"], "30d");
+		expect(html).toContain("Water temperature");
 	});
 
 	it("reads the seven-day hopper window from the URL", async () => {

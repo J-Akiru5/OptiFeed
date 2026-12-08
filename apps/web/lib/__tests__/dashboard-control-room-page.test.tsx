@@ -138,6 +138,7 @@ vi.mock("@/lib/pond-charts", () => ({
 	})),
 	getHopperLevelSeries: vi.fn(async () => []),
 	getWaterTempSeries: vi.fn(async () => []),
+	countBackfilledWaterTemp: vi.fn(async () => 0),
 }));
 
 vi.mock("@/lib/actions/energy", () => ({ requestFeed: vi.fn() }));

@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { db } = vi.hoisted(() => ({
-	db: { $queryRaw: vi.fn() },
+	db: { $queryRaw: vi.fn(), waterTempLog: { count: vi.fn() } },
 }));
 
 vi.mock("@/lib/prisma", () => ({ default: db }));
 
-import { getWaterTempSeries } from "@/lib/pond-charts";
+import { countBackfilledWaterTemp, getWaterTempSeries } from "@/lib/pond-charts";
 
 /**
  * #951: the water-temperature chart must keep a continuous axis and start at
@@ -53,5 +53,27 @@ describe("getWaterTempSeries", () => {
 		expect(points).toHaveLength(7);
 		expect(points[0].label).toBe("2026-10-21");
 		expect(points.find((point) => point.label === "2026-10-26")?.value).toBe(30.2);
+	});
+});
+
+describe("countBackfilledWaterTemp", () => {
+	it("counts only backfill rows inside the selected window", async () => {
+		db.waterTempLog.count.mockResolvedValue(12);
+
+		const count = await countBackfilledWaterTemp(["device-1"], "30d", NOW);
+
+		expect(count).toBe(12);
+		const call = db.waterTempLog.count.mock.calls[0][0];
+		expect(call.where.dataSource).toBe("backfill");
+		expect(call.where.deviceId).toEqual({ in: ["device-1"] });
+		expect(call.where.recordedAt.gte).toBeInstanceOf(Date);
+		expect(call.where.recordedAt.lt).toBeInstanceOf(Date);
+	});
+
+	it("skips the query when no devices are selected", async () => {
+		const count = await countBackfilledWaterTemp([], "7d", NOW);
+
+		expect(count).toBe(0);
+		expect(db.waterTempLog.count).not.toHaveBeenCalled();
 	});
 });

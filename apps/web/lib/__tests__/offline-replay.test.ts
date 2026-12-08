@@ -83,6 +83,19 @@ describe("offline replay is exactly once", () => {
 		expect(await listOutbox()).toEqual([]);
 	});
 
+	it("carries the operator's confirmation into the replay payload", async () => {
+		await enqueueBiomassSample(sample());
+
+		await flushBiomassOutbox("farm-1");
+
+		const body = mockedSave.mock.calls[0]?.[0] as FormData;
+		// The server action refuses a sample that is not staff-confirmed. The
+		// operator vouched for this measurement when they entered it, so the
+		// replay must say so rather than fail with `confirmationRequired`.
+		expect(body.get("confirmed")).toBe("true");
+		expect(body.get("sampleWeightKg")).toBe("3.4");
+	});
+
 	it("suppresses a duplicate enqueue with the same client event id", async () => {
 		await enqueueBiomassSample(sample());
 		await enqueueBiomassSample(sample());

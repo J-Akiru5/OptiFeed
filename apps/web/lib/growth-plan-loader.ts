@@ -15,6 +15,33 @@ export interface LoadedGrowthPlan {
 }
 
 /**
+ * Whether this feeder event moved the dose, and therefore starts the 15-day
+ * adjustment window.
+ *
+ * A growth-plan Apply records `growth_plan_applied` for its cycle. Objective 3
+ * also lets a staff-validated biomass sample move the dose — through the target
+ * plan or through the sample's own dose calculation — which records
+ * `biomass_log_*` with `applied: true`. Without counting those, the Growth page
+ * keeps offering "Next adjustment" as if the dose had not just changed.
+ */
+function movedTheDose(event: { eventType: string; metadata: unknown }, cycleId: string): boolean {
+	const metadata = event.metadata;
+	if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) {
+		return false;
+	}
+	const record = metadata as Record<string, unknown>;
+	if (event.eventType === "growth_plan_applied") return record.cycleId === cycleId;
+	if (
+		event.eventType === "biomass_logged" ||
+		event.eventType === "biomass_log_edited" ||
+		event.eventType === "biomass_log_deleted"
+	) {
+		return record.applied === true;
+	}
+	return false;
+}
+
+/**
  * Load everything the target-weight plan needs and build it with the pure
  * engine. Server-only; used by the Growth page, the assistant context and the
  * apply action so all three see the same numbers.
@@ -83,22 +110,24 @@ export async function loadGrowthPlanForPond(
 	const currentConfig = await resolveCurrentSchedule(pondId, energyDevice?.id ?? null);
 	const recentAdjustments = energyDevice
 		? await prisma.deviceStateEvent.findMany({
-				where: { deviceId: energyDevice.id, eventType: "growth_plan_applied" },
+				where: {
+					deviceId: energyDevice.id,
+					eventType: {
+						in: [
+							"growth_plan_applied",
+							"biomass_logged",
+							"biomass_log_edited",
+							"biomass_log_deleted",
+						],
+					},
+				},
 				orderBy: { createdAt: "desc" },
 				take: 20,
-				select: { createdAt: true, metadata: true },
+				select: { createdAt: true, eventType: true, metadata: true },
 			})
 		: [];
 	const lastAdjustment = activeCycle
-		? (recentAdjustments.find((event) => {
-				const metadata = event.metadata;
-				return (
-					metadata !== null &&
-					typeof metadata === "object" &&
-					!Array.isArray(metadata) &&
-					(metadata as Record<string, unknown>).cycleId === activeCycle.id
-				);
-			}) ?? null)
+		? (recentAdjustments.find((event) => movedTheDose(event, activeCycle.id)) ?? null)
 		: null;
 
 	const profile = parsePondProfile(pond.notificationPrefs);

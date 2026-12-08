@@ -712,6 +712,26 @@ describe("records.log_biomass shapes the sample form", () => {
 			message: "The sample date cannot be in the future.",
 		});
 	});
+
+	it("never confirms on the staff member's behalf and explains the gate", async () => {
+		// The assistant has no way to vouch for a measurement, so the action
+		// refuses an unconfirmed sample. That refusal must reach the staff
+		// member as an instruction, not as a raw error code.
+		mocks.saveBiomassLog.mockResolvedValue({ success: false, error: "confirmationRequired" });
+
+		const result = await ASSISTANT_ACTION_DEFINITIONS["records.log_biomass"].execute(
+			{ avgWeightG: 150, sampleCount: 10 },
+			ctx,
+		);
+
+		const formData = mocks.saveBiomassLog.mock.calls[0]?.[0] as FormData;
+		expect(formData.has("confirmed")).toBe(false);
+		expect(result).toEqual({
+			success: false,
+			message:
+				"Nothing was saved and the feeder did not change: a biomass sample only counts once a staff member confirms it. Open the Biomass Log form, enter these measurements and tick the confirmation box to record the sample.",
+		});
+	});
 });
 
 describe("records.add_calendar_item derives all-day from the timestamp", () => {

@@ -313,7 +313,7 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 		energyDevice?.diag && typeof energyDevice.diag === "object" && !Array.isArray(energyDevice.diag)
 			? (energyDevice.diag as Record<string, unknown>)
 			: null;
-	const firmwareVersion =
+	const diagFirmwareVersion =
 		typeof deviceDiag?.fw === "string"
 			? deviceDiag.fw
 			: typeof deviceDiag?.version === "string"
@@ -330,6 +330,9 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 		energyDevice && heroPond && pondName
 			? await loadFeederHero({ pond: heroPond, deviceId: energyDevice.id, now })
 			: null;
+	// Prefer the direct heartbeat diagnostics, then fall back to the version
+	// event. Older firmware may report a version before the diag object exists.
+	const firmwareVersion = diagFirmwareVersion ?? feederHero?.firmwareVersion ?? null;
 
 	// #658: the firmware reports one config revision for the whole config, never
 	// the per-key values, so the last button press is the only device-side

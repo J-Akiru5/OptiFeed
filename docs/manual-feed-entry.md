@@ -36,8 +36,7 @@ present are zeroed (not deleted) and the first is updated.
 
 1. Open **History**.
 2. Click **Log Feed**.
-3. Pick the source, enter the grams, adjust the local date/time, optionally add
-   a note.
+3. Pick the source, enter the grams, adjust the local date/time.
 4. **Save feed**.
 
 The page refreshes and the new row appears in the chart and event log.

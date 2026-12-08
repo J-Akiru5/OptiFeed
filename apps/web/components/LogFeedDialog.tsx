@@ -37,16 +37,10 @@ export function LogFeedDialog({
 		defaultGrams && defaultGrams > 0 ? String(Math.round(defaultGrams * 10) / 10) : "1500",
 	);
 	const [fedAt, setFedAt] = useState("");
-	const [note, setNote] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
 	const disabled = !canWrite || !deviceId;
-	const sourceLabel: Record<LogManualFeedSource, string> = {
-		hand_fed: t("sourceHandFedShort"),
-		dashboard: t("sourceDashboardShort"),
-		button: t("sourceButtonShort"),
-	};
 	const sourceTitle: Record<LogManualFeedSource, string> = {
 		hand_fed: t("sourceHandFed"),
 		dashboard: t("sourceDashboard"),
@@ -64,7 +58,6 @@ export function LogFeedDialog({
 			defaultGrams && defaultGrams > 0 ? String(Math.round(defaultGrams * 10) / 10) : "1500",
 		);
 		setFedAt("");
-		setNote("");
 		setError(null);
 	};
 
@@ -84,7 +77,7 @@ export function LogFeedDialog({
 		}
 		const when = new Date(fedAt);
 		if (Number.isNaN(when.getTime())) {
-			setError(t("invalidTime"));
+			setError(t("error"));
 			return;
 		}
 		if (when.getTime() > Date.now() + 5 * 60_000) {
@@ -100,7 +93,6 @@ export function LogFeedDialog({
 				grams: amount,
 				source,
 				fedAt: when.toISOString(),
-				note: note.trim() || undefined,
 			});
 			if (!result.success) {
 				setError(result.error);
@@ -108,11 +100,11 @@ export function LogFeedDialog({
 			}
 			toast.success(
 				t("success", {
-					grams: result.grams.toLocaleString("en-US", {
+					grams: new Intl.NumberFormat("en-US", {
 						minimumFractionDigits: 1,
 						maximumFractionDigits: 1,
-					}),
-					source: sourceLabel[result.source],
+					}).format(result.grams),
+					source: sourceTitle[result.source],
 				}),
 			);
 			setOpen(false);
@@ -131,7 +123,7 @@ export function LogFeedDialog({
 				type="button"
 				onClick={openDialog}
 				disabled={disabled}
-				title={!deviceId ? t("noDevice") : !canWrite ? t("readOnly") : undefined}
+				title={!deviceId || !canWrite ? t("noDevice") : undefined}
 				data-help="log-feed"
 				className={cn(dashboardButtonSecondary, "w-full sm:w-auto")}
 			>
@@ -157,9 +149,6 @@ export function LogFeedDialog({
 								>
 									{t("title")}
 								</h2>
-								<p className="mt-1 text-xs font-medium text-[#3D5568] dark:text-gray-400">
-									{t("description")}
-								</p>
 							</div>
 							<button
 								type="button"
@@ -198,9 +187,11 @@ export function LogFeedDialog({
 										<span className="block text-sm font-bold text-[#0A3D62] dark:text-gray-100">
 											{sourceTitle[option]}
 										</span>
-										<span className="mt-0.5 block text-xs text-[#3D5568] dark:text-gray-400">
-											{option === "hand_fed" ? t("sourceHandFedHint") : t("sourceMachineHint")}
-										</span>
+										{option === "hand_fed" && (
+											<span className="mt-0.5 block text-xs text-[#3D5568] dark:text-gray-400">
+												{t("sourceHandFedHint")}
+											</span>
+										)}
 									</span>
 								</label>
 							))}
@@ -232,18 +223,6 @@ export function LogFeedDialog({
 								/>
 							</label>
 						</div>
-
-						<label className="mt-3 flex flex-col gap-1 text-xs font-bold text-[#3D5568] dark:text-gray-300">
-							{t("noteLabel")}
-							<input
-								type="text"
-								maxLength={200}
-								value={note}
-								onChange={(event) => setNote(event.target.value)}
-								placeholder={t("notePlaceholder")}
-								className={dashboardField}
-							/>
-						</label>
 
 						{error && (
 							<p role="alert" className="mt-3 text-xs font-semibold text-red-600 dark:text-red-400">

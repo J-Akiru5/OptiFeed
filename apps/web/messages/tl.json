@@ -5496,6 +5496,7 @@
 			"settings-hopper": "Ginagawang gramo ng hopper calibration ang reading ng distansya ng sensor, gamit ang taas kapag puno at walang laman, diyametro ng tangke at densidad ng feed. Ilagay ang diyametro ng tangke nang isang beses at ang app na ang magkuwenta ng kapasidad.",
 			"settings-daily-ceiling": "Ang pang-araw-araw na hangganan ang pinakamaraming pakain na maaaring ilabas ng feeder na ito sa isang araw ng bukid. Nagsisimula ito sa 2,000 g at maaaring itaas hanggang sa 5,000 g na safety guard.",
 			"settings-recalibration": "Itakda kung gaano kadalas dapat i-recalibrate ang feeder. Minamarkahan ng app ang device bilang overdue kapag lumampas ang agwat.",
+			"settings-supervised-feed": "Kapag naka-lock ang feeder sa safe mode, ang kontrol na ito ay nagpapadala ng isang maliit at may takdang dosis para makapagpakain ka na nang hindi inaalis ang safety latch. Nananatiling naka-block ang mga schedule at nananatili ang safe mode.",
 			"settings-password": "Palitan ang iyong password dito. Mananatili kang naka-sign in sa device na ito.",
 			"settings-notifications": "Pinipili ng mga setting ng abiso kung aling alerto ang dumarating sa app at alin ang ipinapadala rin sa email.",
 			"settings-data": "Ang mga setting ng data ay nag-e-export ng iyong mga record o nag-i-import ng mas lumang mga record.",

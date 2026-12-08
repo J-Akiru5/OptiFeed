@@ -5488,6 +5488,7 @@
 			"settings-hopper": "Hopper calibration turns the sensor's distance reading into grams, using the full and empty heights, the tank diameter and the feed density. Enter the tank diameter once and the app computes the capacity.",
 			"settings-daily-ceiling": "The daily ceiling is the most feed this feeder may dispense in one farm day. It starts at 2,000 g and can be raised to the 5,000 g safety guard.",
 			"settings-recalibration": "Set how often a feeder should be recalibrated. The app flags the device as overdue when the interval passes.",
+			"settings-supervised-feed": "When a feeder is latched in safe mode, this control queues one small, capped dose so you can feed now without clearing the safety latch. Schedules stay blocked and safe mode stays on.",
 			"settings-password": "Change your password here. You will stay signed in on this device.",
 			"settings-notifications": "Notification settings choose which alerts arrive in the app and which also go by email.",
 			"settings-data": "Data settings export your records or import older ones.",

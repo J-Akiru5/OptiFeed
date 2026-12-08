@@ -67,6 +67,8 @@ CURRENT POND DATA:
 - Current grams per feeding (device): ${ctx.currentGramsPerFeeding !== null ? `${ctx.currentGramsPerFeeding}g` : "No data"}
 - Calibration drift (last 7 days): ${driftLabel(ctx.calibrationDrift)}
 - AI predicted grams per feeding: ${ctx.predictedFeedGrams !== null ? `${ctx.predictedFeedGrams}g` : "No prediction available"}${ctx.predictedFeedReasoning ? `\n  Reasoning: ${ctx.predictedFeedReasoning}` : ""}
+- AI predicted cost per meal: ${ctx.predictedFeedGrams !== null && ctx.feedPricePerKg !== null ? `PHP ${((ctx.predictedFeedGrams / 1000) * ctx.feedPricePerKg).toFixed(2)}` : "Not available — needs a prediction and a feed price"}
+- AI predicted cost per day: ${ctx.predictedFeedGrams !== null && ctx.feedPricePerKg !== null ? `PHP ${(((ctx.predictedFeedGrams * ctx.feedsPerDay) / 1000) * ctx.feedPricePerKg).toFixed(2)}` : "Not available — needs a prediction and a feed price"}
 - Feedings dispensed today: ${ctx.feedingsToday}
 - Last dispense today: ${ctx.lastDispensedAt ? todayTime(ctx.lastDispensedAt) : "None yet"}
 - Last schedule command status: ${ctx.lastCommandStatus ?? "No commands sent"}

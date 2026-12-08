@@ -52,6 +52,8 @@ describe("buildSystemPrompt", () => {
 		expect(prompt).toContain("Feed price: PHP 32.00/kg");
 		expect(prompt).toContain("Estimated feed cost per day: PHP 400.00");
 		expect(prompt).toContain("Estimated feed cost per meal: PHP 133.33");
+		expect(prompt).toContain("AI predicted cost per meal: PHP 4.43");
+		expect(prompt).toContain("AI predicted cost per day: PHP 13.30");
 		expect(prompt).toContain("Never invent a price");
 	});
 

@@ -1003,6 +1003,7 @@
 		"dashboard.appSettings.supportId",
 		"dashboard.appSettings.syncComplete",
 		"dashboard.appSettings.syncFailed",
+		"dashboard.appSettings.syncNoPermission",
 		"dashboard.appSettings.syncNoResponse",
 		"dashboard.appSettings.syncNow",
 		"dashboard.appSettings.syncPollHint",

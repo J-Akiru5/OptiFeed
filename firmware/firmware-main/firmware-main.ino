@@ -52,6 +52,11 @@
     - 1.11.0: the physical button dose cap is raised from 500 g to 5,000 g so a
       button press can match a scheduled per-meal dose. The daily cap, hourly
       limit, safe mode and relay-time envelope still bound every press.
+    - 1.11.1: a version-only release so OTA can deliver the Sync now echo to
+      units already on 1.11.0. Two 1.11.0 binaries existed (the button-cap image
+      and the later image that also carries the sync heartbeat); OTA refuses a
+      version that is not newer, so the sync image needs its own number. No
+      behaviour change beyond that echo.
 
   MACHINE STATUS INTERFACE (1.8.0, status.h):
     - Four panel lamps, each switched by an NPN transistor from its GPIO:
@@ -137,7 +142,7 @@
 
 // Reported at boot and in the heartbeat body so the fleet and the OTA rollout
 // can tell builds apart. Bump on every firmware change.
-#define FW_VERSION "1.11.0"
+#define FW_VERSION "1.11.1"
 // Board string the signed manifest must carry. One value for every unit this
 // firmware runs on (ESP32-WROOM-32U); a manifest for another board is refused.
 #define FW_BOARD "wroom32u"

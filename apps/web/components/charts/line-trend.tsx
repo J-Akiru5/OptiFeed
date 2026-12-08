@@ -109,7 +109,15 @@ export function LineTrend({
 			table={<SingleSeriesTable points={visible} labels={labels} caption={summary} />}
 		>
 			<ResponsiveContainer width="100%" height={height}>
-				<LineChart data={visible} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+				<LineChart
+					data={visible}
+					margin={{
+						top: markLatest ? 24 : 8,
+						right: markLatest ? 28 : 12,
+						left: 0,
+						bottom: 0,
+					}}
+				>
 					<CartesianGrid strokeDasharray="3 3" stroke={theme.grid} vertical={false} />
 					<XAxis
 						dataKey="label"
@@ -165,8 +173,8 @@ export function LineTrend({
 							ifOverflow="extendDomain"
 							label={{
 								value: formatChartNumber(latest.value, unit),
-								position: latest.index === 0 ? "right" : "left",
-								offset: 8,
+								position: "top",
+								offset: 6,
 								fill: theme.axis,
 								fontSize: 11,
 								fontWeight: 700,

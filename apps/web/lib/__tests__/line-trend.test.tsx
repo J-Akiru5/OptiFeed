@@ -13,7 +13,22 @@ vi.mock("recharts", async () => {
 		React.createElement(React.Fragment, null, children);
 	return {
 		ResponsiveContainer: passthrough,
-		LineChart: passthrough,
+		LineChart: ({
+			children,
+			margin,
+		}: {
+			children?: React.ReactNode;
+			margin?: { top?: number; right?: number };
+		}) =>
+			React.createElement(
+				"span",
+				{
+					"data-testid": "line-chart",
+					"data-margin-top": String(margin?.top ?? ""),
+					"data-margin-right": String(margin?.right ?? ""),
+				},
+				children,
+			),
 		CartesianGrid: () => null,
 		Line: ({ connectNulls }: { connectNulls?: boolean }) =>
 			React.createElement("span", {
@@ -23,8 +38,12 @@ vi.mock("recharts", async () => {
 		Tooltip: () => null,
 		XAxis: () => null,
 		YAxis: () => null,
-		ReferenceDot: ({ label }: { label?: { value?: string } }) =>
-			React.createElement("span", { "data-testid": "latest-dot" }, label?.value),
+		ReferenceDot: ({ label }: { label?: { value?: string; position?: string } }) =>
+			React.createElement(
+				"span",
+				{ "data-testid": "latest-dot", "data-position": label?.position },
+				label?.value,
+			),
 	};
 });
 
@@ -52,6 +71,28 @@ describe("LineTrend", () => {
 
 		expect(html).toContain("<td>—</td>");
 		expect(html).toContain("47.9 %");
+	});
+
+	it("puts the latest value above the dot, not beside it", () => {
+		const html = renderToStaticMarkup(
+			<LineTrend
+				title="Hopper level"
+				summary="Hopper level history"
+				labels={LABELS}
+				points={[
+					{ label: "2026-12-04", value: 58.7 },
+					{ label: "2026-12-06", value: 58.7 },
+					{ label: "2026-12-08", value: 58.7 },
+				]}
+				unit="%"
+				decimals={1}
+				markLatest
+			/>,
+		);
+
+		expect(html).toContain('data-position="top"');
+		expect(html).toContain('data-margin-top="24"');
+		expect(html).toContain('data-margin-right="28"');
 	});
 
 	it("shows the empty label when every bucket is a gap", () => {

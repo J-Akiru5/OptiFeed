@@ -57,6 +57,7 @@ function SensorToggle({
 					id={id}
 					type="checkbox"
 					role="switch"
+					aria-checked={checked}
 					checked={checked}
 					disabled={disabled}
 					aria-describedby={hintId}
@@ -68,9 +69,7 @@ function SensorToggle({
 				id={hintId}
 				className={cn(
 					"mt-1 text-xs font-medium",
-					checked
-						? "text-[#3D5568] dark:text-gray-400"
-						: "text-amber-800 dark:text-amber-300",
+					checked ? "text-[#3D5568] dark:text-gray-400" : "text-amber-800 dark:text-amber-300",
 				)}
 			>
 				{checked ? hint : unpluggedHint}
@@ -155,9 +154,7 @@ export function SensorPolicyForm({
 					unpluggedHint={t("sensorPolicyUnplugged")}
 					checked={policy.hopperExpected}
 					disabled={!canWrite || isPending}
-					onChange={(checked) =>
-						setPolicy((current) => ({ ...current, hopperExpected: checked }))
-					}
+					onChange={(checked) => setPolicy((current) => ({ ...current, hopperExpected: checked }))}
 				/>
 			</div>
 

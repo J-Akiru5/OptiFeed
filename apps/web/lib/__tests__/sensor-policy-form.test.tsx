@@ -79,9 +79,7 @@ describe("SensorPolicyForm", () => {
 	it("explains an unplugged sensor and saves the pair", async () => {
 		const { saveAction } = renderForm();
 
-		fireEvent.click(
-			screen.getByRole("switch", { name: "Water temperature sensor installed" }),
-		);
+		fireEvent.click(screen.getByRole("switch", { name: "Water temperature sensor installed" }));
 		expect(screen.getByText("Intentionally unplugged — not a fault.")).toBeInTheDocument();
 		expect(screen.getByText("Not saved yet.")).toBeInTheDocument();
 
@@ -105,9 +103,7 @@ describe("SensorPolicyForm", () => {
 			result: { success: true, waterTempExpected: true, hopperExpected: false },
 		});
 
-		fireEvent.click(
-			screen.getByRole("switch", { name: "Water temperature sensor installed" }),
-		);
+		fireEvent.click(screen.getByRole("switch", { name: "Water temperature sensor installed" }));
 		fireEvent.click(screen.getByRole("button", { name: "Save sensor settings" }));
 
 		await waitFor(() => expect(saveAction).toHaveBeenCalled());
@@ -128,9 +124,7 @@ describe("SensorPolicyForm", () => {
 		await waitFor(() => expect(saveAction).toHaveBeenCalled());
 		expect(toastError).toHaveBeenCalledWith("Could not save the sensor settings.");
 		expect(screen.getByRole("alert")).toHaveTextContent("Could not save the sensor settings.");
-		expect(
-			screen.getByRole("switch", { name: "Hopper level sensor installed" }),
-		).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Hopper level sensor installed" })).not.toBeChecked();
 		expect(refresh).not.toHaveBeenCalled();
 	});
 

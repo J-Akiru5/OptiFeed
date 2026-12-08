@@ -137,7 +137,7 @@
 
 // Reported at boot and in the heartbeat body so the fleet and the OTA rollout
 // can tell builds apart. Bump on every firmware change.
-#define FW_VERSION "1.11.0"
+#define FW_VERSION "1.11.2"
 // Board string the signed manifest must carry. One value for every unit this
 // firmware runs on (ESP32-WROOM-32U); a manifest for another board is refused.
 #define FW_BOARD "wroom32u"
@@ -884,9 +884,11 @@ bool readHopperLevel(float &percent, float &cm);
 int8_t netJitter();
 void discardQueuedFeedButtonPress();
 bool buttonQuietWindowActive();
+void pollFeedButton();
 
 void kickWatchdog() {
   if (watchdogSubscribed) esp_task_wdt_reset();
+  pollFeedButton();
   // A blocking HTTPS call can delay loop() past the end of a short dose. The
   // relay is switched off here, at every network boundary, instead of waiting
   // for the next pass.
@@ -894,37 +896,22 @@ void kickWatchdog() {
   serviceIndicators();
 }
 
-// The feed-button line is long and picks up motor noise. The core dump from the
-// 2026-11-10 field unit shows the GPIO ISR (__onPinInterrupt) crashing on a bad
-// handler pointer while the relay was on. The button is already ignored during
-// and after a dose, so mask its GPIO interrupt for that window at the
-// peripheral and re-enable it once the post-dose quiet window has passed.
+// The feed-button line is long and picks up motor noise. The 2026-11-10 field
+// core dump showed the GPIO ISR (__onPinInterrupt) crashing on a bad handler
+// pointer while the relay was on, so the button is polled instead (no ISR).
+// These two hooks keep the post-dose behaviour: a candidate press during the
+// relay window is discarded, and the button stays quiet for 200 ms after OFF.
 void maskFeedButtonInterrupt() {
   if (feedButtonIsrMasked) return;
   discardQueuedFeedButtonPress();
-  const esp_err_t err = gpio_intr_disable((gpio_num_t)BUTTON_PIN);
   feedButtonIsrMasked = true;
-  if (err != ESP_OK) {
-    Serial.printf("[BUTTON] WARN: could not mask ISR (%d)\n", (int)err);
-  } else {
-    Serial.println("[BUTTON] ISR masked while the relay is on");
-  }
 }
 
 void unmaskFeedButtonInterrupt() {
   if (!feedButtonIsrMasked) return;
-  // A latched edge can fire once when the interrupt is re-enabled. Hold the
-  // button quiet for a short extra grace period so that edge cannot become a
-  // feed after the normal quiet window has ended.
   dispenseQuietUntilMs = millis() + 200UL;
   discardQueuedFeedButtonPress();
-  const esp_err_t err = gpio_intr_enable((gpio_num_t)BUTTON_PIN);
   feedButtonIsrMasked = false;
-  if (err != ESP_OK) {
-    Serial.printf("[BUTTON] WARN: could not re-enable ISR (%d)\n", (int)err);
-  } else {
-    Serial.println("[BUTTON] ISR re-enabled after the dose");
-  }
 }
 
 // Event ID counter — combined with esp_random() for uniqueness across reboots
@@ -3821,8 +3808,9 @@ void setup() {
     clearSafetyStateForReset();   // a deliberate reset hold also leaves safe mode
     credentialsResetAtBoot = true;
   }
-  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onFeedButtonPress, FALLING);
-  Serial.printf("[INIT] Feed button GPIO%d: falling-edge interrupt, %lums debounce, "
+  // Feed button is polled (no GPIO ISR): the 2026-11-10 core dump showed
+  // __onPinInterrupt crashing on a bad handler pointer under motor noise.
+  Serial.printf("[INIT] Feed button GPIO%d: polled, %lums debounce, "
                 "%d ms confirmation, %lus boot grace\n",
                 BUTTON_PIN, (unsigned long)deviceConfig.buttonDebounceMs,
                 BUTTON_CONFIRM_SAMPLES * BUTTON_CONFIRM_SAMPLE_MS,
@@ -4686,6 +4674,25 @@ void discardQueuedFeedButtonPress() {
   portEXIT_CRITICAL(&feedButtonMux);
 }
 
+// Polled edge detector (no GPIO ISR). Keeps the same debounce and boot grace
+// the ISR used. Called from loop()/handleButton() and from kickWatchdog(), so a
+// press during a blocking HTTPS call is still seen.
+void pollFeedButton() {
+  static bool lastLevel = HIGH;
+  const bool level = digitalRead(BUTTON_PIN);
+  const unsigned long now = millis();
+  if (lastLevel == HIGH && level == LOW) {
+    if (now >= (unsigned long)deviceConfig.buttonStartupGraceMs &&
+        now - feedButtonLastEdgeMs >= (unsigned long)deviceConfig.buttonDebounceMs) {
+      feedButtonLastEdgeMs = now;
+      portENTER_CRITICAL(&feedButtonMux);
+      feedButtonPressQueued = true;   // at most one pending press, ever
+      portEXIT_CRITICAL(&feedButtonMux);
+    }
+  }
+  lastLevel = level;
+}
+
 // True from relay ON until 2 s after relay OFF, whatever started the dispense.
 bool buttonQuietWindowActive() {
   if (feederActive) return true;
@@ -4742,6 +4749,7 @@ bool requestButtonDispense() {
 // A queued press is evaluated on the next loop pass. The shared dispense mutex
 // still drops it if the relay is busy.
 void handleButton() {
+  pollFeedButton();
   const unsigned long now = millis();
 
   // A line that keeps producing rejected edges is faulty, not pressed. More than

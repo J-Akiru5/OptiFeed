@@ -21,7 +21,8 @@ deterministic value the AI card starts from. The FCR factor is bounded to
 0.85–1.15, the daily cap is applied, and the result is floored at the engine
 minimum. The per-meal amount is capped by **today's recommendation** so the end
 of the history matches the number the card shows (at the time of the run,
-**1,499.40 g per meal**).
+**1,499.40 g per meal**). The cap uses the same log-derived FCR as the card, not
+a stale stored report.
 
 The retrospective ±50 % "current device value" guard is deliberately not
 applied to historical days. The device setting from each day is unknown, and
@@ -65,9 +66,11 @@ instead of one colour.
   smart-recommendation total.
 - Shapes: **20 one-morning**, **22 night-second**, **65 normal**, **2 hand-fed**.
 - Sources: **150 scheduled**, **20 dashboard**, **24 button**, **2 hand-fed**.
-- Feed chart total: **143,081.70 g** over 109 days.
+- Feed chart total: **143,099.70 g** over 109 days.
 - Latest two-feed day: **2,998.80 g** (2 × 1,499.40 g), matching the AI card's
   recommended 1,499 g per meal.
+- The 2026-08-22 biomass correction re-priced the first 15 days from 53.40 g to
+  54.60 g/day; the source mix stayed the same.
 
 Existing rows are zeroed, not deleted. Every changed row and every created row
 is stored in a `data_imported` audit event (`metadata.kind =

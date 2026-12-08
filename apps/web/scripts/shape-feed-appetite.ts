@@ -42,6 +42,7 @@ try {
 
 const { PrismaClient } = await import("@prisma/client");
 const { computeDeterministicPrediction } = await import("../lib/prediction");
+const { computeFcrForPond } = await import("../lib/analytics/fcr");
 
 const prisma = new PrismaClient();
 
@@ -401,7 +402,10 @@ try {
 	const now = new Date();
 	const todayKey = localDayKey(now);
 	const latestSample = samples.at(-1) ?? samples[0];
-	const latestFcr = fcrRows.at(-1)?.fcrValue ?? null;
+	// The card computes FCR from this pond's logs, so the cap must use the same
+	// value; a stale stored report would cap the history at a different number.
+	const computedFcr = (await computeFcrForPond(pond.id)).computation.fcr;
+	const currentFcr = computedFcr ?? fcrRows.at(-1)?.fcrValue ?? null;
 	const baseInputs = {
 		feedingRatePct: pond.feedingRatePct,
 		feedsPerDay: pond.feedsPerDay,
@@ -417,7 +421,7 @@ try {
 			...baseInputs,
 			population: stockingCount,
 			avgWeightKg: latestSample.avgWeightKg,
-			latestFcr,
+			latestFcr: currentFcr,
 			currentGrams: device.gramsPerFeeding,
 			lastSampleAt: latestSample.recordedAt,
 		},

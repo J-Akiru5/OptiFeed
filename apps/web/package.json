@@ -32,6 +32,7 @@
 		"align:feed-history": "tsx scripts/align-feed-history.ts",
 		"shape:feed-appetite": "tsx scripts/shape-feed-appetite.ts",
 		"import:biomass": "tsx scripts/import-biomass-samples.ts",
+		"swap:august-biomass": "tsx scripts/swap-august-biomass.ts",
 		"cron:apply": "tsx scripts/ops/apply-cron-schedules.ts",
 		"cron:health": "node scripts/ops/check-cron-health.mjs",
 		"cron:smoke": "node scripts/ops/smoke-cron-endpoints.mjs",

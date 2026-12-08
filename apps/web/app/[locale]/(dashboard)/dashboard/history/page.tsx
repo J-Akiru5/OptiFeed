@@ -1,5 +1,6 @@
 import { DataExportButton, DataImportDialog } from "@/components/DataImportExport";
 import { FeedEventHistoryTable } from "@/components/FeedEventHistoryTable";
+import { LogFeedDialog } from "@/components/LogFeedDialog";
 import { formatChartNumber } from "@/components/charts/chart-data";
 import type { ChartLabels } from "@/components/charts/chart-frame";
 import { LazyLineTrend, LazyStackedBars } from "@/components/charts/lazy";
@@ -220,6 +221,11 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 				description={t("desc", { pond: pond.name })}
 				actions={
 					<>
+						<LogFeedDialog
+							deviceId={energyDevice?.id ?? null}
+							canWrite={writeAccess}
+							defaultGrams={energyDevice?.gramsPerFeeding ?? null}
+						/>
 						<DataImportDialog canWrite={writeAccess} />
 						<DataExportButton />
 					</>

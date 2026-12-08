@@ -29,6 +29,11 @@ was.
 
 Three logs and 90 fish rows were created. Oct 06 and Oct 21 were not touched.
 
+> **August correction:** the workbook's Aug 22 Manual/Precision group labels are
+> swapped, so the August log is corrected separately by
+> `scripts/swap-august-biomass.ts` (95 g / 3.167 g / 7.96 cm). See
+> `docs/august-biomass-swap.md`.
+
 ## Usage
 
 ```bash

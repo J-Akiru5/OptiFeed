@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.61.6] - 2026-12-09
+
+### Added
+
+- **The next-feeding strip states the scheduled dose and the daily total separately (#992).** One ambiguous “FEED VOLUME 2040 g” could be read as a meal or a day. The strip now shows **SCHEDULED DOSE / PER FEEDING** (the device's saved per-meal amount) beside **DAILY TOTAL / N FEEDS/DAY** (that saved dose × feeds per day). The advisor recommendation stays in its own line, so the saved dose and the recommendation can never be mistaken for each other. An unknown dose or a fallow pond shows an em dash instead of an invented total.
+
+### Changed
+
+- **Feed Now sits directly under the welcome header and Alerts moved to the bottom of the dashboard (#990).** The desktop rail is now Welcome → Feed Now → Feed Level → Water Temperature → Pond → AI Feed Advisor → Grow-Out → Recent Feedings → Recent Biomass → Pond at a Glance → Feeder Controls → Alerts. The mobile stack follows the same intent, with the critical offline banner kept first for safety. The narrow-rail greeting no longer breaks mid-word (“Welcom/e”), and the Export PDF action stacks under the title when the rail is narrow.
+
 ### Fixed
+
+- **Sync Now reports every outcome as a toast (#995).** The small inline line was easy to miss, so a completed sync, a refused request, a 20-second timeout and a thrown action now also raise a toast while the inline status stays as the detailed state. A role without feeder control gets an explicit permission note instead of a disabled button with no explanation.
 
 - **Firmware 1.11.1 delivers the Sync now echo to units already on 1.11.0.** Two different images both called themselves 1.11.0: the earlier button-cap build, and the later build that also implements the `sync_request_id` heartbeat echo. The OTA updater refuses a version that is not newer, so a unit already on the first 1.11.0 could never receive the second. 1.11.1 is a version-only release of the sync-capable image (`min_from_version` 1.11.0), so those units can update and Device Actions can finally acknowledge a sync.
 

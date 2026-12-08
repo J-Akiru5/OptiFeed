@@ -1690,6 +1690,8 @@
 			"derivedTitle": "Mula sa mga setting ng pond",
 			"derivedDaily": "Pang-araw-araw na pakain",
 			"derivedPerMeal": "Bawat pagpapakain",
+			"derivedDailyCost": "Gastos sa feed kada araw",
+			"derivedMealCost": "Gastos kada pagpapakain",
 			"derivedDeviceCeiling": "Hangganan ng device",
 			"derivedDeviceMaxDose": "Pinakamataas na dose bawat pagpapakain",
 			"derivedHint": "Ang mga numerong ito ay mula sa rate ng pagpapakain, populasyon at pinakabagong sample mo. Ito ang ilalabas ng feeder.",

@@ -1682,6 +1682,8 @@
 			"derivedTitle": "Ginakuha sa mga setting sang punong",
 			"derivedDaily": "Lawog kada adlaw",
 			"derivedPerMeal": "Kada lamesa",
+			"derivedDailyCost": "Gasto sa feed kada adlaw",
+			"derivedMealCost": "Gasto kada pagpakaon",
 			"derivedDeviceCeiling": "Takda sang device",
 			"derivedDeviceMaxDose": "Pinakamadamu nga dose kada lamesa",
 			"derivedHint": "Ini nga numero halin sa feeding rate, kadamu sang isda kag pinakaulihi nga sample. Amo ini ang idispense sang feeder.",

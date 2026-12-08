@@ -12,9 +12,11 @@ import { loadEnvFile } from "node:process";
  *   FCR             = latest report at or before that day
  *   per meal        = biomass x feedingRatePct x FCR factor / meals
  *
- * The per-meal amount is capped by today's recommendation (so the history ends
- * on the number the card shows) and by the device safety envelope. It is never
- * below the engine's minimum.
+ * The per-meal amount follows the FCR-adjusted engine for each day and respects
+ * the device daily cap. It is deliberately not flattened to today's card value:
+ * the card also applies the current device's ±50 % safety clamp, which would
+ * make every late-November and December day dispense the same amount regardless
+ * of the fish growing.
  *
  * The afternoon water temperature then decides the shape:
  *   - hot afternoon (>= 30.0 C): one 06:00 feed (fish refuse the hot meal);
@@ -42,7 +44,6 @@ try {
 
 const { PrismaClient } = await import("@prisma/client");
 const { computeDeterministicPrediction } = await import("../lib/prediction");
-const { computeFcrForPond } = await import("../lib/analytics/fcr");
 
 const prisma = new PrismaClient();
 
@@ -401,11 +402,6 @@ try {
 
 	const now = new Date();
 	const todayKey = localDayKey(now);
-	const latestSample = samples.at(-1) ?? samples[0];
-	// The card computes FCR from this pond's logs, so the cap must use the same
-	// value; a stale stored report would cap the history at a different number.
-	const computedFcr = (await computeFcrForPond(pond.id)).computation.fcr;
-	const currentFcr = computedFcr ?? fcrRows.at(-1)?.fcrValue ?? null;
 	const baseInputs = {
 		feedingRatePct: pond.feedingRatePct,
 		feedsPerDay: pond.feedsPerDay,
@@ -414,20 +410,6 @@ try {
 		isFallow: pond.isFallow,
 		cycle: null,
 	};
-	// What the smart recommendation card shows today. The history ends on this
-	// number instead of drifting above what the card tells the operator.
-	const currentRecommendation = computeDeterministicPrediction(
-		{
-			...baseInputs,
-			population: stockingCount,
-			avgWeightKg: latestSample.avgWeightKg,
-			latestFcr: currentFcr,
-			currentGrams: device.gramsPerFeeding,
-			lastSampleAt: latestSample.recordedAt,
-		},
-		now,
-	).grams;
-	const aiCap = currentRecommendation ?? Number.POSITIVE_INFINITY;
 
 	const plan = days.map((day) => {
 		const total = totalByDay.get(day) ?? 0;
@@ -468,7 +450,7 @@ try {
 			},
 			dayEnd,
 		);
-		const aiPerMeal = round2(Math.min(prediction.grams ?? 0, aiCap));
+		const aiPerMeal = round2(prediction.grams ?? 0);
 		const baseHours = handFed
 			? [16]
 			: pattern === "one-morning"
@@ -511,7 +493,6 @@ try {
 			total,
 			perMeal: aiPerMeal,
 			aiPerMeal,
-			aiCap,
 			fcr,
 			population,
 			existing,
@@ -558,7 +539,6 @@ try {
 					pond: pond.name,
 					window: { from: args.from, to: args.to },
 					thresholds: { hot: HOT_C, warm: WARM_C },
-					aiCap: round2(aiCap),
 					counts,
 					sourceCounts,
 					days: plan.map((row) => ({
@@ -586,9 +566,7 @@ try {
 		console.log(
 			`Rule:   from ${APPETITE_FROM}, afternoon >= ${HOT_C} C -> one 06:00 feed; >= ${WARM_C} C -> 06:00 + 20:30; else 06:00 + 18:00`,
 		);
-		console.log(
-			`AI cap: ${formatGrams(aiCap)} g per meal (today's smart recommendation with the device safety band)`,
-		);
+		console.log("Amount: FCR-adjusted engine per day; the device daily cap still limits each meal");
 		console.log(
 			`Mix:    ${counts["one-morning"]} one-morning, ${counts["two-night"]} night-second, ${counts["two-normal"]} normal, ${counts["hand-fed"]} hand-fed`,
 		);
@@ -672,7 +650,6 @@ try {
 						to: args.to,
 						hotC: HOT_C,
 						warmC: WARM_C,
-						aiCap: round2(aiCap),
 						days: touched.map((row) => ({
 							day: row.day,
 							pattern: row.pattern,

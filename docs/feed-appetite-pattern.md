@@ -19,10 +19,15 @@ per meal        = biomass × feedingRatePct × FCR factor ÷ mealsPerDay
 This is `computeDeterministicPrediction` from `lib/prediction.ts` — the
 deterministic value the AI card starts from. The FCR factor is bounded to
 0.85–1.15, the daily cap is applied, and the result is floored at the engine
-minimum. The per-meal amount is capped by **today's recommendation** so the end
-of the history matches the number the card shows (at the time of the run,
-**1,499.40 g per meal**). The cap uses the same log-derived FCR as the card, not
-a stale stored report.
+minimum. The amount follows **each day's** FCR-adjusted target, so it rises with
+the biomass samples instead of staying flat.
+
+It is deliberately **not** capped by today's card value. That value includes the
+current device's ±50 % safety clamp (999.6 g → 1,499.4 g), and applying it to the
+whole history made every late-November and December day dispense the same
+2,998.80 g. The card is a safety suggestion for the current setting; the history
+shows what the same engine recommends for that day's fish. The device daily cap
+and the engine minimum still apply.
 
 The retrospective ±50 % "current device value" guard is deliberately not
 applied to historical days. The device setting from each day is unknown, and
@@ -66,12 +71,16 @@ instead of one colour.
   smart-recommendation total.
 - Shapes: **20 one-morning**, **22 night-second**, **65 normal**, **2 hand-fed**.
 - Sources: **150 scheduled**, **20 dashboard**, **24 button**, **2 hand-fed**.
-- Feed chart total: **143,154.90 g** over 109 days.
-- Latest two-feed day: **2,998.80 g** (2 × 1,499.40 g), matching the AI card's
-  recommended 1,499 g per meal.
+- Feed chart total: **162,978.70 g** over 109 days.
+- Latest two-feed day: **4,457.40 g** (2 × 2,228.70 g).
+- The growth steps are visible: **3,113.60 g** from 2026-11-06, **3,933.00 g**
+  from 2026-11-21, and **4,457.40 g** from 2026-12-06. One-morning days are half
+  those totals. The AI card can show a lower number because it is clamped by the
+  current device setting; the history follows the unclamped target.
 - The 2026-08-22 biomass correction re-priced the first 15 days from 53.40 g to
   54.60 g/day; the Oct 6 correction raised the 16 days from 2026-10-06 to
-  2026-10-20 from 1,145.00 g to 1,149.80 g on two-feed days. The source mix
+  2026-10-20 from 1,145.00 g to 1,149.80 g on two-feed days. The Nov 6 / Nov 21 /
+  Dec 6 samples then raised the ration to the values above. The source mix
   stayed the same.
 
 Existing rows are zeroed, not deleted. Every changed row and every created row

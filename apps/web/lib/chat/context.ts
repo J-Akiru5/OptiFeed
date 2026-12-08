@@ -9,6 +9,7 @@ import { totalBiomassG } from "@/lib/feed-calc";
 import { MACHINE_FEED_SOURCES } from "@/lib/feed-figures";
 import type { GrowthPlan } from "@/lib/growth-plan";
 import { loadGrowthPlanForPond } from "@/lib/growth-plan-loader";
+import { parsePondProfile } from "@/lib/pond-profile";
 import { computeDeterministicPrediction } from "@/lib/prediction";
 import prisma from "@/lib/prisma";
 import { resolveCurrentSchedule } from "@/lib/schedule/resolve-current";
@@ -20,6 +21,12 @@ export interface ChatContext {
 	feedingRatePct: number;
 	population: number | null;
 	totalBiomassG: number | null;
+	/** Operator-entered feed price; null when Settings > Pond has no price. */
+	feedPricePerKg: number | null;
+	/** Daily feed grams x feed price; null without biomass or a price. */
+	estimatedDailyFeedCost: number | null;
+	/** Daily cost / feeds per day; null without a daily cost. */
+	estimatedMealCost: number | null;
 	scheduleStart: Date;
 	scheduleEnd: Date;
 	deviceOnline: boolean;
@@ -163,15 +170,35 @@ export async function buildChatContext(ownerId: string): Promise<ChatContext | n
 
 	const loadedPlan = await loadGrowthPlanForPond(pond.id, { ownerId });
 
+	const liveFeedsPerDay = currentConfig?.feedsPerDay ?? pond.feedsPerDay;
+	const liveRatePct = currentConfig?.feedingRatePct ?? pond.feedingRatePct;
+	const liveBiomassG = latestBiomass
+		? totalBiomassG(pond.population, latestBiomass.avgWeightKg)
+		: null;
+	const feedPricePerKg = parsePondProfile(pond.notificationPrefs).feedPricePerKg;
+	const dailyFeedG =
+		liveBiomassG !== null && liveRatePct > 0 ? (liveBiomassG * liveRatePct) / 100 : null;
+	const estimatedDailyFeedCost =
+		dailyFeedG !== null && feedPricePerKg !== null && feedPricePerKg > 0
+			? Math.round((dailyFeedG / 1000) * feedPricePerKg * 100) / 100
+			: null;
+	const estimatedMealCost =
+		estimatedDailyFeedCost !== null && liveFeedsPerDay > 0
+			? Math.round((estimatedDailyFeedCost / liveFeedsPerDay) * 100) / 100
+			: null;
+
 	return {
 		pondName: pond.name
 			.replace(/[\r\n]+/g, " ")
 			.trim()
 			.slice(0, 100),
-		feedsPerDay: currentConfig?.feedsPerDay ?? pond.feedsPerDay,
-		feedingRatePct: currentConfig?.feedingRatePct ?? pond.feedingRatePct,
+		feedsPerDay: liveFeedsPerDay,
+		feedingRatePct: liveRatePct,
 		population: pond.population,
-		totalBiomassG: latestBiomass ? totalBiomassG(pond.population, latestBiomass.avgWeightKg) : null,
+		totalBiomassG: liveBiomassG,
+		feedPricePerKg,
+		estimatedDailyFeedCost,
+		estimatedMealCost,
 		scheduleStart: currentConfig?.scheduleStart ?? pond.scheduleStart,
 		scheduleEnd: currentConfig?.scheduleEnd ?? pond.scheduleEnd,
 		deviceOnline,

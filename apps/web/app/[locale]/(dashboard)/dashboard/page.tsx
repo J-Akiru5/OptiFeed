@@ -723,7 +723,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 									href={`/dashboard?water=${option}`}
 									aria-current={option === waterRange ? "page" : undefined}
 									className={cn(
-										"inline-flex min-h-9 items-center rounded-lg px-3 text-[11px] font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]",
+										"inline-flex min-h-9 min-w-16 items-center justify-center rounded-lg px-3 text-[11px] font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]",
 										option === waterRange
 											? "bg-[#0A3D62] text-white shadow-sm"
 											: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800",

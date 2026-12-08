@@ -350,7 +350,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 						<Link
 							href={`/dashboard/history?feed=30d&hopper=${hopperRange}&water=${waterRange}`}
 							aria-current={feedAll ? undefined : "page"}
-							className={`inline-flex min-h-11 items-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
+							className={`inline-flex min-h-11 min-w-20 items-center justify-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
 								feedAll
 									? "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800"
 									: "bg-[#0A3D62] text-white shadow-sm"
@@ -361,7 +361,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 						<Link
 							href={`/dashboard/history?feed=all&hopper=${hopperRange}&water=${waterRange}`}
 							aria-current={feedAll ? "page" : undefined}
-							className={`inline-flex min-h-11 items-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
+							className={`inline-flex min-h-11 min-w-20 items-center justify-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
 								feedAll
 									? "bg-[#0A3D62] text-white shadow-sm"
 									: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800"
@@ -408,7 +408,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 								key={option}
 								href={`/dashboard/history?hopper=${option}&water=${waterRange}`}
 								aria-current={option === hopperRange ? "page" : undefined}
-								className={`inline-flex min-h-11 items-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
+								className={`inline-flex min-h-11 min-w-20 items-center justify-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
 									option === hopperRange
 										? "bg-[#0A3D62] text-white shadow-sm"
 										: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800"
@@ -454,7 +454,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 								key={option}
 								href={`/dashboard/history?water=${option}&hopper=${hopperRange}`}
 								aria-current={option === waterRange ? "page" : undefined}
-								className={`inline-flex min-h-11 items-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
+								className={`inline-flex min-h-11 min-w-20 items-center justify-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
 									option === waterRange
 										? "bg-[#0A3D62] text-white shadow-sm"
 										: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800"

@@ -90,7 +90,8 @@ export async function getBatchSummaryPage(params: {
 
 	const rows: BatchSummary[] = selected.map((group) => {
 		const totalSampleCount = group._sum.sampleCount ?? 0;
-		const totalWeightKg = Math.round((group._sum.sampleWeightKg ?? 0) * 1000) / 1000;
+		const rawTotalWeightKg = group._sum.sampleWeightKg ?? 0;
+		const totalWeightKg = Math.round(rawTotalWeightKg * 1000) / 1000;
 		return {
 			label: group.batchLabel,
 			entryCount: group._count._all,
@@ -98,7 +99,9 @@ export async function getBatchSummaryPage(params: {
 			totalSampleCount,
 			totalWeightKg,
 			avgWeightKg:
-				totalSampleCount > 0 ? Math.round((totalWeightKg / totalSampleCount) * 1000) / 1000 : 0,
+				totalSampleCount > 0
+					? Math.round((rawTotalWeightKg / totalSampleCount) * 1_000_000) / 1_000_000
+					: 0,
 		};
 	});
 
@@ -160,9 +163,14 @@ export async function getBatchLogPage(params: {
 
 	const total = aggregate._count._all;
 	const totalSampleCount = aggregate._sum.sampleCount ?? 0;
-	const totalWeightKg = Math.round((aggregate._sum.sampleWeightKg ?? 0) * 1000) / 1000;
+	const rawTotalWeightKg = aggregate._sum.sampleWeightKg ?? 0;
+	const totalWeightKg = Math.round(rawTotalWeightKg * 1000) / 1000;
+	// Keep sub-gram precision for the average: rounding to 3 decimals first made
+	// 95 g / 30 fish show as 3.0 g instead of 3.2 g.
 	const avgWeightKg =
-		totalSampleCount > 0 ? Math.round((totalWeightKg / totalSampleCount) * 1000) / 1000 : null;
+		totalSampleCount > 0
+			? Math.round((rawTotalWeightKg / totalSampleCount) * 1_000_000) / 1_000_000
+			: null;
 
 	return {
 		total,

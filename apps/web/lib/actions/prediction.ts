@@ -115,7 +115,11 @@ export async function applyPredictedGrams(
 		const currentValid = Number.isFinite(previousGrams) && previousGrams > 0;
 		const deviation = currentValid ? Math.abs(safeGrams - previousGrams) / previousGrams : 0;
 
-		if (currentValid && deviation > PREDICTION_DEVIATION_THRESHOLD + 1e-9) {
+		// The card rounds the recommendation to one decimal for display. At the
+		// exact 50 % boundary that can add a few hundredths of a percent, so allow
+		// 0.1 % of display rounding without widening the real safety band.
+		const deviationTolerance = 0.001;
+		if (currentValid && deviation > PREDICTION_DEVIATION_THRESHOLD + deviationTolerance) {
 			return {
 				success: false,
 				error: `Prediction deviates ${(deviation * 100).toFixed(0)}% from the current ${previousGrams}g — above the ${PREDICTION_DEVIATION_THRESHOLD * 100}% safety threshold. Adjust the schedule manually if you're sure.`,

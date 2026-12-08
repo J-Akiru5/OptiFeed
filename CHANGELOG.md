@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The water-temperature chart fits its own axis and keeps its note inside the card.** The 0-based axis put 24–31 °C in the top third of the plot. The chart now pads the measured range, so the month view reads 24/26/28/30/32, the History card aligns with the hopper card, and the “reconstructed readings” note is part of the card instead of a detached line. The dashboard summary also reports the last plotted reading rather than the offline probe's last live value.
+
 - **The hopper trend connects its dots with a dashed bridge.** A single missing day used to leave the line as isolated dots. The solid line still only joins adjacent readings; a dashed segment underneath marks a bridged gap, so the trend is readable without pretending the missing day was measured. The tooltip ignores the bridge.
 
 - **The water-temperature empty state no longer claims a fixed start date.** It now says there are no readings in the selected window and shows when the probe last reported, which is the actual reason the 24-hour view can be empty.

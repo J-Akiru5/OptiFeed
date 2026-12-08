@@ -425,11 +425,17 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 			: waterRange === "7d"
 				? t("waterRange7d")
 				: t("waterRange30d");
-	const latestWaterTemp =
-		energyDevice?.waterTempOk && energyDevice.waterTempC !== null
-			? `${energyDevice.waterTempC.toFixed(1)}°C`
-			: "—";
+	const waterTempLatest =
+		[...waterTempPoints].reverse().find((point) => point.value !== null)?.value ?? null;
+	const latestWaterTemp = waterTempLatest !== null ? `${waterTempLatest.toFixed(1)}°C` : "—";
 	const waterTempReadings = waterTempPoints.filter((point) => point.value !== null).length;
+	const waterTempValues = waterTempPoints
+		.map((point) => point.value)
+		.filter((value): value is number => value !== null && Number.isFinite(value));
+	const waterTempDomain: [number, number] =
+		waterTempValues.length > 0
+			? [Math.floor(Math.min(...waterTempValues) - 1), Math.ceil(Math.max(...waterTempValues) + 1)]
+			: [20, 34];
 	const waterTempLastReading = energyDevice?.waterTempUpdatedAt
 		? formatFarmDateTime(energyDevice.waterTempUpdatedAt, tDates)
 		: null;
@@ -768,6 +774,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 								points={waterTempPoints}
 								unit="°C"
 								decimals={1}
+								yDomain={waterTempDomain}
 								height="100%"
 								showDots
 								connectGaps

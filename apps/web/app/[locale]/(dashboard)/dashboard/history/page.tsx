@@ -143,6 +143,13 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 	const waterReadings = waterPoints.filter((point) => point.value !== null).length;
 	const waterLatest =
 		[...waterPoints].reverse().find((point) => point.value !== null)?.value ?? null;
+	const waterValues = waterPoints
+		.map((point) => point.value)
+		.filter((value): value is number => value !== null && Number.isFinite(value));
+	const waterDomain: [number, number] =
+		waterValues.length > 0
+			? [Math.floor(Math.min(...waterValues) - 1), Math.ceil(Math.max(...waterValues) + 1)]
+			: [20, 34];
 	const waterRangeLabel =
 		waterRange === "24h"
 			? t("charts.waterRange24h")
@@ -400,16 +407,19 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 						points={waterPoints}
 						unit="°C"
 						decimals={1}
+						yDomain={waterDomain}
 						height={260}
 						showDots
 						connectGaps
 						markLatest
+						aux={
+							waterBackfill > 0 ? (
+								<p className="mt-2 px-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
+									{t("charts.waterEstimatedNote", { count: waterBackfill })}
+								</p>
+							) : undefined
+						}
 					/>
-					{waterBackfill > 0 && (
-						<p className="px-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
-							{t("charts.waterEstimatedNote", { count: waterBackfill })}
-						</p>
-					)}
 				</div>
 			</section>
 

@@ -47,7 +47,11 @@ vi.mock("recharts", async () => {
 			}),
 		Tooltip: () => null,
 		XAxis: () => null,
-		YAxis: () => null,
+		YAxis: ({ domain }: { domain?: unknown }) =>
+			React.createElement("span", {
+				"data-testid": "y-axis",
+				"data-domain": JSON.stringify(domain),
+			}),
 		ReferenceDot: ({ label }: { label?: { value?: string; position?: string } }) =>
 			React.createElement(
 				"span",
@@ -177,5 +181,24 @@ describe("LineTrend", () => {
 			/>,
 		);
 		expect(connected).not.toContain('data-dash="4 4"');
+	});
+
+	it("passes a fitted y domain to the axis", () => {
+		const html = renderToStaticMarkup(
+			<LineTrend
+				title="Water temperature"
+				summary="Water temperature history"
+				labels={LABELS}
+				points={[
+					{ label: "2026-12-03", value: 27.4 },
+					{ label: "2026-12-08", value: 28.1 },
+				]}
+				unit="°C"
+				decimals={1}
+				yDomain={[24, 32]}
+			/>,
+		);
+
+		expect(html).toContain('data-domain="[24,32]"');
 	});
 });

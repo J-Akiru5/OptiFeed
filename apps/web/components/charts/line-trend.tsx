@@ -15,6 +15,7 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
+import type { AxisDomain } from "recharts/types/util/types";
 
 /** A plotted point. `null` is a gap in the sensor history, not a zero. */
 export type LineTrendPoint = { label: string; value: number | null };
@@ -48,6 +49,11 @@ export interface LineTrendProps extends ChartProps {
 	 */
 	bridgeGaps?: boolean;
 	/**
+	 * Optional Y domain. Temperature should sit on its own 24-32 C axis, not a
+	 * 0-based one that flattens the trend; percentages keep the default.
+	 */
+	yDomain?: AxisDomain;
+	/**
 	 * Mark the most recent non-null reading with a dot and print its value on
 	 * the plot, so a sparse series still tells the reader what the last
 	 * observation was (#947).
@@ -71,6 +77,7 @@ export function LineTrend({
 	showDots = false,
 	connectGaps = false,
 	bridgeGaps = false,
+	yDomain,
 	markLatest = false,
 	className,
 	plotClassName,
@@ -136,6 +143,7 @@ export function LineTrend({
 					/>
 					<YAxis
 						width={48}
+						domain={yDomain}
 						tick={{ fill: theme.axis, fontSize: 11 }}
 						tickLine={false}
 						axisLine={false}

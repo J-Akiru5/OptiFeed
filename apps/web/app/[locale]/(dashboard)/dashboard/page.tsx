@@ -63,7 +63,6 @@ import { getDeviceHealthSafe } from "@/lib/device-health";
 import { HEALTHY_VIEW, deviceHealthNeedsAction } from "@/lib/device-health-model";
 import { toHopperSnapshot } from "@/lib/device-hopper";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
-import { feedPerMealG, totalBiomassG } from "@/lib/feed-calc";
 import { formatFeedAmountLabel } from "@/lib/feed-figures";
 import { feedSourceKey } from "@/lib/feed-sources";
 import { IN_FLIGHT_FEED_STATUSES } from "@/lib/feed/commands";
@@ -77,6 +76,7 @@ import {
 	getWaterTempSeries,
 	getWaterTempStart,
 } from "@/lib/pond-charts";
+import { parsePondProfile } from "@/lib/pond-profile";
 import { getActivePond } from "@/lib/pond-selection";
 import { computeDeterministicPrediction } from "@/lib/prediction";
 import prisma from "@/lib/prisma";
@@ -362,6 +362,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		isFallow: pond.isFallow,
 		cycle: cycleContext,
 	});
+	const feedPricePerKg = parsePondProfile(pond.notificationPrefs).feedPricePerKg;
 
 	// Calculate next feeding time. The stored schedule is a farm wall clock
 	// (Asia/Manila), so the comparison must be wall clock against wall clock —
@@ -382,18 +383,10 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		? formatWallClockTime(nextFeedingSlot.hours, nextFeedingSlot.minutes, tDates)
 		: "—";
 
-	// Daily Feed (g) = Total Biomass (g) × Feeding Rate (%)
-	// Feed per Meal (g) = Daily Feed (g) ÷ Feeds Per Day  (see lib/feed-calc.ts)
-	const pondPopulation = pond.population;
-	let nextFeedingVolumeG: number | null = energyDevice?.gramsPerFeeding ?? null;
-	if (latestBiomass) {
-		const recommended = feedPerMealG(
-			totalBiomassG(pondPopulation, latestBiomass.avgWeightKg),
-			feedingRatePct,
-			feedsPerDay,
-		);
-		if (recommended !== null) nextFeedingVolumeG = recommended;
-	}
+	// The next scheduled feed uses the device's saved per-meal amount. The
+	// advisor's recommendation is shown beside it instead of replacing it, so
+	// the strip never claims a dose the device is not actually set to dispense.
+	const nextFeedingVolumeG = energyDevice?.gramsPerFeeding ?? null;
 
 	// Calculate days until next physical weighing (assuming every 14 days)
 	const daysSinceSample = latestBiomass
@@ -687,11 +680,19 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 					isPaused={isPaused}
 					statusLabel={isPaused ? t("schedulePaused") : t("timerOn")}
 					volumeLabel={t("feedVolumeLabel")}
-					volumeValue={pond.isFallow ? "—" : `${nextFeedingVolumeG} g`}
+					volumeValue={
+						pond.isFallow
+							? "—"
+							: nextFeedingVolumeG !== null
+								? `${nextFeedingVolumeG.toFixed(1)} g`
+								: "—"
+					}
 					rateLabel={t("feedRateLabel")}
 					rateValue={`${feedingRatePct}${t("feedRateSuffix")}`}
 					basedOn={
-						latestBiomass ? t("basedOnLog", { date: formatDate(latestBiomass.recordedAt) }) : null
+						initialPrediction.grams !== null
+							? t("advisorSuggests", { grams: initialPrediction.grams.toFixed(1) })
+							: null
 					}
 					updateLabel={tBtn("updateBiomass")}
 					updateHref="/dashboard/log-sample"
@@ -902,7 +903,13 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 					>
 						<FeedNowButton
 							deviceId={energyDevice?.id ?? device.id}
-							nextFeedingVolume={pond.isFallow ? "0g" : `${nextFeedingVolumeG}g`}
+							nextFeedingVolume={
+								pond.isFallow
+									? "0g"
+									: nextFeedingVolumeG !== null
+										? `${nextFeedingVolumeG.toFixed(1)}g`
+										: "0g"
+							}
 							label={tBtn("feedNow")}
 							deviceName={energyDevice?.label ?? device.name}
 							connectionStatus={connection.state}
@@ -1000,6 +1007,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 									initialPrediction={initialPrediction}
 									canWrite={writeAccess}
 									pondName={pond.name}
+									feedPricePerKg={feedPricePerKg}
 								/>
 							)
 						)}

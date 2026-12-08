@@ -7,9 +7,12 @@ and is used in two places:
 1. **Settings cost preview** — the derived panel shows:
    - daily feed cost = daily feed grams ÷ 1,000 × price per kg
    - cost per meal = daily cost ÷ feeds per day
-2. **AI answers** — the chat context now carries the price, daily cost, per-meal
-   cost and the growth plan's remaining feed cost, so Pakoy can quote an exact
-   cost instead of guessing.
+2. **Feeding Advisor card** — the current schedule and the recommendation show
+   their cost, e.g. `₱20.95` for 355 g and `₱31.42 per feeding · ₱62.83 per day`
+   for 532.5 g at ₱59/kg.
+3. **AI answers** — the chat context carries the price, daily cost, per-meal
+   cost, predicted-ration cost and the growth plan's remaining feed cost, so
+   Pakoy can quote an exact cost instead of guessing.
 
 ## Formula
 

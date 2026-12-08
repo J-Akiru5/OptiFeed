@@ -42,6 +42,8 @@ interface FeedingPredictionCardProps {
 	initialPrediction: FeedingPrediction;
 	canWrite: boolean;
 	pondName: string;
+	/** Feed price from Settings > Pond; enables the cost line. */
+	feedPricePerKg?: number | null;
 }
 
 interface AppliedState {
@@ -106,6 +108,7 @@ export function FeedingPredictionCard({
 	initialPrediction,
 	canWrite,
 	pondName,
+	feedPricePerKg = null,
 }: FeedingPredictionCardProps) {
 	const t = useTranslations("dashboard.growth.prediction");
 	const locale = useLocale();
@@ -131,6 +134,21 @@ export function FeedingPredictionCard({
 	const differsFromRecommendation = grams !== null && Math.abs(draft - grams) >= 0.05;
 	const matchesCurrent = current !== null && Math.abs(draft - current) < 0.05;
 	const delta = grams !== null && current !== null && current > 0 ? grams - current : null;
+	const feedPrice = feedPricePerKg !== null && feedPricePerKg > 0 ? feedPricePerKg : null;
+	const money = (value: number) =>
+		new Intl.NumberFormat(locale, {
+			style: "currency",
+			currency: "PHP",
+			maximumFractionDigits: 2,
+		}).format(value);
+	const currentMealCost =
+		feedPrice !== null && current !== null ? (current / 1000) * feedPrice : null;
+	const recommendedMealCost =
+		feedPrice !== null && grams !== null ? (grams / 1000) * feedPrice : null;
+	const recommendedDailyCost =
+		recommendedMealCost !== null && factors.feedsPerDay > 0
+			? recommendedMealCost * factors.feedsPerDay
+			: null;
 
 	const refresh = useCallback(
 		(silent = false) => {
@@ -450,6 +468,14 @@ export function FeedingPredictionCard({
 										<p className="mt-1 text-xs font-semibold text-gray-500 dark:text-gray-400">
 											{t("perFeeding")}
 										</p>
+										{recommendedMealCost !== null && recommendedDailyCost !== null && (
+											<p className="mt-1 text-xs font-bold text-[#0A3D62] dark:text-[#8fc0ea]">
+												{t("costEstimate", {
+													meal: money(recommendedMealCost),
+													day: money(recommendedDailyCost),
+												})}
+											</p>
+										)}
 									</div>
 
 									<div className="flex flex-col items-start gap-1.5 sm:items-end">
@@ -524,6 +550,11 @@ export function FeedingPredictionCard({
 										<p className="mt-1 text-sm font-black text-gray-900 dark:text-gray-100">
 											{current !== null ? `${current.toFixed(1)} g` : "—"}
 										</p>
+										{currentMealCost !== null && (
+											<p className="text-[10px] font-semibold text-gray-400 dark:text-gray-500">
+												{money(currentMealCost)}
+											</p>
+										)}
 									</div>
 									<div className="rounded-2xl border border-gray-100 bg-white/80 p-3 dark:border-gray-700/60 dark:bg-gray-900/60">
 										<p className="text-[9px] font-black uppercase tracking-wider text-gray-400 dark:text-gray-500">
@@ -540,6 +571,11 @@ export function FeedingPredictionCard({
 										<p className="mt-1 text-sm font-black text-gray-900 dark:text-gray-100">
 											{factors.dailyFeedG !== null ? `${factors.dailyFeedG.toFixed(1)} g` : "—"}
 										</p>
+										{recommendedDailyCost !== null && (
+											<p className="text-[10px] font-semibold text-gray-400 dark:text-gray-500">
+												{money(recommendedDailyCost)}
+											</p>
+										)}
 									</div>
 									<div className="rounded-2xl border border-gray-100 bg-white/80 p-3 dark:border-gray-700/60 dark:bg-gray-900/60">
 										<p className="text-[9px] font-black uppercase tracking-wider text-gray-400 dark:text-gray-500">

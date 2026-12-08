@@ -66,6 +66,13 @@ static const int kConfigContractVersion = 1;
     3.0f)                                                                            \
   X(safeModeQuietS, "safe_mode_quiet_s", 60.0f, 86400.0f, true, 1800.0f)             \
   X(safeModeHealthyClearS, "safe_mode_healthy_clear_s", 60.0f, 86400.0f, true, 600.0f) \
+  /* Adaptive safe-mode window and supervised single-dose override */                \
+  X(safeModeBrownoutQuietS, "safe_mode_brownout_quiet_s", 60.0f, 86400.0f, true,     \
+    300.0f)                                                                          \
+  X(safeModeMaxQuietS, "safe_mode_max_quiet_s", 60.0f, 86400.0f, true, 86400.0f)     \
+  X(safeModeButtonFeedG, "safe_mode_button_feed_g", 1.0f, 500.0f, false, 50.0f)      \
+  X(safeModeButtonMaxDispenseMs, "safe_mode_button_max_dispense_ms", 1000.0f,        \
+    30000.0f, true, 15000.0f)                                                        \
   /* Motor floor (#661): shortest relay on-time the auger reliably turns. */         \
   X(motorMinPulseMs, "motor_min_pulse_ms", 50.0f, 2000.0f, true, 250.0f)             \
   /* Per-device feeding values (class B, from the device row) */                     \
@@ -290,6 +297,14 @@ inline ConfigStatus applyConfigPatch(const ConfigPatch &patch, const DeviceConfi
   }
   if (!(candidate.maxGramsPerDay >= 0.0f)) {
     if (rejectedKey != nullptr) *rejectedKey = "max_grams_per_day";
+    return ConfigStatus::OUT_OF_RANGE;
+  }
+  // The escalation cap may only lengthen a safe-mode window. A cap below either
+  // base window would silently shorten the lockout, so the whole patch is
+  // rejected instead of letting the device leave safe mode early.
+  if (!(candidate.safeModeMaxQuietS >= candidate.safeModeQuietS) ||
+      !(candidate.safeModeMaxQuietS >= candidate.safeModeBrownoutQuietS)) {
+    if (rejectedKey != nullptr) *rejectedKey = "safe_mode_max_quiet_s";
     return ConfigStatus::OUT_OF_RANGE;
   }
 

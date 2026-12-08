@@ -369,6 +369,112 @@ void test_safe_mode_window_resumes_from_nvs(void) {
   TEST_ASSERT_TRUE(window.elapsed(true, 1700001800UL, 100));
 }
 
+// 1.12.0: a brownout-only history is a supply event and recovers on the short
+// window; any panic or watchdog (even mixed with a brownout) earns the full
+// window. An empty mask is not "power only".
+void test_safe_mode_base_window_follows_the_reset_history(void) {
+  const unsigned long panicMs = 1800000UL;
+  const unsigned long brownoutMs = 300000UL;
+  TEST_ASSERT_EQUAL_UINT32(300000UL,
+                           (uint32_t)safeModeBaseQuietMs(1UL << RESET_BROWNOUT, panicMs,
+                                                         brownoutMs));
+  TEST_ASSERT_EQUAL_UINT32(1800000UL,
+                           (uint32_t)safeModeBaseQuietMs(1UL << RESET_PANIC, panicMs,
+                                                         brownoutMs));
+  TEST_ASSERT_EQUAL_UINT32(1800000UL,
+                           (uint32_t)safeModeBaseQuietMs((1UL << RESET_BROWNOUT) |
+                                                             (1UL << RESET_TASK_WDT),
+                                                         panicMs, brownoutMs));
+  TEST_ASSERT_EQUAL_UINT32(1800000UL,
+                           (uint32_t)safeModeBaseQuietMs(0, panicMs, brownoutMs));
+}
+
+// Every consecutive repeat doubles the chosen base; the cap is a ceiling and a
+// saturated counter keeps returning it.
+void test_safe_mode_escalation_doubles_and_caps(void) {
+  const unsigned long base = 300000UL;
+  const unsigned long max = 3600000UL;
+  TEST_ASSERT_EQUAL_UINT32(300000UL, (uint32_t)safeModeEscalatedQuietMs(base, 0, max));
+  TEST_ASSERT_EQUAL_UINT32(600000UL, (uint32_t)safeModeEscalatedQuietMs(base, 1, max));
+  TEST_ASSERT_EQUAL_UINT32(1200000UL, (uint32_t)safeModeEscalatedQuietMs(base, 2, max));
+  TEST_ASSERT_EQUAL_UINT32(2400000UL, (uint32_t)safeModeEscalatedQuietMs(base, 3, max));
+  TEST_ASSERT_EQUAL_UINT32(3600000UL, (uint32_t)safeModeEscalatedQuietMs(base, 4, max));
+  TEST_ASSERT_EQUAL_UINT32(3600000UL, (uint32_t)safeModeEscalatedQuietMs(base, 200, max));
+}
+
+// Repeats = 0 is the state after a full healthy window: no residual multiplier.
+void test_safe_mode_escalation_resets_to_base_after_a_healthy_window(void) {
+  TEST_ASSERT_EQUAL_UINT32(1800000UL,
+                           (uint32_t)safeModeEscalatedQuietMs(1800000UL, 0, 86400000UL));
+  // A cap below the base can never shorten the window.
+  TEST_ASSERT_EQUAL_UINT32(1800000UL,
+                           (uint32_t)safeModeEscalatedQuietMs(1800000UL, 3, 600000UL));
+}
+
+// If the RTC disappears mid-trip, the uptime fallback must anchor on the trip,
+// not on millis() zero, or the window would clear early.
+void test_safe_mode_window_keeps_an_uptime_fallback_when_the_clock_disappears(void) {
+  SafeModeWindow window;
+  window.begin(true, 1700000000UL, 10000, 30UL * 60UL * 1000UL);
+  TEST_ASSERT_FALSE(window.elapsed(false, 0, 10000 + 60000UL));
+  TEST_ASSERT_EQUAL_UINT32(1740000UL,
+                           (uint32_t)window.remainingMs(false, 0, 10000 + 60000UL));
+  TEST_ASSERT_TRUE(window.elapsed(false, 0, 10000 + 1800000UL));
+}
+
+// The heartbeat's exact remaining time, RTC-anchored and uptime fallback.
+void test_safe_mode_window_reports_remaining_time(void) {
+  SafeModeWindow anchored;
+  anchored.begin(true, 1700000000UL, 5000, 30UL * 60UL * 1000UL);
+  TEST_ASSERT_EQUAL_UINT32(1800000UL,
+                           (uint32_t)anchored.remainingMs(true, 1700000000UL, 5000));
+  TEST_ASSERT_EQUAL_UINT32(600000UL,
+                           (uint32_t)anchored.remainingMs(true, 1700001200UL, 5000));
+  TEST_ASSERT_EQUAL_UINT32(0UL,
+                           (uint32_t)anchored.remainingMs(true, 1700001800UL, 5000));
+
+  SafeModeWindow uptime;
+  uptime.begin(false, 0, 10000, 30UL * 60UL * 1000UL);
+  TEST_ASSERT_EQUAL_UINT32(1800000UL, (uint32_t)uptime.remainingMs(false, 0, 10000));
+  TEST_ASSERT_EQUAL_UINT32(1UL,
+                           (uint32_t)uptime.remainingMs(false, 0, 10000 + 1799999UL));
+  TEST_ASSERT_EQUAL_UINT32(0UL,
+                           (uint32_t)uptime.remainingMs(false, 0, 10000 + 1800000UL));
+}
+
+// The physical button's deliberate arming: one press records a candidate,
+// a second inside the window arms exactly one dose, and the arm is consumed.
+void test_safe_mode_button_arm_requires_two_presses(void) {
+  SafeModeButtonArm arm;
+  arm.configure(3000UL);
+  TEST_ASSERT_FALSE(arm.registerPress(1000));
+  TEST_ASSERT_TRUE(arm.waiting());
+  TEST_ASSERT_TRUE(arm.registerPress(4000));
+  TEST_ASSERT_FALSE(arm.waiting());
+  TEST_ASSERT_FALSE(arm.registerPress(4100));
+}
+
+void test_safe_mode_button_arm_window_lapses(void) {
+  SafeModeButtonArm arm;
+  arm.configure(3000UL);
+  TEST_ASSERT_FALSE(arm.registerPress(1000));
+  // 3001 ms later is outside the window: not an arm, and this press becomes
+  // the new first candidate.
+  TEST_ASSERT_FALSE(arm.registerPress(4001));
+  TEST_ASSERT_TRUE(arm.registerPress(5000));
+}
+
+void test_safe_mode_button_arm_reset_discards_the_candidate(void) {
+  SafeModeButtonArm arm;
+  arm.configure(3000UL);
+  TEST_ASSERT_FALSE(arm.registerPress(1000));
+  arm.reset();
+  TEST_ASSERT_FALSE(arm.waiting());
+  // After a reset, one press is still only a candidate.
+  TEST_ASSERT_FALSE(arm.registerPress(1100));
+  TEST_ASSERT_TRUE(arm.registerPress(2000));
+}
+
 void test_describe_reset_reasons(void) {
   char out[64];
   describeResetReasons((1UL << RESET_BROWNOUT) | (1UL << RESET_TASK_WDT), out, sizeof(out));
@@ -665,6 +771,14 @@ int main(int, char **) {
   RUN_TEST(test_safe_mode_window_is_thirty_minutes);
   RUN_TEST(test_safe_mode_window_falls_back_to_uptime_without_a_clock);
   RUN_TEST(test_safe_mode_window_resumes_from_nvs);
+  RUN_TEST(test_safe_mode_base_window_follows_the_reset_history);
+  RUN_TEST(test_safe_mode_escalation_doubles_and_caps);
+  RUN_TEST(test_safe_mode_escalation_resets_to_base_after_a_healthy_window);
+  RUN_TEST(test_safe_mode_window_keeps_an_uptime_fallback_when_the_clock_disappears);
+  RUN_TEST(test_safe_mode_window_reports_remaining_time);
+  RUN_TEST(test_safe_mode_button_arm_requires_two_presses);
+  RUN_TEST(test_safe_mode_button_arm_window_lapses);
+  RUN_TEST(test_safe_mode_button_arm_reset_discards_the_candidate);
   RUN_TEST(test_safety_trip_starts_pending);
   RUN_TEST(test_safety_trip_reports_once);
   RUN_TEST(test_safety_trip_resume_after_reboot);

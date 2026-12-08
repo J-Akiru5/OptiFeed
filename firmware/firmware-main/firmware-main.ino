@@ -52,6 +52,14 @@
     - 1.11.0: the physical button dose cap is raised from 500 g to 5,000 g so a
       button press can match a scheduled per-meal dose. The daily cap, hourly
       limit, safe mode and relay-time envelope still bound every press.
+    - 1.12.0: safe mode becomes adaptive and supervised. The quiet window is
+      chosen from the reset history (brownout-only = short power window, any
+      panic/watchdog = the full window) and doubles for each repeat before a
+      healthy window, capped by `safe_mode_max_quiet_s`. The heartbeat reports
+      `diag.safe_mode_remaining_s`. A deliberate double press on the physical
+      button, or one dashboard request carrying a matching
+      `safe_mode_override_id`, may dispense exactly one capped dose; the latch
+      stays on and schedules stay blocked.
 
   MACHINE STATUS INTERFACE (1.8.0, status.h):
     - Four panel lamps, each switched by an NPN transistor from its GPIO:
@@ -137,7 +145,7 @@
 
 // Reported at boot and in the heartbeat body so the fleet and the OTA rollout
 // can tell builds apart. Bump on every firmware change.
-#define FW_VERSION "1.11.0"
+#define FW_VERSION "1.12.0"
 // Board string the signed manifest must carry. One value for every unit this
 // firmware runs on (ESP32-WROOM-32U); a manifest for another board is refused.
 #define FW_BOARD "wroom32u"
@@ -476,6 +484,11 @@ bool resetButtonsArmed = false;
 #define BUTTON_CONFIRM_SAMPLES            10    // samples in the confirmation window
 #define BUTTON_CONFIRM_SAMPLE_MS           5    // 10 x 5 ms = 50 ms total
 #define BUTTON_CONFIRM_MIN_LOW_SAMPLES     9    // >= 90 % of the samples must be LOW
+// 1.12.0: two confirmed presses inside this window arm exactly one supervised
+// dose while safe mode is latched. A single press is still refused. This is a
+// deliberate-arming guard, not an operational preference, so it stays
+// compile-time and cannot be shortened by a dashboard value.
+#define SAFE_MODE_BUTTON_DOUBLE_PRESS_MS 3000UL
 
 // ---- Fail-safe relay guard (firmware 1.6.0) -------------------------------
 // The 2 s overrun trip is safety logic, not an operational value: it is never
@@ -506,6 +519,12 @@ bool resetButtonsArmed = false;
 #define NVS_RESET_LAST_KEY    "rst_last_ep"
 #define NVS_SAFE_MODE_KEY     "safe_mode"
 #define NVS_SAFE_UNTIL_KEY    "safe_until_ep"
+// 1.12.0: the window actually chosen for this trip (adaptive), the consecutive
+// repeat count that drives escalation, and the "cleared but not yet healthy"
+// marker. All are inside the 15-character NVS key limit.
+#define NVS_SAFE_QUIET_KEY    "safe_quiet_s"
+#define NVS_SAFE_REPEAT_KEY   "safe_repeat"
+#define NVS_SAFE_CLEARED_KEY  "safe_cleared"
 // #455: one incident id per safe-mode lockout, plus whether it was reported.
 // All three are inside the 15-character NVS key limit.
 #define NVS_SAFE_TRIP_ID_KEY   "safe_trip_id"
@@ -604,6 +623,11 @@ struct QueuedEvent {
   String requestId;      // non-empty only for dashboard-sourced feeds
   String isoTimestamp;   // best-effort; may be "unknown" if RTC unavailable
   String eventId;        // generated ONCE at enqueue; retries resend the same id
+  // 1.12.0: a supervised dose taken while safe mode is latched. `armedBy` is
+  // "double_press" for the physical button and "dashboard" for the server
+  // request; both ride the feed_dispensed payload into the server audit row.
+  bool safeModeOverride;
+  char armedBy[16];
 };
 #define EVENT_QUEUE_SIZE 50
 QueuedEvent eventQueue[EVENT_QUEUE_SIZE];
@@ -643,6 +667,11 @@ unsigned long feedDurationMs = 0;
 float currentFeedGrams = 0;
 const char* currentFeedSource = "";
 String currentFeedRequestId = "";
+// 1.12.0: true while the active dose is the one supervised dose allowed by the
+// safe-mode latch. The event payload carries the arming source so the server
+// audit row says who armed it.
+bool currentFeedSafeModeOverride = false;
+const char* currentFeedArmedBy = "";
 
 float cachedScheduledGrams = DEFAULT_SCHEDULED_GRAMS;
 float cachedButtonFeedGrams = DEFAULT_BUTTON_FEED_GRAMS;  // mutable — set from backend poll
@@ -792,6 +821,10 @@ String provisioningJoinDetail;    // machine reason for /status (wrong_password,
 // *candidate*; handleButton() confirms it by sampling the pin and applies the
 // quiet window and cooldown (firmware 1.5.3).
 volatile bool feedButtonPressQueued = false;
+// Edge time of the queued candidate. Using the ISR time (not the time
+// handleButton gets to run) keeps the deliberate double-press window correct
+// even when the first press triggers a blocking refusal report.
+volatile unsigned long feedButtonPressQueuedMs = 0;
 volatile unsigned long feedButtonLastEdgeMs = 0;
 static portMUX_TYPE feedButtonMux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -837,6 +870,11 @@ char safeTripIso[32] = "unknown";
 bool safeTripAtRuntime = false;
 unsigned long lastHeartbeatOkMs = 0;
 
+// 1.12.0: adaptive safe mode and the deliberate double-press arm.
+fw::SafeModeButtonArm safeModeButtonArm;
+uint8_t safeModeRepeatCount = 0;         // consecutive repeats before a healthy window
+unsigned long safeModeQuietUsedS = 0;    // the window actually chosen for this trip
+unsigned long safeModeClearedAtMs = 0;   // when the latch cleared this boot (0 = not yet)
 bool safeModeActive = false;
 char lastResetReasons[48] = "none";
 uint16_t refusalCounts[(uint8_t)fw::Refusal::COUNT];
@@ -2988,7 +3026,8 @@ void restoreFeedingStateAfterOta() {
 // Forward declaration: PlatformIO's prototype generator skips functions with a
 // default argument, and the button-abort path below calls dispenseFeed() before
 // its definition.
-void dispenseFeed(float grams, const char* source, const String &requestId = "", bool calibration = false);
+void dispenseFeed(float grams, const char* source, const String &requestId = "", bool calibration = false,
+                  bool safeModeOverride = false, const char* armedBy = nullptr);
 // Defined with the rest of the button handling (Tier 3). The OTA download uses
 // them to confirm that a press is real before aborting, and to dispense through
 // the same cooldown/dispense path as a normal button press.
@@ -3469,23 +3508,44 @@ void persistResetHistory() {
 void clearSafetyStateForReset() {
   resetHistory.clear();
   safeModeActive = false;
+  safeModeRepeatCount = 0;
+  safeModeQuietUsedS = 0;
+  safeModeClearedAtMs = 0;
   prefs.putBool(NVS_SAFE_MODE_KEY, false);
   prefs.remove(NVS_SAFE_UNTIL_KEY);
+  prefs.remove(NVS_SAFE_QUIET_KEY);
+  prefs.remove(NVS_SAFE_REPEAT_KEY);
+  prefs.remove(NVS_SAFE_CLEARED_KEY);
   persistResetHistory();
-  Serial.println("[SAFETY] safe mode and reset history cleared by a reset hold");
+  Serial.println("[SAFETY] safe mode, escalation and reset history cleared by a reset hold");
 }
 
 void enterSafeMode(bool runtime = false) {
   safeModeActive = true;
+  safeModeButtonArm.reset();
   digitalWrite(RELAY_PIN, RELAY_OFF);
   feederActive = false;
   const bool clockValid = clockValidNow();
   const uint32_t epoch = clockValid ? (uint32_t)rtc.now().unixtime() : 0;
-  safeModeWindow.begin(clockValid, epoch, millis(),
-                       (unsigned long)deviceConfig.safeModeQuietS * 1000UL);
+
+  // 1.12.0 adaptive window. A brownout-only history is a supply event and
+  // recovers on the short window; any panic/watchdog earns the full window.
+  // Every consecutive repeat before a healthy window doubles the result.
+  const unsigned long baseMs =
+      fw::safeModeBaseQuietMs(resetHistory.mask(),
+                              (unsigned long)deviceConfig.safeModeQuietS * 1000UL,
+                              (unsigned long)deviceConfig.safeModeBrownoutQuietS * 1000UL);
+  const unsigned long quietMs = fw::safeModeEscalatedQuietMs(
+      baseMs, safeModeRepeatCount, (unsigned long)deviceConfig.safeModeMaxQuietS * 1000UL);
+  safeModeQuietUsedS = quietMs / 1000UL;
+
+  safeModeWindow.begin(clockValid, epoch, millis(), quietMs);
   prefs.putBool(NVS_SAFE_MODE_KEY, true);
+  prefs.putUInt(NVS_SAFE_QUIET_KEY, safeModeQuietUsedS);
   if (clockValid) prefs.putUInt(NVS_SAFE_UNTIL_KEY, safeModeWindow.untilEpoch());
   else prefs.remove(NVS_SAFE_UNTIL_KEY);
+  Serial.printf("[SAFETY] quiet window %lu s (base %lu s, repeats %u)\n",
+                safeModeQuietUsedS, baseMs / 1000UL, (unsigned)safeModeRepeatCount);
   // #455: one incident per lockout. Persist the id before any report, so a
   // reboot inside the trip resumes the same incident instead of creating a
   // second one. If the previous trip is still unreported, keep it: replacing
@@ -3514,8 +3574,14 @@ void leaveSafeMode(const char *reason) {
     return;
   }
   safeModeActive = false;
+  safeModeButtonArm.reset();
+  safeModeClearedAtMs = millis();
   prefs.putBool(NVS_SAFE_MODE_KEY, false);
   prefs.remove(NVS_SAFE_UNTIL_KEY);
+  prefs.remove(NVS_SAFE_QUIET_KEY);
+  // Escalation stays possible until a full healthy window has passed. An
+  // abnormal reset inside that window is a repeat, not a fresh start.
+  prefs.putBool(NVS_SAFE_CLEARED_KEY, true);
   Serial.printf("[SAFETY] safe mode cleared (%s)\n", reason);
 }
 
@@ -3529,10 +3595,24 @@ void initSafetyState(esp_reset_reason_t reason) {
                        prefs.getUInt(NVS_RESET_MASK_KEY, 0),
                        prefs.getUInt(NVS_RESET_FIRST_KEY, 0),
                        prefs.getUInt(NVS_RESET_LAST_KEY, 0));
+  const uint8_t bootResetCode = resetCodeFromEsp(reason);
+  const bool bootAbnormal = fw::resetIsAbnormal(bootResetCode);
   const bool historyChanged = resetHistory.addBoot(
-      resetCodeFromEsp(reason), epoch, clockValid,
+      bootResetCode, epoch, clockValid,
       (unsigned long)deviceConfig.safeModeAbnormalWindowS);
   fw::describeResetReasons(resetHistory.mask(), lastResetReasons, sizeof(lastResetReasons));
+
+  // 1.12.0 escalation. `safe_cleared` is set when a trip ends and removed only
+  // after a full healthy window. An abnormal reset while it is set is a repeat,
+  // so the next window is one doubling longer. A normal boot leaves the counter
+  // alone: the healthy window (serviceSafeMode) is what resets it.
+  safeModeRepeatCount = prefs.getUChar(NVS_SAFE_REPEAT_KEY, 0);
+  if (bootAbnormal && prefs.getBool(NVS_SAFE_CLEARED_KEY, false)) {
+    if (safeModeRepeatCount < 8) safeModeRepeatCount++;
+    prefs.putUChar(NVS_SAFE_REPEAT_KEY, safeModeRepeatCount);
+    Serial.printf("[SAFETY] abnormal reset before the healthy window: repeat %u\n",
+                  (unsigned)safeModeRepeatCount);
+  }
 
   if (historyChanged) {
     persistResetHistory();
@@ -3550,7 +3630,11 @@ void initSafetyState(esp_reset_reason_t reason) {
   bool tripReported = prefs.getBool(NVS_SAFE_TRIP_SENT_KEY, false);
   if (safeModeNvs) {
     safeModeActive = true;
-    safeModeWindow.resume(until, millis(), (unsigned long)deviceConfig.safeModeQuietS * 1000UL);
+    // Resume the window actually chosen for the trip, not the current config:
+    // a config change mid-trip must not shorten a lockout.
+    safeModeQuietUsedS = prefs.getUInt(NVS_SAFE_QUIET_KEY,
+                                      (uint32_t)deviceConfig.safeModeQuietS);
+    safeModeWindow.resume(until, millis(), safeModeQuietUsedS * 1000UL);
     // Upgrading from <1.9.0 mid-trip has no id yet, so adopt this boot as the
     // trip; the original lockout time is not in NVS.
     if (tripId == 0) {
@@ -3597,7 +3681,7 @@ void serviceSafeMode() {
     const bool clockValid = clockValidNow();
     const uint32_t epoch = clockValid ? (uint32_t)rtc.now().unixtime() : 0;
     if (safeModeWindow.elapsed(clockValid, epoch, now)) {
-      leaveSafeMode("30 minutes without an abnormal reset");
+      leaveSafeMode("quiet window elapsed without an abnormal reset");
     }
     return;
   }
@@ -3608,6 +3692,23 @@ void serviceSafeMode() {
     resetHistory.clear();
     persistResetHistory();
     Serial.println("[SAFETY] reset history cleared after the healthy window");
+  }
+
+  // A full healthy window also ends escalation. The clear flag is what turns an
+  // abnormal reset into a repeat, so it must outlive the history (a clean
+  // power-on clears the history immediately but not the escalation). The window
+  // is measured from the clear when it happened this boot, otherwise from boot:
+  // a unit that just spent 30 minutes latched must still serve the full healthy
+  // window before its repeat counter is forgiven.
+  const bool escalationPending =
+      safeModeRepeatCount > 0 || prefs.getBool(NVS_SAFE_CLEARED_KEY, false);
+  const unsigned long healthyStartMs = safeModeClearedAtMs != 0 ? safeModeClearedAtMs : bootTime;
+  if (!safeModeActive && escalationPending &&
+      (now - healthyStartMs) >= (unsigned long)deviceConfig.safeModeHealthyClearS * 1000UL) {
+    safeModeRepeatCount = 0;
+    prefs.remove(NVS_SAFE_REPEAT_KEY);
+    prefs.remove(NVS_SAFE_CLEARED_KEY);
+    Serial.println("[SAFETY] safe-mode escalation reset after the healthy window");
   }
 }
 
@@ -3721,6 +3822,10 @@ void configureSafety() {
   // (envelope-bounded in config.h); the token buckets and retry ladders below
   // are transport constants that only change on a reflash.
   applyConfigToRuntime();
+
+  // 1.12.0: the double-press window is a deliberate-arming guard and stays
+  // compile-time (see SAFE_MODE_BUTTON_DOUBLE_PRESS_MS).
+  safeModeButtonArm.configure(SAFE_MODE_BUTTON_DOUBLE_PRESS_MS);
 
   dispensedEventBucket.configure(FEED_EVENT_BUCKET_CAPACITY, FEED_EVENT_REFILL_MS);
   refusedEventBucket.configure(REFUSAL_BUCKET_CAPACITY, REFUSAL_REFILL_MS);
@@ -3916,7 +4021,9 @@ void setup() {
                 (unsigned long)deviceConfig.minDispenseGapS,
                 (unsigned)deviceConfig.maxDispensesPerHour, deviceConfig.maxGramsPerDay,
                 fw::effectiveMaxGramsPerDose(deviceConfig),
-                (unsigned long)deviceConfig.safeModeQuietS, (unsigned long)appliedConfigRev);
+                safeModeQuietUsedS > 0 ? safeModeQuietUsedS
+                                       : (unsigned long)deviceConfig.safeModeQuietS,
+                (unsigned long)appliedConfigRev);
 
   Serial.println("[READY] OptiFeed controller online.");
 }
@@ -4115,7 +4222,8 @@ bool validateServerConfig(const JsonDocument &doc) {
 
 // ==================== Shared dispense logic ====================
 
-void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration) {
+void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration,
+                  bool safeModeOverride, const char* armedBy) {
   // The relay write itself is instant, but a refusal report below is a network
   // call: feed the watchdog around the whole dispense decision.
   kickWatchdog();
@@ -4132,7 +4240,12 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // Fail-safe order: a unit in safe mode or inside its post-brownout hold must
   // not energize the relay for anything, including a schedule that was already
   // due. Both report a refusal so the server audit trail shows the skip.
-  if (safeModeActive) {
+  //
+  // 1.12.0: the one exception is a supervised override. The server only sends
+  // `safe_mode_override_id` for a pending request it created together with a
+  // `safe_mode_override_requested` audit row, and the button path only reaches
+  // here after a deliberate double press. Neither clears the latch.
+  if (safeModeActive && !safeModeOverride) {
     reportFeedError(fw::Refusal::SAFE_MODE, grams, source);
     return;
   }
@@ -4166,6 +4279,15 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
 
   maybeResetDailyBudget();
 
+  // A supervised override is a single capped dose: it may never use the whole
+  // daily allowance, and the relay time is capped independently. Both caps are
+  // envelope-bounded in config.h, so no dashboard value can lengthen them. The
+  // event records the grams actually dispensed after the caps.
+  float doseGrams = grams;
+  if (safeModeOverride && doseGrams > deviceConfig.safeModeButtonFeedG) {
+    doseGrams = deviceConfig.safeModeButtonFeedG;
+  }
+
   // One gate for every source: grams, dose time, daily cap, the configured gap
   // and the configured hourly ceiling. E38: there is no per-dose gram cap - a
   // single dose may use whatever the daily ceiling allows, bounded only by the
@@ -4174,28 +4296,38 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // calibration window (10 minutes / 5,000 g envelope) when the request carries
   // the calibration flag from the server.
   const float rate = (gramsPerSecond > 0.0f) ? gramsPerSecond : 4.0f;
-  const unsigned long durationMs = (unsigned long)((grams / rate) * 1000.0);
+  unsigned long durationMs = (unsigned long)((doseGrams / rate) * 1000.0);
+  if (safeModeOverride) {
+    const unsigned long overrideCapMs =
+        (unsigned long)deviceConfig.safeModeButtonMaxDispenseMs;
+    if (durationMs > overrideCapMs) durationMs = overrideCapMs;
+    // The relay-time cap governs: report and budget the grams that can actually
+    // be delivered inside it, never the larger requested number.
+    const float cappedGrams = (durationMs / 1000.0f) * rate;
+    if (cappedGrams < doseGrams) doseGrams = cappedGrams;
+  }
   fw::DispenseLimits limits = dispenseGate.limits();
-  if (calibration) {
+  if (calibration && !safeModeOverride) {
     limits.maxGramsPerDose = deviceConfig.calibrationMaxGrams;
     limits.maxDispenseMs = (unsigned long)deviceConfig.calibrationMaxDispenseMs;
   }
   const fw::Refusal refusal =
-      dispenseGate.evaluate(millis(), grams, durationMs, dailyGramsDispensed, limits);
+      dispenseGate.evaluate(millis(), doseGrams, durationMs, dailyGramsDispensed, limits);
   if (refusal != fw::Refusal::NONE) {
     // #661: say why a dose is too short with the numbers the operator needs to
     // calibrate the floor: the computed on-time and the configured floor.
     if (refusal == fw::Refusal::DOSE_TOO_SHORT) {
-      Serial.printf("[FEED] %.2fg needs %lums of relay, below the %lums motor floor\n", grams,
+      Serial.printf("[FEED] %.2fg needs %lums of relay, below the %lums motor floor\n", doseGrams,
                     durationMs, limits.minPulseMs);
     }
-    reportFeedError(refusal, grams, source);
+    reportFeedError(refusal, doseGrams, source);
     return;
   }
 
   feedDurationMs = durationMs;
 
-  Serial.printf("[FEED] dispensing %.0fg (~%lums) — source: %s\n", grams, feedDurationMs, source);
+  Serial.printf("[FEED] dispensing %.0fg (~%lums) — source: %s%s\n", doseGrams, feedDurationMs,
+                source, safeModeOverride ? " (safe-mode supervised)" : "");
 
   dispenseGate.recordStart(millis());
   // The feed-button line is noisy enough that the motor can trigger its GPIO
@@ -4204,10 +4336,12 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   digitalWrite(RELAY_PIN, RELAY_ON);
   feederActive = true;
   feedStartTime = millis();
-  currentFeedGrams = grams;
+  currentFeedGrams = doseGrams;
   currentFeedSource = source;
   currentFeedRequestId = requestId;
-  dailyGramsDispensed += grams;
+  currentFeedSafeModeOverride = safeModeOverride;
+  currentFeedArmedBy = (armedBy != nullptr) ? armedBy : "";
+  dailyGramsDispensed += doseGrams;
   kickWatchdog();
 }
 
@@ -4222,8 +4356,11 @@ void stopFeedCycle() {
   // actually switched off, so the quiet window follows a long or short dose.
   dispenseQuietUntilMs = millis() + (unsigned long)deviceConfig.buttonQuietAfterDispenseMs;
   Serial.printf("[FEED] complete — %.0fg via %s\n", currentFeedGrams, currentFeedSource);
-  enqueueEvent(currentFeedGrams, currentFeedSource, currentFeedRequestId);
+  enqueueEvent(currentFeedGrams, currentFeedSource, currentFeedRequestId,
+               currentFeedSafeModeOverride, currentFeedArmedBy);
   currentFeedRequestId = "";
+  currentFeedSafeModeOverride = false;
+  currentFeedArmedBy = "";
   // The daily counter was incremented when the relay closed; persist the
   // completed dose so a power cycle cannot give the day its headroom back.
   persistScheduleState();
@@ -4312,7 +4449,8 @@ void serviceSafetyTripReport() {
   doc["reset_reasons"]    = lastResetReasons;
   doc["reset_reason"]     = resetReasonName;
   doc["entry"]            = safeTripAtRuntime ? "runtime" : "boot";
-  doc["quiet_s"]          = deviceConfig.safeModeQuietS;
+  doc["quiet_s"]          = safeModeQuietUsedS > 0 ? safeModeQuietUsedS
+                                                   : (unsigned long)deviceConfig.safeModeQuietS;
   doc["uptime_s"]         = (millis() - bootTime) / 1000UL;
   String out;
   serializeJson(doc, out);
@@ -4461,7 +4599,20 @@ void pollDashboardFeedCommand() {
           float grams = doc["grams"] | DEFAULT_MANUAL_GRAMS;
           String requestId = doc["feed_request_id"] | "";
           bool calibration = doc["calibration"] | false;
-          dispenseFeed(grams, calibration ? "calibration" : "dashboard", requestId, calibration);
+          // 1.12.0: the server marks exactly one pending request when a
+          // supervised dose was requested while the unit is latched. The
+          // marker is only honoured together with the matching request id, and
+          // it never clears safe mode. Calibration and override cannot coexist:
+          // an override is always one capped feed.
+          const String overrideId = doc["safe_mode_override_id"] | "";
+          const bool safeModeOverride = overrideId.length() > 0 && requestId.length() > 0;
+          if (safeModeOverride) {
+            calibration = false;
+            Serial.printf("[FEED] supervised safe-mode override for request %s\n",
+                          requestId.c_str());
+          }
+          dispenseFeed(grams, calibration ? "calibration" : "dashboard", requestId, calibration,
+                       safeModeOverride, safeModeOverride ? "dashboard" : nullptr);
         }
       }
     }
@@ -4659,15 +4810,17 @@ void IRAM_ATTR onFeedButtonPress() {
   feedButtonLastEdgeMs = now;
   portENTER_CRITICAL_ISR(&feedButtonMux);
   feedButtonPressQueued = true;   // at most one pending press, ever
+  feedButtonPressQueuedMs = now;  // the edge time drives the double-press window
   portEXIT_CRITICAL_ISR(&feedButtonMux);
 }
 
-bool takeQueuedFeedButtonPress() {
+bool takeQueuedFeedButtonPress(unsigned long *edgeMs = nullptr) {
   bool pressed = false;
   portENTER_CRITICAL(&feedButtonMux);
   if (feedButtonPressQueued) {
     feedButtonPressQueued = false;
     pressed = true;
+    if (edgeMs != nullptr) *edgeMs = feedButtonPressQueuedMs;
   }
   portEXIT_CRITICAL(&feedButtonMux);
   return pressed;
@@ -4676,6 +4829,7 @@ bool takeQueuedFeedButtonPress() {
 void discardQueuedFeedButtonPress() {
   portENTER_CRITICAL(&feedButtonMux);
   feedButtonPressQueued = false;
+  feedButtonPressQueuedMs = 0;
   portEXIT_CRITICAL(&feedButtonMux);
 }
 
@@ -4732,6 +4886,32 @@ bool requestButtonDispense() {
   return started;
 }
 
+// 1.12.0: the one supervised dose a deliberate double press may take while safe
+// mode is latched. The dose is min(button_feed_grams, safe_mode_button_feed_g);
+// dispenseFeed() applies the relay-time cap, the motor floor and every other
+// gate. The latch is deliberately NOT cleared here or anywhere on this path.
+bool requestSafeModeButtonDispense() {
+  if (buttonCooldownArmed &&
+      (millis() - lastButtonDispenseMs) < (unsigned long)deviceConfig.buttonCooldownMs) {
+    Serial.println("[BUTTON] cooldown (safe-mode override)");
+    return false;
+  }
+  const float doseGrams = cachedButtonFeedGrams < deviceConfig.safeModeButtonFeedG
+                              ? cachedButtonFeedGrams
+                              : deviceConfig.safeModeButtonFeedG;
+  Serial.printf("[BUTTON] safe-mode supervised dose: %.0fg (armed by double press)\n",
+                doseGrams);
+  const bool wasActive = feederActive;
+  dispenseFeed(doseGrams, "button", "", false, true, "double_press");
+  const bool started = !wasActive && feederActive;
+  if (started) {
+    lastButtonDispenseMs = millis();
+    buttonCooldownArmed = true;
+    safeModeButtonArm.reset();
+  }
+  return started;
+}
+
 // A queued press is evaluated on the next loop pass. The shared dispense mutex
 // still drops it if the relay is busy.
 void handleButton() {
@@ -4765,7 +4945,8 @@ void handleButton() {
     return;
   }
 
-  if (!takeQueuedFeedButtonPress()) return;
+  unsigned long pressMs = 0;
+  if (!takeQueuedFeedButtonPress(&pressMs)) return;
 
   unsigned long lowMs = 0;
   if (!confirmFeedButtonPress(lowMs)) {
@@ -4780,6 +4961,21 @@ void handleButton() {
     }
     return;
   }
+
+  // 1.12.0: while safe mode is latched a single press is still refused; two
+  // confirmed presses inside the deliberate window arm exactly one dose. The
+  // edge timestamp (not the handling time) is what the window compares, so a
+  // blocking refusal report on the first press cannot swallow the second.
+  if (safeModeActive) {
+    if (safeModeButtonArm.registerPress(pressMs != 0 ? pressMs : now)) {
+      requestSafeModeButtonDispense();
+    } else {
+      Serial.println("[BUTTON] safe mode: single press refused (double press arms one dose)");
+      requestButtonDispense();
+    }
+    return;
+  }
+  safeModeButtonArm.reset();
 
   requestButtonDispense();
 }
@@ -4822,7 +5018,8 @@ bool readHopperLevel(float &percent, float &cm) {
 
 // ==================== Telemetry + offline event queue ====================
 
-void enqueueEvent(float grams, const char* source, const String &requestId) {
+void enqueueEvent(float grams, const char* source, const String &requestId,
+                  bool safeModeOverride, const char* armedBy) {
   // Rate limit at the source. The dispense bucket is sized above the six-per-hour
   // ceiling, so a real feeding record is never dropped by this limit.
   if (!dispensedEventBucket.tryConsume(millis())) {
@@ -4865,6 +5062,10 @@ void enqueueEvent(float grams, const char* source, const String &requestId) {
   eventQueue[slot].requestId = requestId;
   eventQueue[slot].isoTimestamp = rtcAvailable ? getRTCiso8601() : "unknown";
   eventQueue[slot].eventId = generateEventId();  // id fixed at creation (Gap #2)
+  eventQueue[slot].safeModeOverride = safeModeOverride;
+  strncpy(eventQueue[slot].armedBy, armedBy != nullptr ? armedBy : "",
+          sizeof(eventQueue[slot].armedBy) - 1);
+  eventQueue[slot].armedBy[sizeof(eventQueue[slot].armedBy) - 1] = '\0';
 }
 
 void flushQueuedEvents() {
@@ -4906,6 +5107,11 @@ bool postFeedEvent(QueuedEvent &ev) {
   doc["grams"]           = ev.grams;
   doc["source"]          = ev.source;
   doc["feed_request_id"] = ev.requestId.length() ? ev.requestId : (char*)nullptr;
+  // 1.12.0: the supervised-dose audit markers. The ingest route stores both in
+  // the `feed_dispensed` DeviceStateEvent metadata; an older server strips
+  // them and still records the dose.
+  if (ev.safeModeOverride) doc["safe_mode_override"] = true;
+  if (ev.armedBy[0] != '\0') doc["armed_by"] = ev.armedBy;
   doc["timestamp"]       = ev.isoTimestamp;
   String out;
   serializeJson(doc, out);
@@ -4972,6 +5178,18 @@ void sendTelemetry() {
   diag["ota_refusal"] = otaRefusalReason;
   if (otaRefusedVersion.length() > 0) diag["ota_refused_version"] = otaRefusedVersion;
   diag["safe_mode"] = safeModeActive;
+  // 1.12.0: the exact time left in the adaptive quiet window, so the dashboard
+  // does not have to derive it from an episode timestamp. Rounded up; 0 when
+  // the unit is not latched or the window has just elapsed.
+  if (safeModeActive) {
+    const bool safeClockValid = rtcAvailable && rtc.now().year() >= 2024;
+    const uint32_t safeEpoch = safeClockValid ? (uint32_t)rtc.now().unixtime() : 0;
+    const unsigned long remainingMs =
+        safeModeWindow.remainingMs(safeClockValid, safeEpoch, millis());
+    diag["safe_mode_remaining_s"] = (remainingMs + 999UL) / 1000UL;
+  } else {
+    diag["safe_mode_remaining_s"] = 0UL;
+  }
   diag["reset_abnormal_count"] = resetHistory.count();
   diag["reset_reason_mask"] = resetHistory.mask();
   diag["button_glitches"] = buttonGlitchCount;

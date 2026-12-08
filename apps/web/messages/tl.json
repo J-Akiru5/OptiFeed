@@ -1419,6 +1419,7 @@
 				"increase": "Dagdagan ang dami ng pakain",
 				"readOnly": "View-only ang access mo. Hilingin sa admin o operator na ilapat ang rekomendasyong ito.",
 				"applyValue": "Ilapat ang {grams} g sa iskedyul",
+				"applying": "Inilalapat...",
 				"alreadyCurrent": "Nasa iskedyul na ito",
 				"applyError": "Hindi nailapat ang rekomendasyon. Subukan muli.",
 				"appliedToast": "Na-update ang iskedyul sa {grams} g bawat pagpapakain.",

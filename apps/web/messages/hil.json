@@ -1315,6 +1315,7 @@
 				"increase": "Dugangan ang feed",
 				"readOnly": "View-only lang ang imo access. Pangabay sa admin ukon operator nga i-apply ini.",
 				"applyValue": "I-apply ang {grams} g sa iskedyul",
+				"applying": "Gina-apply...",
 				"alreadyCurrent": "Yara na sa sini nga iskedyul",
 				"applyError": "Wala ma-apply ang rekomendasyon. Sulayi liwat.",
 				"appliedToast": "Na-update ang iskedyul sa {grams} g kada pagpakaon.",

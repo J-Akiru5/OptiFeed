@@ -1315,6 +1315,7 @@
 				"increase": "Increase feed amount",
 				"readOnly": "You have view-only access. Ask an admin or operator to apply this recommendation.",
 				"applyValue": "Apply {grams} g to schedule",
+				"applying": "Applying...",
 				"alreadyCurrent": "Already on this schedule",
 				"applyError": "Could not apply the recommendation. Try again.",
 				"appliedToast": "Schedule updated to {grams} g per feeding.",

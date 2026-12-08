@@ -65,6 +65,10 @@ EnergyDevice.mac`) adds one object:
   "safe_mode_abnormal_threshold": 3,
   "safe_mode_quiet_s": 1800,
   "safe_mode_healthy_clear_s": 600,
+  "safe_mode_brownout_quiet_s": 300,
+  "safe_mode_max_quiet_s": 86400,
+  "safe_mode_button_feed_g": 50,
+  "safe_mode_button_max_dispense_ms": 15000,
   "motor_min_pulse_ms": 250,
   "grams_per_feeding": 150,
   "button_feed_grams": 80,
@@ -121,15 +125,19 @@ leave. In particular:
 | minimum dose gap | ≥ 10 s |
 | doses per rolling hour | ≤ 6 |
 | safe-mode threshold | 2–10 abnormal resets in the 60 s–24 h window |
+| adaptive safe-mode window | brownout base 60 s–24 h (default 300 s), panic/watchdog base `safe_mode_quiet_s`, escalation cap `safe_mode_max_quiet_s` ≥ both bases (default 24 h) |
+| supervised safe-mode dose | `safe_mode_button_feed_g` 1–500 g (default 50 g) inside `safe_mode_button_max_dispense_ms` 1,000–30,000 ms (default 15,000 ms) |
 | post-brownout hold | ≥ 10 s (it can be lengthened, never disabled) |
 | OTA near-feed guard | ≥ 5 min either side of a scheduled feed (never disabled) |
 | relay overrun trip | 2,000 ms, compile-time, never configurable |
 | motor minimum pulse | `motor_min_pulse_ms` 50–2,000 ms (a shorter dose is refused, never rounded up) |
 | pins, NVS namespace `optifeed`, TLS roots, OTA public keys | compile-time |
 
-A per-field bound is not the only check: `hopper_full_cm < hopper_empty_cm` and
-`ota_window_start_min < ota_window_end_min` are validated too, because an
-inverted pair would silently break a guard.
+A per-field bound is not the only check: `hopper_full_cm < hopper_empty_cm`,
+`ota_window_start_min < ota_window_end_min` and
+`safe_mode_max_quiet_s >= max(safe_mode_quiet_s, safe_mode_brownout_quiet_s)` are
+validated too, because an inverted pair would silently break a guard, and a cap
+below a base window would shorten a safe-mode lockout.
 
 ### Fallback rules
 
@@ -155,7 +163,7 @@ Namespace `optifeed`, **new keys only**:
 
 | Key | Content |
 |---|---|
-| `cfg_json` | the 47 operational fields as JSON (no `version`/`rev`) |
+| `cfg_json` | the operational fields as JSON (no `version`/`rev`) |
 | `cfg_rev` | the `rev` last applied |
 
 `cal_gps` and every existing key are untouched. A corrupt or hand-edited blob
@@ -179,7 +187,8 @@ change.
 | `max_dispense_ms` | `PlatformSetting` `feeding.limits.maxDispenseMs` (reader clamps to 300,000) |
 | `grams_per_feeding`, `button_feed_grams`, `grams_per_second`, `temp_offset_c` | `EnergyDevice` columns |
 | `hopper_full_cm`, `hopper_empty_cm` | `EnergyDevice` columns (null → default geometry) |
-| `min_dispense_gap_s`, `max_dispenses_per_hour`, `brownout_hold_s`, `safe_mode_*`, `motor_min_pulse_ms` | `PlatformSetting` `firmware.gates`, edited in Superadmin → Settings → Firmware safety gates |
+| `min_dispense_gap_s`, `max_dispenses_per_hour`, `brownout_hold_s`, `safe_mode_abnormal_window_s`, `safe_mode_abnormal_threshold`, `safe_mode_quiet_s`, `safe_mode_healthy_clear_s`, `motor_min_pulse_ms` | `PlatformSetting` `firmware.gates`, edited in Superadmin → Settings → Firmware safety gates |
+| `safe_mode_brownout_quiet_s`, `safe_mode_max_quiet_s`, `safe_mode_button_feed_g`, `safe_mode_button_max_dispense_ms` | firmware defaults (firmware 1.12.0), `editable: false` and not in the gate form; sent in the same object so `config.h` and `lib/firmware/config.ts` stay in lockstep |
 | `ota_check_interval_s`, `ota_min_uptime_s`, `ota_min_rssi_dbm`, `ota_feed_guard_min`, `ota_window_start_min`, `ota_window_end_min`, `ota_min_free_heap_bytes`, `ota_no_data_timeout_ms`, `ota_download_timeout_ms`, `ota_health_check_timeout_ms` | `PlatformSetting` `firmware.gates` (same row as the gates), edited in Superadmin → Settings → OTA rollout policy (#660) |
 | `weak_after_min`, `offline_after_min` | `PlatformSetting` `device.status` (I-95), diagnostics only: the server still classifies connectivity and E36 keeps alerts on the platform policy |
 | `hopper_low_pct` | `OrgSetting.hopperLowPct` — device pond → pond owner (farm) → active organization → row (the same chain ingest alerts use). Cached per device for 60 s; a missing/unreadable org returns 20 % |
@@ -442,9 +451,24 @@ repeated brownouts looked online and healthy.
 
 - **Why safe mode starts.** Only repeated abnormal resets (brownout, panic, watchdog; 3 inside 10 minutes
   by default). A missing sensor raises a different fault (`hopper_sensor`, `rtc`), never safe mode.
-- **How it clears.** After `safe_mode_quiet_s` (30 minutes) without another abnormal reset, or a 5 s hold
+- **How long it lasts.** Firmware 1.12.0 chooses the base window from the recorded reset history: a
+  brownout-only history uses the short `safe_mode_brownout_quiet_s` (5 minutes by default), while any panic
+  or watchdog uses `safe_mode_quiet_s` (30 minutes). Each abnormal reset before a full
+  `safe_mode_healthy_clear_s` healthy window doubles the next window, capped at
+  `safe_mode_max_quiet_s` (24 hours). The heartbeat reports `diag.safe_mode_remaining_s`, so the dashboard
+  shows the exact remaining time instead of deriving it from the trip row.
+- **How it clears.** When the adaptive quiet window ends without another abnormal reset, or on a 5 s hold
   on the Wi-Fi reset button (GPIO 17), or a 10 s hold on the factory reset button (GPIO 16). If it keeps
   coming back, the resets are continuing: look at the 5 V supply, not the wiring.
+- **Supervised dose while latched (firmware 1.12.0).** The dashboard hardware page offers **Feed now
+  (supervised)** only when the recovery plan says `SAFE_MODE` and the caller holds `control_feeder`. It
+  queues one request plus a `safe_mode_override_requested` audit row (request id, grams, required reason,
+  requester). `GET /api/feed-command` returns `safe_mode_override_id` only for that claimed request, so
+  the unit accepts exactly one capped dose (`min(grams, safe_mode_button_feed_g)` within
+  `safe_mode_button_max_dispense_ms`) and stays latched. The physical button has the same escape hatch
+  through a deliberate double press (two confirmed presses inside 3 s); a single press is still refused.
+  Neither path clears safe mode, resets the history or re-enables schedules. See
+  `docs/safe-mode-supervised-override.md`.
 - **What the server stores.** One `device_health` row in `DeviceStateEvent` per change of
   (`safe_mode`, `faults_present`, `faults_latched`), with the fault names, `last_fault`,
   `reset_abnormal_count` and `last_reset_reasons` (text capped at 64 characters). No schema change. The
@@ -456,9 +480,12 @@ repeated brownouts looked online and healthy.
   faults with what to check, and the last refused dose with its reason (24 hours). A new safe mode raises a
   CRITICAL in-app notification, a new fault a WARNING; both follow the pond's *device offline* switches.
 - **Manual feeds.** `createManualFeedRequest` refuses with code `safe_mode` while the newest health row says
-  the unit is in safe mode, instead of queueing a dose the unit will refuse. A dashboard dose the unit
-  refuses closes its request as `refused` (the refusal carries no request id, and at most one feed request
-  is dispatched per device), so it no longer blocks the next attempt as "a feed is already in progress".
+  the unit is in safe mode, instead of queueing a dose the unit will refuse. The one exception is
+  `requestSupervisedFeed`, which sets `allowSafeMode` only after the recovery plan reports `SAFE_MODE` and
+  writes the matching audit marker; every other guard (daily ceiling, relay time, pending/in-flight,
+  offline, fallow pond) still applies. A dashboard dose the unit refuses closes its request as `refused`
+  (the refusal carries no request id, and at most one feed request is dispatched per device), so it no
+  longer blocks the next attempt as "a feed is already in progress".
 - **The trip itself is an audit event (#455, server side).** `POST /api/ingest` accepts
   `event_type: "safety_trip"` with `trip_id` (1–64 chars) plus optional `abnormal_resets` (0–255),
   `reset_reasons`, `reset_reason`, `entry` (`boot`/`runtime`), `quiet_s` and `uptime_s`, and stores one

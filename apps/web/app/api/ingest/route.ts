@@ -142,6 +142,11 @@ const feedDispensedSchema = baseSchema.extend({
 	grams: z.number().positive(),
 	source: z.enum(["scheduled", "dashboard", "button"]),
 	feed_request_id: z.string().min(1).nullable().optional(),
+	// Firmware 1.12.0 supervised safe-mode dose. `safe_mode_override` marks the
+	// dose (button or dashboard) and `armed_by` says what armed it; both are
+	// additive, so an older server strips them and still records the feeding.
+	safe_mode_override: z.boolean().optional(),
+	armed_by: z.enum(["double_press", "dashboard"]).optional(),
 });
 
 const scheduleAckedSchema = baseSchema.extend({
@@ -914,6 +919,27 @@ export const POST = withApi(
 				}
 			}
 
+			// Firmware 1.12.0: the supervised safe-mode dose. The dashboard action
+			// writes `safe_mode_override_requested` in the same transaction as the
+			// feed request; this lookup closes that audit row when the unit
+			// confirms the marked dose. A button override has no server request id
+			// and is fully audited by the feed_dispensed row below.
+			let overrideAudit: { id: string; metadata: Prisma.JsonValue } | null = null;
+			if (parsed.data.safe_mode_override === true && parsed.data.feed_request_id) {
+				overrideAudit = await prisma.deviceStateEvent.findFirst({
+					where: {
+						deviceId: device.id,
+						eventType: "safe_mode_override_requested",
+						metadata: {
+							path: ["feedRequestId"],
+							equals: parsed.data.feed_request_id,
+						},
+					},
+					orderBy: { createdAt: "desc" },
+					select: { id: true, metadata: true },
+				});
+			}
+
 			try {
 				const operations: Prisma.PrismaPromise<unknown>[] = [
 					prisma.energyDevice.update({
@@ -942,10 +968,30 @@ export const POST = withApi(
 								grams: parsed.data.grams,
 								source: parsed.data.source,
 								feedRequestId: parsed.data.feed_request_id ?? null,
+								...(parsed.data.safe_mode_override === true ? { safeModeOverride: true } : {}),
+								...(parsed.data.armed_by ? { armedBy: parsed.data.armed_by } : {}),
 							},
 						},
 					}),
 				];
+
+				if (overrideAudit) {
+					const previous = (overrideAudit.metadata ?? {}) as Prisma.InputJsonObject;
+					operations.push(
+						prisma.deviceStateEvent.update({
+							where: { id: overrideAudit.id },
+							data: {
+								metadata: {
+									...previous,
+									acknowledgedAt: new Date().toISOString(),
+									acknowledgedBy: "device",
+									dispensedGrams: parsed.data.grams,
+									armedBy: parsed.data.armed_by ?? "dashboard",
+								},
+							},
+						}),
+					);
+				}
 
 				if (parsed.data.feed_request_id) {
 					operations.push(

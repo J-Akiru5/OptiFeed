@@ -205,6 +205,9 @@ vi.mock("@/lib/actions/energy", () => ({
 	saveTemperatureCalibration: vi.fn(),
 	saveDurationCalibration: vi.fn(),
 }));
+vi.mock("@/lib/actions/device-safety", () => ({
+	requestSupervisedFeed: vi.fn(),
+}));
 vi.mock("@/lib/actions/calibration", () => ({
 	getCalibrationTestStatus: vi.fn(),
 	runCalibrationTest: vi.fn(),

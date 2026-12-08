@@ -422,10 +422,11 @@ The pure logic lives in two header-only modules and is covered on the host:
 | Offline queue | `EVENT_QUEUE_SIZE` | 50 | Bounded; when full it drops the **oldest** unsynced entry (never the newest) and counts the loss in `diag.queue_drops`. |
 | HTTP retry | `HTTP_RETRY_BASE_MS` / `HTTP_RETRY_CAP_MS` | 5 s / 5 min | Every non-OTA call (heartbeat, feed poll, schedule sync, event flush, refusal report, schedule ack) backs off exponentially with +-20 % jitter, capped at five minutes. Retries are non-blocking: `loop()` keeps running. OTA keeps its own 1 h -> 6 h -> 24 h update ladder. |
 
-The pure protections are checked by `pio test -d firmware -e native`
-(27 tests): range rejection, median, persistence, hysteresis/hold, the 10 s gap,
-the hourly ceiling, the daily cap, safe-mode entry/exit, the button disable, the
-token buckets and the retry backoff.
+The pure protections are checked by `pio test -d firmware -e native`:
+range rejection, median, persistence, hysteresis/hold, the 10 s gap, the hourly
+ceiling, the daily cap, safe-mode entry/exit, the adaptive window and its
+escalation cap, the deliberate double-press arm, the button disable, the token
+buckets and the retry backoff.
 
 ### Safe mode
 
@@ -440,16 +441,42 @@ inside ten minutes put the unit into **safe mode**:
 - Serial logs exactly one `[SAFETY] SAFE MODE: <reasons>` line.
 - OTA checks are postponed with reason `safe_mode` while it is active.
 
-It leaves safe mode after **30 quiet minutes** (RTC-anchored, so a reboot does
-not restart the clock; uptime-based when no clock is available) or immediately
-on a Wi-Fi/factory reset hold. A **normal power-on** clears the reset counter;
+**Adaptive window (1.12.0).** The base quiet window follows the recorded reset
+history: a brownout-only history uses `safe_mode_brownout_quiet_s` (300 s
+default, the supply recovered), while any panic or watchdog uses
+`safe_mode_quiet_s` (1,800 s default). Each abnormal reset before the unit has
+completed `safe_mode_healthy_clear_s` (600 s) of healthy uptime after a clear
+doubles the next window, capped at `safe_mode_max_quiet_s` (86,400 s default).
+The chosen window is persisted for the trip (`safe_quiet_s`), so a config change
+or reboot mid-trip cannot shorten it. `diag.safe_mode_remaining_s` reports the
+exact time left.
+
+It is left by the quiet window (RTC-anchored, so a reboot does not restart the
+clock; uptime-based when no clock is available) or immediately on a
+Wi-Fi/factory reset hold. A **normal power-on** clears the reset counter;
 a power cycle does **not** clear safe mode by itself. The counter is also
 cleared after ten healthy minutes, so a later fault starts from zero.
 
+**Supervised single dose (1.12.0).** Safe mode still refuses every schedule and
+every ordinary dashboard/button dose. Two deliberate paths may dispense ONE
+capped dose without clearing the latch:
+
+- a **double press** on the GPIO 23 feed button (two confirmed presses inside
+  3 s; a single press is still refused);
+- one dashboard request created by `requestSupervisedFeed`, delivered with a
+  matching `safe_mode_override_id` in the poll response.
+
+Both are capped at `min(requested, safe_mode_button_feed_g)` and at
+`safe_mode_button_max_dispense_ms`; the motor floor and every other gate still
+apply. The resulting `feed_dispensed` event carries `safe_mode_override: true`
+and `armed_by` (`double_press` or `dashboard`). `safeModeActive` stays true
+before, during and after the dose, and no schedule is re-enabled.
+
 NVS keys (namespace `optifeed`, new keys only):
 `rst_abn_cnt`, `rst_abn_mask`, `rst_first_ep`, `rst_last_ep`, `safe_mode`,
-`safe_until_ep`. The history is written at most once per boot (and once more
-when safe mode is entered or left); never in a loop.
+`safe_until_ep`, `safe_quiet_s`, `safe_repeat`, `safe_cleared`. The history is
+written at most once per boot (and once more when safe mode is entered or
+left); never in a loop.
 
 ### Native tests (host)
 

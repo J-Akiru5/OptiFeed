@@ -149,8 +149,21 @@ describe("readRecoveryTelemetry", () => {
 			faultsPresent: 16,
 			faultsLatched: 16,
 			lastFault: "safe_mode",
+			safeModeRemainingS: null,
 			firmwareVersion: "1.9.0",
 		});
+	});
+
+	it("reads the exact remaining quiet time from firmware 1.12.0", () => {
+		expect(
+			readRecoveryTelemetry({
+				safe_mode: true,
+				safe_mode_remaining_s: 1234,
+			}).safeModeRemainingS,
+		).toBe(1234);
+		expect(
+			readRecoveryTelemetry({ safe_mode: true, safe_mode_remaining_s: -1 }).safeModeRemainingS,
+		).toBeNull();
 	});
 
 	it("drops malformed values instead of trusting them", () => {
@@ -169,6 +182,7 @@ describe("readRecoveryTelemetry", () => {
 			faultsPresent: 0,
 			faultsLatched: 0,
 			lastFault: null,
+			safeModeRemainingS: null,
 			firmwareVersion: null,
 		});
 		expect(readRecoveryTelemetry(null).uptimeS).toBeNull();
@@ -353,6 +367,34 @@ describe("recovery plan", () => {
 			],
 		});
 		expect(result.diagnosis).toMatchObject({ primaryCause: "power", powerRelated: true });
+	});
+
+	it("prefers the unit's reported remaining time for an escalated window", () => {
+		const result = plan({
+			device: device({ diag: { safe_mode: true, safe_mode_remaining_s: 7200, fw: "1.12.0" } }),
+			healthRows: [
+				row(minutesAgo(5), {
+					safeMode: true,
+					abnormalResets: 3,
+					resetReasons: "panic",
+					resetReason: "panic",
+				}),
+			],
+		});
+
+		expect(result.state).toBe("SAFE_MODE");
+		// The derived 30-minute gate cannot know the escalated window; the
+		// reported value is the firmware's own remaining time.
+		expect(result.quiet.reportedRemainingS).toBe(7200);
+	});
+
+	it("trusts the reported remaining time only while safe mode is active", () => {
+		const result = plan({
+			device: device({ diag: { safe_mode: false, safe_mode_remaining_s: 7200 } }),
+			healthRows: clearedEpisode(),
+		});
+
+		expect(result.quiet.reportedRemainingS).toBeNull();
 	});
 
 	it("does not let safe mode clear before the quiet window", () => {

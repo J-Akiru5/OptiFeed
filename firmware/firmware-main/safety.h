@@ -201,6 +201,48 @@ inline bool resetIsAbnormal(uint8_t code) {
   }
 }
 
+/*
+  True when every abnormal reset in the aggregate mask is a brownout. A pure
+  power event is recoverable with a short quiet window; any panic or watchdog in
+  the same history means the controller itself failed and earns the longer
+  window. An empty mask is not "power only".
+*/
+inline bool resetMaskIsPowerOnly(uint32_t mask) {
+  return mask != 0 && (mask & ~(1UL << RESET_BROWNOUT)) == 0;
+}
+
+/*
+  Base safe-mode window for the recorded reset history.
+
+  Brownout-only history -> the short supply-recovery window; anything else
+  (panic, any watchdog, or a mix with a brownout) -> the full safe-mode window.
+  Pure so the native tests can drive every combination without a board.
+*/
+inline unsigned long safeModeBaseQuietMs(uint32_t resetMask, unsigned long panicQuietMs,
+                                         unsigned long brownoutQuietMs) {
+  return resetMaskIsPowerOnly(resetMask) ? brownoutQuietMs : panicQuietMs;
+}
+
+/*
+  Escalation: every consecutive repeat doubles the chosen base window, capped at
+  `maxMs`. `repeats` is the persisted count of abnormal resets recorded before
+  the unit completed its healthy window after a clear. The cap is a ceiling, not
+  a target: a repeat can never shorten a window, and a saturated counter keeps
+  returning the cap.
+*/
+inline unsigned long safeModeEscalatedQuietMs(unsigned long baseMs, uint8_t repeats,
+                                              unsigned long maxMs) {
+  // Defence in depth: the config cross-field rule already refuses a cap below a
+  // base window, but a cap must never shorten the lockout even if one slips in.
+  if (baseMs >= maxMs) return baseMs;
+  unsigned long quiet = baseMs;
+  for (uint8_t i = 0; i < repeats && quiet < maxMs; i++) {
+    if (quiet > maxMs / 2UL) return maxMs;
+    quiet *= 2UL;
+  }
+  return quiet > maxMs ? maxMs : quiet;
+}
+
 // "brownout,task_wdt" for the heartbeat and the safe-mode log. Always
 // NUL-terminated; "none" when the mask is empty.
 inline void describeResetReasons(uint32_t mask, char *out, size_t size) {
@@ -304,11 +346,14 @@ class SafeModeWindow {
 
   void begin(bool clockValid, uint32_t epoch, unsigned long nowMs, unsigned long quietMs) {
     quietMs_ = quietMs;
+    // Keep an uptime anchor even when the RTC anchors the end, so a clock that
+    // disappears mid-trip falls back to a conservative window from the trip
+    // instead of the millis() origin.
+    startedMs_ = nowMs;
     clockAnchored_ = clockValid && epoch != 0;
     if (clockAnchored_) {
       untilEpoch_ = epoch + (uint32_t)(quietMs / 1000UL);
     } else {
-      startedMs_ = nowMs;
       untilEpoch_ = 0;
     }
   }
@@ -316,12 +361,12 @@ class SafeModeWindow {
   // Restore from NVS. `untilEpoch == 0` means the previous boot had no clock.
   void resume(uint32_t untilEpoch, unsigned long nowMs, unsigned long quietMs) {
     quietMs_ = quietMs;
+    startedMs_ = nowMs;
     if (untilEpoch != 0) {
       clockAnchored_ = true;
       untilEpoch_ = untilEpoch;
     } else {
       clockAnchored_ = false;
-      startedMs_ = nowMs;
       untilEpoch_ = 0;
     }
   }
@@ -331,14 +376,69 @@ class SafeModeWindow {
     return (nowMs - startedMs_) >= quietMs_;
   }
 
+  /*
+    Seconds left in the current window, rounded up. With a trusted clock it is
+    the exact time to the persisted end; without one the uptime anchor is the
+    only evidence. Zero once the window has elapsed.
+  */
+  unsigned long remainingMs(bool clockValid, uint32_t epoch, unsigned long nowMs) const {
+    if (clockAnchored_ && clockValid) {
+      if (epoch >= untilEpoch_) return 0;
+      return (unsigned long)(untilEpoch_ - epoch) * 1000UL;
+    }
+    const unsigned long elapsed = nowMs - startedMs_;
+    return elapsed >= quietMs_ ? 0 : quietMs_ - elapsed;
+  }
+
   bool clockAnchored() const { return clockAnchored_; }
   uint32_t untilEpoch() const { return untilEpoch_; }
+  unsigned long quietMs() const { return quietMs_; }
 
  private:
   bool clockAnchored_;
   uint32_t untilEpoch_;
   unsigned long startedMs_;
   unsigned long quietMs_;
+};
+
+/*
+  Deliberate double-press arming for a supervised button dose while the unit is
+  in safe mode. A single confirmed press is recorded and nothing else; a second
+  confirmed press inside `windowMs` of the first completes the double press and
+  returns true exactly once. The caller resets it after a dose, when safe mode
+  ends, or when the window lapses. Pure: the sketch supplies millis().
+*/
+class SafeModeButtonArm {
+ public:
+  SafeModeButtonArm() { configure(3000UL); }
+
+  void configure(unsigned long windowMs) {
+    windowMs_ = windowMs == 0 ? 1UL : windowMs;
+    reset();
+  }
+
+  bool registerPress(unsigned long nowMs) {
+    if (waiting_ && (nowMs - firstMs_) <= windowMs_) {
+      reset();
+      return true;
+    }
+    firstMs_ = nowMs;
+    waiting_ = true;
+    return false;
+  }
+
+  bool waiting() const { return waiting_; }
+  unsigned long windowMs() const { return windowMs_; }
+
+  void reset() {
+    waiting_ = false;
+    firstMs_ = 0;
+  }
+
+ private:
+  unsigned long windowMs_;
+  unsigned long firstMs_;
+  bool waiting_;
 };
 
 /*

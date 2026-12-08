@@ -18,6 +18,7 @@ import {
 } from "@/components/dashboard/dashboard-ui";
 import { DeviceRecoveryPanel } from "@/components/device-recovery-panel";
 import { DeviceSignalReading } from "@/components/device-signal";
+import { DeviceSupervisedFeed } from "@/components/device-supervised-feed";
 import { DeviceSyncControl } from "@/components/device-sync-control";
 import { FeedLevelDisplay } from "@/components/feed-level-display";
 import { FeederViewerLazy } from "@/components/feeder/feeder-viewer-lazy";
@@ -40,6 +41,7 @@ import { toHopperSnapshot } from "@/lib/device-hopper";
 import { getDeviceRecoverySafe } from "@/lib/device-recovery";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
 import { type FeederHeroPond, loadFeederHero } from "@/lib/feeder-hero";
+import { FIRMWARE_DEFAULTS } from "@/lib/firmware/config";
 import {
 	HOPPER_FILTER_CHANGED_EVENT,
 	HOPPER_FILTER_FORM_FIELDS,
@@ -561,6 +563,26 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 							{feederHero && <HealthNotice health={feederHero.health} tone="themed" />}
 							{recovery && recovery.readState !== "unsupported" && (
 								<DeviceRecoveryPanel plan={recovery} t={tRecovery} />
+							)}
+							{/* Firmware 1.12.0: one capped supervised dose while the latch is on.
+							    Visible only in SAFE_MODE and only for `control_feeder`; the
+							    action re-checks both server-side. */}
+							{recovery?.state === "SAFE_MODE" && energyDevice && can.canControlFeeder && (
+								<DeviceSupervisedFeed
+									deviceId={energyDevice.id}
+									tripReason={
+										recovery.diagnosis.resetReasons.length > 0
+											? recovery.diagnosis.resetReasons.join(", ")
+											: (recovery.diagnosis.bootResetReason ?? tRecovery("causeUnknown"))
+									}
+									remainingS={
+										recovery.quiet.reportedRemainingS ??
+										(recovery.quiet.basis === "unknown"
+											? null
+											: Math.ceil(recovery.quiet.remainingMs / 1000))
+									}
+									defaultGrams={FIRMWARE_DEFAULTS.safe_mode_button_feed_g}
+								/>
 							)}
 							{feederHero && pondName && energyDevice && (
 								<FeederViewerLazy

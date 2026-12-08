@@ -32,6 +32,20 @@ export const GRAMS_PER_SECOND_MAX = 50;
 export const TEMP_OFFSET_C_MIN = -20;
 export const TEMP_OFFSET_C_MAX = 20;
 
+// Supervised safe-mode dose (firmware 1.12.0, `requestSupervisedFeed`).
+//
+// Safe mode locks the relay after repeated abnormal resets. The dashboard may
+// ask the unit for ONE capped dose without clearing the latch, so the cap is
+// deliberately far below the normal feeding range: a supervised dose proves the
+// auger and relay still work, it does not feed the pond. The firmware enforces
+// the same ceiling (`safe_mode_button_feed_g`, default 50 g, hard max 500) and
+// its own relay-time cap; this server bound keeps a bad request from even
+// reaching the queue.
+export const SUPERVISED_FEED_GRAMS_MIN = 1;
+export const SUPERVISED_FEED_GRAMS_MAX = 100;
+export const SUPERVISED_FEED_REASON_MIN = 10;
+export const SUPERVISED_FEED_REASON_MAX = 500;
+
 // Issue #486: the warn-only "too cold to feed" threshold. The bounds exist so a
 // typo (0.5°C, 90°C) cannot silence or permanently trip the warning; they are a
 // sanity range, not a claim about the right temperature for catfish.

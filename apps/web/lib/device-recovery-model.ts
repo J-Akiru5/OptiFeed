@@ -17,10 +17,12 @@
  * Pure model: no database import, so the hardware page, the calibration action
  * and the tests all use the same rules (`device-recovery.ts` owns the reads).
  *
- * What the firmware already reports (verified against
+ * What the firmware reports (verified against
  * `firmware/firmware-main/firmware-main.ino` `sendTelemetry()`):
  *
  *  - `safe_mode` and `diag.safe_mode`;
+ *  - `diag.safe_mode_remaining_s` (firmware 1.12.0+): the exact time left in
+ *    the adaptive quiet window, so the window below can be exact;
  *  - `reset_reason` (this boot) and `last_reset_reasons` (aggregate names);
  *  - `diag.uptime_s`, `diag.reset_abnormal_count`, `diag.reset_reason_mask`;
  *  - `diag.faults_present` / `faults_latched` / `last_fault`;
@@ -31,9 +33,6 @@
  *  - any voltage or current measurement. The only power evidence is a
  *    `brownout` reset, so a `panic` is classified as a controller crash and is
  *    never turned into "check the power supply";
- *  - the remaining seconds of the safe-mode quiet window
- *    (`diag.safe_mode_remaining_s` is the exact field to add; see the PR body),
- *    so the window below is derived conservatively;
  *  - whether the enclosure has the GPIO 17 Wi-Fi reset button wired. The
  *    firmware supports the 5 s hold unconditionally; only the operator can
  *    confirm the button exists, so the dashboard names it as conditional.
@@ -181,6 +180,8 @@ export interface RecoveryTelemetry {
 	faultsPresent: number;
 	faultsLatched: number;
 	lastFault: string | null;
+	/** `diag.safe_mode_remaining_s` (firmware 1.12.0+); null on older units. */
+	safeModeRemainingS: number | null;
 	/** `diag.fw`: the running version, refreshed on every heartbeat. */
 	firmwareVersion: string | null;
 }
@@ -207,6 +208,7 @@ export function readRecoveryTelemetry(diag: unknown): RecoveryTelemetry {
 		faultsPresent,
 		faultsLatched,
 		lastFault: shortText(raw.last_fault, 32),
+		safeModeRemainingS: intInRange(raw.safe_mode_remaining_s, 0, 0xffffffff),
 		firmwareVersion: shortText(raw.fw, 32),
 	};
 }
@@ -246,6 +248,13 @@ export interface QuietGate {
 	elapsedMs: number;
 	remainingMs: number;
 	satisfied: boolean;
+	/**
+	 * The exact seconds the unit reported left in its own window
+	 * (`diag.safe_mode_remaining_s`, firmware 1.12.0+), or null when the unit
+	 * does not report it. This is the one value that accounts for an adaptive
+	 * (escalated) window, so a surface should prefer it over `remainingMs`.
+	 */
+	reportedRemainingS: number | null;
 	/**
 	 * `wall_clock` when the unit has a valid RTC (the firmware window survives a
 	 * reboot), `uptime` when the window had to be capped by uptime, `unknown`
@@ -290,6 +299,7 @@ export function quietGate(input: QuietGateInput): QuietGate {
 			elapsedMs: 0,
 			remainingMs: requiredMs,
 			satisfied: false,
+			reportedRemainingS: null,
 			basis: "unknown",
 		};
 	}
@@ -314,6 +324,7 @@ export function quietGate(input: QuietGateInput): QuietGate {
 		elapsedMs,
 		remainingMs: Math.max(0, requiredMs - elapsedMs),
 		satisfied: elapsedMs >= requiredMs,
+		reportedRemainingS: null,
 		basis,
 	};
 }
@@ -638,9 +649,21 @@ export function buildRecoveryPlan(input: BuildRecoveryPlanInput): DeviceRecovery
 		rtcOk: device.rtcOk,
 		quietS: input.quietS,
 	});
+	const quietReported: QuietGate = {
+		...quietBase,
+		// The unit's own remaining time is exact for an adaptive/escalated
+		// window; only trust it while safe mode is actually reported.
+		reportedRemainingS: safeMode ? telemetry.safeModeRemainingS : null,
+	};
 	const quiet: QuietGate = clearedDeliberately
-		? { ...quietBase, elapsedMs: quietBase.requiredMs, remainingMs: 0, satisfied: true }
-		: quietBase;
+		? {
+				...quietReported,
+				elapsedMs: quietReported.requiredMs,
+				remainingMs: 0,
+				satisfied: true,
+				reportedRemainingS: null,
+			}
+		: quietReported;
 
 	const checks = healthChecks({
 		now,
@@ -727,6 +750,7 @@ export function unavailableRecoveryPlan(now: Date): DeviceRecoveryPlan {
 			elapsedMs: 0,
 			remainingMs: SAFE_MODE_QUIET_DEFAULT_S * 1000,
 			satisfied: false,
+			reportedRemainingS: null,
 			basis: "unknown",
 		},
 		repeatReset: null,

@@ -140,6 +140,11 @@ export const HELP_SECTIONS: HelpSection[] = [
 				route: "/dashboard/settings/hardware",
 			},
 			{
+				text: "items.settings-supervised-feed",
+				target: "device-supervised-feed",
+				route: "/dashboard/settings/hardware",
+			},
+			{
 				text: "items.settings-password",
 				target: "profile-password",
 				route: "/dashboard/settings/profile",

@@ -53,6 +53,8 @@ static const char *kFullConfig =
     "\"brownout_hold_s\":90,\"safe_mode_abnormal_window_s\":900,"
     "\"safe_mode_abnormal_threshold\":4,\"safe_mode_quiet_s\":2400,"
     "\"safe_mode_healthy_clear_s\":720,"
+    "\"safe_mode_brownout_quiet_s\":180,\"safe_mode_max_quiet_s\":7200,"
+    "\"safe_mode_button_feed_g\":60,\"safe_mode_button_max_dispense_ms\":20000,"
     "\"motor_min_pulse_ms\":500,"
     "\"grams_per_feeding\":175,\"button_feed_grams\":120,"
     "\"grams_per_second\":6.5,\"temp_offset_c\":1.5,"
@@ -91,6 +93,13 @@ void test_defaults_match_the_shipped_values(void) {
   TEST_ASSERT_EQUAL_FLOAT(5.0f, config.hopperFullCm);
   TEST_ASSERT_EQUAL_FLOAT(30.0f, config.hopperEmptyCm);
   TEST_ASSERT_EQUAL_FLOAT(20.0f, config.hopperLowPct);
+  // 1.12.0 adaptive safe mode: a brownout-only trip recovers on the short
+  // window; repeats double up to the cap. The supervised dose defaults are a
+  // 50 g button dose inside a 15 s relay window.
+  TEST_ASSERT_EQUAL_FLOAT(300.0f, config.safeModeBrownoutQuietS);
+  TEST_ASSERT_EQUAL_FLOAT(86400.0f, config.safeModeMaxQuietS);
+  TEST_ASSERT_EQUAL_FLOAT(50.0f, config.safeModeButtonFeedG);
+  TEST_ASSERT_EQUAL_FLOAT(15000.0f, config.safeModeButtonMaxDispenseMs);
   TEST_ASSERT_EQUAL_FLOAT(5.0f, config.heartbeatIntervalS);
   TEST_ASSERT_EQUAL_FLOAT(1800.0f, config.otaCheckIntervalS);
   TEST_ASSERT_EQUAL_FLOAT(-75.0f, config.otaMinRssiDbm);
@@ -125,7 +134,22 @@ void test_full_config_applies(void) {
   TEST_ASSERT_EQUAL_FLOAT(28.0f, config.hopperEmptyCm);
   TEST_ASSERT_EQUAL_FLOAT(25.0f, config.hopperLowPct);
   TEST_ASSERT_EQUAL_FLOAT(500.0f, config.motorMinPulseMs);
+  TEST_ASSERT_EQUAL_FLOAT(180.0f, config.safeModeBrownoutQuietS);
+  TEST_ASSERT_EQUAL_FLOAT(7200.0f, config.safeModeMaxQuietS);
+  TEST_ASSERT_EQUAL_FLOAT(60.0f, config.safeModeButtonFeedG);
+  TEST_ASSERT_EQUAL_FLOAT(20000.0f, config.safeModeButtonMaxDispenseMs);
   TEST_ASSERT_EQUAL_FLOAT(360000.0f, config.otaHealthCheckTimeoutMs);
+}
+
+// The escalation cap may only lengthen a window. A cap below the configured
+// safe-mode base would shorten the lockout, so the whole patch is refused.
+void test_safe_mode_max_quiet_below_a_base_window_is_rejected(void) {
+  ConfigStatus status = ConfigStatus::MISSING;
+  const DeviceConfig config =
+      applyJson("{\"config\":{\"version\":1,\"rev\":1,\"safe_mode_max_quiet_s\":600}}", status);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
+  // Last-good kept: the default 86,400 s cap is still in force.
+  TEST_ASSERT_EQUAL_FLOAT(86400.0f, config.safeModeMaxQuietS);
 }
 
 void test_revision_is_read(void) {
@@ -490,6 +514,7 @@ int main(int, char **) {
   RUN_TEST(test_defaults_match_the_shipped_values);
   RUN_TEST(test_every_field_has_an_envelope);
   RUN_TEST(test_full_config_applies);
+  RUN_TEST(test_safe_mode_max_quiet_below_a_base_window_is_rejected);
   RUN_TEST(test_revision_is_read);
   RUN_TEST(test_missing_config_object_is_not_an_error);
   RUN_TEST(test_partial_config_keeps_the_last_good_value);

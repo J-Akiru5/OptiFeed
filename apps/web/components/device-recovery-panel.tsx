@@ -120,7 +120,13 @@ export function DeviceRecoveryPanel({
 
 	const state = plan.state;
 	const uptime = formatUptime(t, plan.diagnosis.uptimeS);
-	const remainingMinutes = Math.ceil(plan.quiet.remainingMs / 60_000);
+	// The unit's own remaining seconds are exact for an adaptive (escalated)
+	// window; the derived value is only the fallback for older firmware.
+	const remainingMs =
+		plan.quiet.reportedRemainingS !== null
+			? plan.quiet.reportedRemainingS * 1000
+			: plan.quiet.remainingMs;
+	const remainingMinutes = Math.ceil(remainingMs / 60_000);
 	const requiredMinutes = Math.round(plan.quiet.requiredMs / 60_000);
 	const calibrationKey = plan.calibration.code === null ? "allowed" : plan.calibration.code;
 

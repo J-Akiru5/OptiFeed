@@ -138,6 +138,7 @@ vi.mock("@/lib/pond-charts", () => ({
 	})),
 	getHopperLevelSeries: vi.fn(async () => []),
 	getWaterTempSeries: vi.fn(async () => []),
+	getWaterTempStart: vi.fn(async () => new Date("2026-08-14T04:00:00.000Z")),
 	countBackfilledWaterTemp: vi.fn(async () => 0),
 }));
 

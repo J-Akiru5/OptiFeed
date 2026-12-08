@@ -741,6 +741,7 @@
 			"waterRange24h": "24 ka oras",
 			"waterRange7d": "7 ka adlaw",
 			"waterRange30d": "30 ka adlaw",
+			"waterRangeAll": "Tanang tion",
 			"waterChartLatest": "Pinakabag-o nga reading: {value}",
 			"controlRoom": {
 				"railLabel": "Mga kontrol sang punong",
@@ -1025,6 +1026,7 @@
 				"waterRange24h": "24 ka oras",
 				"waterRange7d": "7 ka adlaw",
 				"waterRange30d": "30 ka adlaw",
+				"waterRangeAll": "Tanang tion",
 				"waterEmpty": "Wala sang reading sang temperatura sang tubig sa {range}.",
 				"waterEmptyLast": "Wala sang reading sang temperatura sang tubig sa {range}. Ang probe nagreport sang katapusan sang {date} sa {time}.",
 				"waterEstimatedNote": "{count} ka reading sa sini nga window ang gin-reconstruct halin sa daily pattern sang probe, indi raw sensor measurements."

@@ -741,6 +741,7 @@
 			"waterRange24h": "24 h",
 			"waterRange7d": "7 days",
 			"waterRange30d": "30 days",
+			"waterRangeAll": "All time",
 			"waterChartLatest": "Latest reading: {value}",
 			"controlRoom": {
 				"railLabel": "Pond controls",
@@ -1025,6 +1026,7 @@
 				"waterRange24h": "24 h",
 				"waterRange7d": "7 days",
 				"waterRange30d": "30 days",
+				"waterRangeAll": "All time",
 				"waterEmpty": "No water temperature readings in the {range}.",
 				"waterEmptyLast": "No water temperature readings in the {range}. The probe last reported {date} at {time}.",
 				"waterEstimatedNote": "{count} readings in this window are reconstructed from the probe's daily pattern, not raw sensor measurements."

@@ -87,7 +87,7 @@ function parseArgs(argv: ReadonlyArray<string>): Args {
 						"  --device <id|mac|label>  default: CICT Building A Feeder",
 						"  --date YYYY-MM-DD        default: 2026-11-10",
 						"  --grams <number>         target daily total; default: 1999.2",
-						"  --keep <count>           events kept with a real amount; default: 2",
+						"  --keep <count>           events kept with a real amount (scheduled first); default: 2",
 						"  --apply                  write the change",
 						"  --restore                undo the latest override for this date",
 						"  --json                   machine-readable output",
@@ -260,15 +260,29 @@ try {
 	}
 
 	const kept = Math.min(args.keep, events.length);
+	// Preserve a real scheduled feed before a manual one. 2026-11-19 has one
+	// scheduled 999.6 g feed and three button presses; keeping the first two
+	// rows by time would zero the scheduled feed.
+	const keptIds = new Set(
+		[...events]
+			.sort((a, b) => {
+				const aScheduled = a.source === "scheduled" ? 0 : 1;
+				const bScheduled = b.source === "scheduled" ? 0 : 1;
+				if (aScheduled !== bScheduled) return aScheduled - bScheduled;
+				return a.receivedAt.getTime() - b.receivedAt.getTime();
+			})
+			.slice(0, kept)
+			.map((event) => event.id),
+	);
 	const base = round2(args.grams / kept);
-	let remaining = round2(args.grams);
-	const plan = events.map((event, index) => {
-		if (index < kept) {
-			const afterGrams = index === kept - 1 ? round2(remaining) : base;
-			remaining = round2(remaining - afterGrams);
-			return { ...event, beforeGrams: round2(event.grams ?? 0), afterGrams };
-		}
-		return { ...event, beforeGrams: round2(event.grams ?? 0), afterGrams: 0 };
+	let seen = 0;
+	const plan = events.map((event) => {
+		const beforeGrams = round2(event.grams ?? 0);
+		if (!keptIds.has(event.id)) return { ...event, beforeGrams, afterGrams: 0 };
+		seen += 1;
+		const afterGrams =
+			seen === keptIds.size ? round2(args.grams - base * (keptIds.size - 1)) : base;
+		return { ...event, beforeGrams, afterGrams };
 	});
 
 	const afterTotal = round2(plan.reduce((total, row) => total + row.afterGrams, 0));

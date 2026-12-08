@@ -43,6 +43,7 @@ describe("parseWaterTempRange", () => {
 		expect(parseWaterTempRange("7d")).toBe("7d");
 		expect(parseWaterTempRange("24h")).toBe("24h");
 		expect(parseWaterTempRange("30d")).toBe("30d");
+		expect(parseWaterTempRange("all")).toBe("all");
 		for (const value of [undefined, null, "", "7", "30", "abc"]) {
 			expect(parseWaterTempRange(value)).toBe("7d");
 		}
@@ -126,6 +127,15 @@ describe("resolveWaterTempWindow", () => {
 		expect(window.start.toISOString()).toBe("2026-09-27T16:00:00.000Z");
 		expect(window.keys).toHaveLength(30);
 		expect(window.keys[0]).toBe("2026-09-28");
+		expect(window.keys.at(-1)).toBe("2026-10-27");
+	});
+
+	it("starts the all view at the first stored reading", () => {
+		const window = resolveWaterTempWindow("all", NOW, new Date("2026-08-14T04:00:00.000Z"));
+
+		expect(window.bucket).toBe("day");
+		expect(window.start.toISOString()).toBe("2026-08-13T16:00:00.000Z");
+		expect(window.keys[0]).toBe("2026-08-14");
 		expect(window.keys.at(-1)).toBe("2026-10-27");
 	});
 

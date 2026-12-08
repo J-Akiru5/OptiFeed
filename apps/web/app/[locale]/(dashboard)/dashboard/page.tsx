@@ -75,6 +75,7 @@ import {
 	getFeedPerDayBySource,
 	getHopperLevelSeries,
 	getWaterTempSeries,
+	getWaterTempStart,
 } from "@/lib/pond-charts";
 import { getActivePond } from "@/lib/pond-selection";
 import { computeDeterministicPrediction } from "@/lib/prediction";
@@ -219,6 +220,8 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 	const energyDevice = energyDevices[0] ?? null;
 	const deviceIds = energyDevices.map((row) => row.id);
 	const now = new Date();
+	const waterTempStart = energyDevice ? await getWaterTempStart([energyDevice.id]) : null;
+	const waterStartAt = activeCycle?.stockingDate ?? (waterRange === "all" ? waterTempStart : null);
 	const connection = evaluateDeviceStatus({
 		lastSeenAt: energyDevice?.lastSeenAt ?? null,
 		now,
@@ -258,15 +261,10 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 				})
 			: Promise.resolve([]),
 		energyDevice
-			? getWaterTempSeries([energyDevice.id], waterRange, now, activeCycle?.stockingDate ?? null)
+			? getWaterTempSeries([energyDevice.id], waterRange, now, waterStartAt)
 			: Promise.resolve([]),
 		energyDevice
-			? countBackfilledWaterTemp(
-					[energyDevice.id],
-					waterRange,
-					now,
-					activeCycle?.stockingDate ?? null,
-				)
+			? countBackfilledWaterTemp([energyDevice.id], waterRange, now, waterStartAt)
 			: Promise.resolve(0),
 		getFeedPerDayBySource(deviceIds),
 		getHopperLevelSeries(deviceIds, DEFAULT_HOPPER_RANGE),
@@ -424,7 +422,9 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 			? t("waterRange24h")
 			: waterRange === "7d"
 				? t("waterRange7d")
-				: t("waterRange30d");
+				: waterRange === "30d"
+					? t("waterRange30d")
+					: t("waterRangeAll");
 	const waterTempLatest =
 		[...waterTempPoints].reverse().find((point) => point.value !== null)?.value ?? null;
 	const latestWaterTemp = waterTempLatest !== null ? `${waterTempLatest.toFixed(1)}°C` : "—";
@@ -728,7 +728,9 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 										? t("waterRange24h")
 										: option === "7d"
 											? t("waterRange7d")
-											: t("waterRange30d")}
+											: option === "30d"
+												? t("waterRange30d")
+												: t("waterRangeAll")}
 								</Link>
 							))}
 						</nav>

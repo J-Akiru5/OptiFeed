@@ -1548,6 +1548,7 @@
 			"waterRange24h": "24 oras",
 			"waterRange7d": "7 araw",
 			"waterRange30d": "30 araw",
+			"waterRangeAll": "Lahat ng oras",
 			"waterChartLatest": "Pinakabagong reading: {value}",
 			"controlRoom": {
 				"railLabel": "Mga kontrol ng pond",
@@ -1974,6 +1975,7 @@
 				"waterRange24h": "24 oras",
 				"waterRange7d": "7 araw",
 				"waterRange30d": "30 araw",
+				"waterRangeAll": "Lahat ng oras",
 				"waterEmpty": "Walang reading ng temperatura ng tubig sa {range}.",
 				"waterEmptyLast": "Walang reading ng temperatura ng tubig sa {range}. Huling nagreport ang probe noong {date} nang {time}.",
 				"waterEstimatedNote": "{count} reading sa window na ito ang na-reconstruct mula sa daily pattern ng probe, hindi raw sensor measurements."

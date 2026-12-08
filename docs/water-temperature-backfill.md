@@ -63,12 +63,13 @@ Backfill: 321 rows, sum 9177.9000 (planned 9177.9000)
 Verified: real rows untouched, backfill rows match the plan.
 ```
 
-Days with no telemetry at all (for example 2026-12-02) are left empty so the
-temperature gap stays aligned with the feed and hopper gaps. The probe itself
-is still offline after 2026-12-03; the runbook does not replace a hardware
-repair.
+Days with no telemetry at all (for example 2026-12-02) are left empty in the raw
+log. The chart fills those remaining daily or hourly buckets from the nearest
+readings and marks them `estimated`, so 2026-12-02/04/05/07 no longer appear as
+holes. The probe itself is still offline after 2026-12-03; the runbook does not
+replace a hardware repair.
 
 ## Where the chart goes
 
-- Dashboard → Water temperature trend: 24 h / 7 d / 30 d, opens on 7 d.
-- History → Water temperature: the same series beside feed and hopper.
+- Dashboard → Water temperature trend: 24 h / 7 d / 30 d / **All time**, opens on 7 d.
+- History → Water temperature: **All time** by default, beside feed and hopper.

@@ -29,6 +29,7 @@ import {
 	getFeedTotals,
 	getHopperLevelSeries,
 	getWaterTempSeries,
+	getWaterTempStart,
 } from "@/lib/pond-charts";
 import { getActivePond } from "@/lib/pond-selection";
 import prisma from "@/lib/prisma";
@@ -88,6 +89,9 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 
 	const energyDevice = energyDevices[0];
 	const deviceIds = energyDevices.map((d) => d.id);
+	const now = new Date();
+	const waterTempStart = await getWaterTempStart(deviceIds);
+	const waterStartAt = waterRange === "all" ? waterTempStart : null;
 
 	// Chart series are aggregated in PostgreSQL and scoped to the same device
 	// ids as the table, so the charts cannot show another pond's history.
@@ -103,8 +107,8 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 			getFeedPerDayBySource(deviceIds),
 			getHopperLevelSeries(deviceIds, hopperRange),
 			getFeedTotals(deviceIds),
-			getWaterTempSeries(deviceIds, waterRange),
-			countBackfilledWaterTemp(deviceIds, waterRange),
+			getWaterTempSeries(deviceIds, waterRange, now, waterStartAt),
+			countBackfilledWaterTemp(deviceIds, waterRange, now, waterStartAt),
 		]);
 	const events = initialPage.items;
 
@@ -158,7 +162,9 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 			? t("charts.waterRange24h")
 			: waterRange === "7d"
 				? t("charts.waterRange7d")
-				: t("charts.waterRange30d");
+				: waterRange === "30d"
+					? t("charts.waterRange30d")
+					: t("charts.waterRangeAll");
 	const waterLastReading = energyDevice?.waterTempUpdatedAt
 		? formatFarmDateTime(energyDevice.waterTempUpdatedAt, tDates)
 		: null;
@@ -398,7 +404,9 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 									? t("charts.waterRange24h")
 									: option === "7d"
 										? t("charts.waterRange7d")
-										: t("charts.waterRange30d")}
+										: option === "30d"
+											? t("charts.waterRange30d")
+											: t("charts.waterRangeAll")}
 							</Link>
 						))}
 					</nav>

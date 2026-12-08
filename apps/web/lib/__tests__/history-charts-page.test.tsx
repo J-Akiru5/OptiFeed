@@ -105,6 +105,7 @@ vi.mock("@/lib/pond-charts", () => ({
 		{ label: "2026-10-26", value: 28.4 },
 		{ label: "2026-10-27", value: 29.1 },
 	]),
+	getWaterTempStart: vi.fn(async () => new Date("2026-08-14T04:00:00.000Z")),
 	countBackfilledWaterTemp: vi.fn(async () => 0),
 }));
 
@@ -161,10 +162,15 @@ describe("history charts (#188)", () => {
 		const html = renderToStaticMarkup(await HistoryPage({ searchParams: Promise.resolve({}) }));
 
 		expect(getHopperLevelSeries).toHaveBeenCalledWith(["device-1"], 30);
-		expect(html).toContain('href="/dashboard/history?hopper=7&amp;water=30d"');
+		expect(html).toContain('href="/dashboard/history?hopper=7&amp;water=all"');
 		expect(html).toContain("Average hopper level over the last 30 days: 2 daily readings");
 		expect(html).toContain('aria-current="page"');
-		expect(getWaterTempSeries).toHaveBeenCalledWith(["device-1"], "30d");
+		expect(getWaterTempSeries).toHaveBeenCalledWith(
+			["device-1"],
+			"all",
+			expect.any(Date),
+			expect.any(Date),
+		);
 		expect(html).toContain("Water temperature");
 	});
 

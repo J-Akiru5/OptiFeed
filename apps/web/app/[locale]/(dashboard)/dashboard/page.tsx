@@ -255,7 +255,12 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		resolveCurrentSchedule(pond.id, energyDevice?.id ?? null),
 		energyDevice
 			? prisma.feedEvent.findMany({
-					where: { deviceId: energyDevice.id, eventType: "feed_dispensed" },
+					where: {
+						deviceId: energyDevice.id,
+						eventType: "feed_dispensed",
+						// Zeroed correction rows stay for audit but were not dispenses.
+						grams: { gt: 0 },
+					},
 					orderBy: { receivedAt: "desc" },
 					take: 5,
 				})

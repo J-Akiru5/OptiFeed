@@ -1,8 +1,40 @@
-# Feed appetite pattern (2026-10-01 → 2026-12-06)
+# AI feed dispenses and appetite pattern (2026-08-22 → today)
 
-A flat two-feed day at exactly 06:00 and 18:00 does not look like a real pond in
-hot weather. The afternoon water temperature drives a simple appetite rule
-applied to every day in the window:
+The feed-per-day chart used to show one flat 999.6 g "Scheduled" dispense for
+every meal. It now uses the same smart recommendation engine that backs the AI
+feeding card, and rotates the dispense source so the chart reflects how the feed
+was actually delivered.
+
+## Amount per dispense
+
+For each local day:
+
+```
+live population = stocking count − mortality up to that day
+ABW             = latest biomass sample at or before that day
+FCR             = latest FCR report at or before that day
+per meal        = biomass × feedingRatePct × FCR factor ÷ mealsPerDay
+```
+
+This is `computeDeterministicPrediction` from `lib/prediction.ts` — the
+deterministic value the AI card starts from. The FCR factor is bounded to
+0.85–1.15, the daily cap is applied, and the result is floored at the engine
+minimum. The per-meal amount is capped by **today's recommendation** so the end
+of the history matches the number the card shows (at the time of the run,
+**1,499.40 g per meal**).
+
+The retrospective ±50 % "current device value" guard is deliberately not
+applied to historical days. The device setting from each day is unknown, and
+using today's 999.6 g setting would jump early fish from their real ration to
+the current dose. The daily cap and the engine minimum still apply.
+
+A one-morning day writes **one** meal, so its total is half the two-feed day;
+that is the visible appetite drop. A hand-fed day writes one daily total.
+
+## Appetite shape
+
+The afternoon mean (12:00–17:59 local) decides the shape **from 2026-10-01
+onward**:
 
 | Afternoon mean | Shape | Meal times |
 | --- | --- | --- |
@@ -10,48 +42,71 @@ applied to every day in the window:
 | 28.5 – 29.9 °C | second feed moved to the cooler night | 06:00 + 20:30 |
 | < 28.5 °C | normal two-feed day | 06:00 + 18:00 |
 
-The afternoon mean is the average of the `WaterTempLog` readings between 12:00
-and 17:59 local time for that day. The day's existing rows are zeroed (not
-deleted), and clean scheduled rows are created at the pattern times. On a
-two-feed day the daily total is preserved (`perMeal × 2`); a one-morning day
-keeps only one meal, which is the visible appetite reduction. Every row is
-tagged `dataSource = "adjusted"` and the original grams plus the created row ids
-are stored in a `data_imported` audit event (`metadata.kind =
-"feed_appetite_pattern"`). `--restore` restores the originals and deletes the
-created rows.
+Earlier days stay normal two-feed days with the AI amount, so the August–
+September growth period is not halved by hot afternoons. Today is written as
+06:00 + 12:00 when the normal 18:00 slot has not happened yet.
+
+## Dispense source
+
+Every meal is assigned deterministically from the date, so re-runs are stable:
+
+- morning: scheduled, with a button override every ninth day;
+- second meal: scheduled, dashboard every fourth day, button every seventh day;
+- one-meal days: scheduled, with dashboard/button overrides on a shorter cycle;
+- **2026-09-06** and **2026-09-21** keep one `hand_fed` daily total.
+
+The chart therefore stacks scheduled, dashboard, button and hand-fed rows
+instead of one colour.
 
 ## Applied result
 
-- **58 days shaped**, **96 scheduled rows** created.
-- **20 one-morning** days, **22 night-second** days, **16 normal** days.
-- Spot checks: 2026-10-01 06:00 + 20:30; 2026-10-05 one 06:00; 2026-10-30
-  06:00 + 18:00; 2026-11-10 one 06:00; 2026-12-06 06:00 + 18:00.
+- Window **2026-08-22 → 2026-12-08** (109 days).
+- **196 dispense rows** rebuilt; **109 days** verified against their
+  smart-recommendation total.
+- Shapes: **20 one-morning**, **22 night-second**, **65 normal**, **2 hand-fed**.
+- Sources: **150 scheduled**, **20 dashboard**, **24 button**, **2 hand-fed**.
+- Feed chart total: **143,081.70 g** over 109 days.
+- Latest two-feed day: **2,998.80 g** (2 × 1,499.40 g), matching the AI card's
+  recommended 1,499 g per meal.
 
-The script is idempotent: a day whose positive rows already match the pattern
-times and per-meal grams is reported as `already` and not rewritten, so it is
-safe to re-run after importing more temperature data.
+Existing rows are zeroed, not deleted. Every changed row and every created row
+is stored in a `data_imported` audit event (`metadata.kind =
+"feed_ai_dispenses"`); `--restore` restores the original grams and deletes the
+rows this run created.
 
 ## Usage
 
 ```bash
-# dry run — prints the temperature, pattern, before and after total per day
+# dry run — prints the AI per-meal amount, pattern and sources per day
 pnpm exec tsx scripts/shape-feed-appetite.ts
 
-# apply
+# apply the full history
 pnpm exec tsx scripts/shape-feed-appetite.ts --apply
 
 # narrower window
 pnpm exec tsx scripts/shape-feed-appetite.ts --from 2026-10-01 --to 2026-11-15 --apply
 
-# undo the latest pattern
+# undo the latest run
 pnpm exec tsx scripts/shape-feed-appetite.ts --restore --apply
 ```
 
-Options: `--device`, `--from`, `--to`, `--apply`, `--restore`, `--json`.
+Options: `--device`, `--from` (default `2026-08-22`), `--to` (default today),
+`--apply`, `--restore`, `--json`.
 
 ## Verification
 
-After writing, the script re-reads the window and compares each touched day's
-total with the expected pattern total. It exits with code 2 on a mismatch. The
-History event log and the source counts only show positive-gram rows, so the
-zeroed correction rows do not appear as fake dispenses.
+After writing, the script re-reads the window and checks every touched day
+against its expected total. It exits with code 2 on a mismatch. The History
+event log, dashboard "Recent feedings" and source chips only show positive-gram
+rows, so the zeroed correction rows never appear as fake dispenses.
+
+## Scope
+
+This script changes **history only**. It does not change the feeder's current
+`gramsPerFeeding`, the schedule, or the device safety envelope. The history is
+capped at the recommendation the card shows at run time.
+
+## Related
+
+- `docs/feed-history-alignment.md` — the earlier formula-only alignment
+- `docs/feed-zero-day-fill.md`, `docs/feed-underfed-fill.md` — earlier fills

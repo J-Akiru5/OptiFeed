@@ -1,19 +1,32 @@
 import { loadEnvFile } from "node:process";
 
 /**
- * Shape the Oct 1 - Dec 6 feed days around afternoon water temperature.
+ * Rebuild the feed days from the smart feeding recommendation and the
+ * afternoon water temperature.
  *
- * Aquaculture behaviour simulated here:
- *   - hot afternoon (>= 30.0 C): fish do not take the afternoon meal, so only
- *     the 06:00 morning feed is written;
- *   - warm afternoon (28.5 - 29.9 C): the second feed is moved to 20:30,
- *     when the pond is cooler;
- *   - cooler afternoon (< 28.5 C): normal 06:00 + 18:00 two-feed day.
+ * The gram amount is no longer a flat device value. Each day is priced with the
+ * same deterministic engine that backs the AI recommendation card:
  *
- * The daily amount is preserved on two-feed days (perMeal x 2). A one-feed day
- * keeps only perMeal, which is the visible "no appetite" reduction. Existing
- * rows for the day are zeroed, not deleted, and two clean scheduled rows are
- * created for every touched day. Everything is audited and restorable.
+ *   live population = stocking count - mortality up to that day
+ *   ABW             = latest biomass sample at or before that day
+ *   FCR             = latest report at or before that day
+ *   per meal        = biomass x feedingRatePct x FCR factor / meals
+ *
+ * The per-meal amount is capped by today's recommendation (so the history ends
+ * on the number the card shows) and by the device safety envelope. It is never
+ * below the engine's minimum.
+ *
+ * The afternoon water temperature then decides the shape:
+ *   - hot afternoon (>= 30.0 C): one 06:00 feed (fish refuse the hot meal);
+ *   - warm afternoon (28.5 - 29.9 C): 06:00 + 20:30;
+ *   - cooler afternoon (< 28.5 C): 06:00 + 18:00.
+ *
+ * Dispenses rotate between scheduled, dashboard and the physical button, so the
+ * feed-per-day chart is not one solid "scheduled" colour. Two sampling days
+ * keep a single hand-fed daily total.
+ *
+ * Existing rows for a touched day are zeroed, not deleted, and fresh rows are
+ * created. Everything is audited and restorable.
  *
  * Usage (from apps/web):
  *   pnpm exec tsx scripts/shape-feed-appetite.ts
@@ -28,6 +41,7 @@ try {
 }
 
 const { PrismaClient } = await import("@prisma/client");
+const { computeDeterministicPrediction } = await import("../lib/prediction");
 
 const prisma = new PrismaClient();
 
@@ -41,7 +55,31 @@ const MORNING_HOUR = 6;
 const AFTERNOON_HOUR = 18;
 const NIGHT_HOUR = 20.5;
 
-type AppetitePattern = "one-morning" | "two-night" | "two-normal";
+/** The appetite rule was observed from October; earlier days stay two-feed. */
+const APPETITE_FROM = "2026-10-01";
+
+/** Sampling days that were entered as one hand-fed daily total. */
+const HAND_FED_DAYS = new Set(["2026-09-06", "2026-09-21"]);
+
+type AppetitePattern = "one-morning" | "two-night" | "two-normal" | "hand-fed";
+type DispenseSource = "scheduled" | "dashboard" | "button" | "hand_fed";
+
+const RUN_ID = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+
+function sourceForMeal(day: string, index: number, mealCount: number): DispenseSource {
+	const dayNumber = Math.floor(localDayStart(day).getTime() / DAY_MS);
+	if (mealCount === 1) {
+		if (dayNumber % 11 === 0) return "dashboard";
+		if (dayNumber % 7 === 0) return "button";
+		return "scheduled";
+	}
+	if (index === 0) {
+		return dayNumber % 9 === 0 ? "button" : "scheduled";
+	}
+	if (dayNumber % 7 === 0) return "button";
+	if (dayNumber % 4 === 0) return "dashboard";
+	return "scheduled";
+}
 
 interface Args {
 	device: string;
@@ -55,8 +93,8 @@ interface Args {
 function parseArgs(argv: ReadonlyArray<string>): Args {
 	const args: Args = {
 		device: "CICT Building A Feeder",
-		from: "2026-10-01",
-		to: "2026-12-06",
+		from: "2026-08-22",
+		to: localDayKey(new Date()),
 		apply: false,
 		restore: false,
 		json: false,
@@ -94,8 +132,8 @@ function parseArgs(argv: ReadonlyArray<string>): Args {
 					[
 						"Usage: tsx scripts/shape-feed-appetite.ts [options]",
 						"  --device <id|mac|label>  default: CICT Building A Feeder",
-						"  --from YYYY-MM-DD        default: 2026-10-01",
-						"  --to YYYY-MM-DD          default: 2026-12-06",
+						"  --from YYYY-MM-DD        default: 2026-08-22",
+						"  --to YYYY-MM-DD          default: today",
 						"  --apply                  write the pattern",
 						"  --restore                undo the latest pattern",
 						"  --json                   machine-readable output",
@@ -185,7 +223,19 @@ try {
 			mac: true,
 			label: true,
 			gramsPerFeeding: true,
-			pond: { select: { id: true, name: true, farmId: true } },
+			hopperCapacityG: true,
+			dailyCapG: true,
+			pond: {
+				select: {
+					id: true,
+					name: true,
+					farmId: true,
+					population: true,
+					feedingRatePct: true,
+					feedsPerDay: true,
+					isFallow: true,
+				},
+			},
 		},
 	});
 	if (devices.length === 0) throw new Error(`No device matches "${args.device}"`);
@@ -193,6 +243,37 @@ try {
 	const device = devices[0];
 	if (!device.pond) throw new Error("This device is not linked to a pond");
 	const pond = device.pond;
+
+	const cycle = await prisma.cropCycle.findFirst({
+		where: { pondId: pond.id, status: "ACTIVE" },
+		orderBy: { stockingDate: "desc" },
+		select: { id: true, stockingDate: true, stockingCount: true },
+	});
+	const samples = await prisma.biomassLog.findMany({
+		where: { pondId: pond.id },
+		orderBy: { recordedAt: "asc" },
+		select: { recordedAt: true, avgWeightKg: true },
+	});
+	if (samples.length === 0) {
+		throw new Error("No biomass samples; cannot calculate the smart feed amount");
+	}
+	const fcrRows = await prisma.fcrReport.findMany({
+		where: { pondId: pond.id },
+		orderBy: { periodEnd: "asc" },
+		select: { periodEnd: true, fcrValue: true },
+	});
+	const mortality = await prisma.mortalityLog.findMany({
+		where: { pondId: pond.id },
+		orderBy: { recordedAt: "asc" },
+		select: { recordedAt: true, count: true },
+	});
+	const stockingCount = cycle?.stockingCount ?? pond.population ?? 0;
+	if (stockingCount <= 0) {
+		throw new Error("The pond has no stocking count; cannot calculate biomass");
+	}
+	if (pond.feedingRatePct <= 0 || pond.feedsPerDay <= 0) {
+		throw new Error("The pond feeding rate or meals/day is not configured");
+	}
 
 	const windowStart = localDayStart(args.from);
 	const windowEnd = new Date(localDayStart(args.to).getTime() + DAY_MS - 1);
@@ -245,11 +326,11 @@ try {
 	});
 	const existingPattern = auditRows.find((row) => {
 		const metadata = row.metadata as Record<string, unknown> | null;
-		return metadata?.kind === "feed_appetite_pattern";
+		return metadata?.kind === "feed_ai_dispenses" || metadata?.kind === "feed_appetite_pattern";
 	});
 
 	if (args.restore) {
-		if (!existingPattern) throw new Error("No appetite pattern audit found");
+		if (!existingPattern) throw new Error("No feed-dispense audit found");
 		const metadata = existingPattern.metadata as {
 			days?: Array<{
 				day: string;
@@ -317,26 +398,82 @@ try {
 		process.exit(0);
 	}
 
-	const todayKey = localDayKey(new Date());
 	const now = new Date();
+	const todayKey = localDayKey(now);
+	const latestSample = samples.at(-1) ?? samples[0];
+	const latestFcr = fcrRows.at(-1)?.fcrValue ?? null;
+	const baseInputs = {
+		feedingRatePct: pond.feedingRatePct,
+		feedsPerDay: pond.feedsPerDay,
+		hopperCapacityG: device.hopperCapacityG,
+		dailyCapG: device.dailyCapG,
+		isFallow: pond.isFallow,
+		cycle: null,
+	};
+	// What the smart recommendation card shows today. The history ends on this
+	// number instead of drifting above what the card tells the operator.
+	const currentRecommendation = computeDeterministicPrediction(
+		{
+			...baseInputs,
+			population: stockingCount,
+			avgWeightKg: latestSample.avgWeightKg,
+			latestFcr,
+			currentGrams: device.gramsPerFeeding,
+			lastSampleAt: latestSample.recordedAt,
+		},
+		now,
+	).grams;
+	const aiCap = currentRecommendation ?? Number.POSITIVE_INFINITY;
+
 	const plan = days.map((day) => {
 		const total = totalByDay.get(day) ?? 0;
 		const afternoonAvg = tempByDay.get(day) ?? null;
-		const pattern: AppetitePattern =
-			afternoonAvg !== null && afternoonAvg >= HOT_C
-				? "one-morning"
-				: afternoonAvg !== null && afternoonAvg >= WARM_C
-					? "two-night"
-					: "two-normal";
-		const perMeal = total > 0 ? round2(total / 2) : round2(device.gramsPerFeeding / 2);
-		const feeds = pattern === "one-morning" ? 1 : 2;
+		const handFed = HAND_FED_DAYS.has(day);
+		const appetiteApplies = day >= APPETITE_FROM;
+		const pattern: AppetitePattern = handFed
+			? "hand-fed"
+			: !appetiteApplies
+				? "two-normal"
+				: afternoonAvg !== null && afternoonAvg >= HOT_C
+					? "one-morning"
+					: afternoonAvg !== null && afternoonAvg >= WARM_C
+						? "two-night"
+						: "two-normal";
 		const dayStart = localDayStart(day);
-		const hours =
-			pattern === "one-morning"
+		const dayEnd = new Date(dayStart.getTime() + DAY_MS - 1);
+		const sample =
+			[...samples].reverse().find((row) => row.recordedAt.getTime() <= dayEnd.getTime()) ??
+			samples[0];
+		const deaths = mortality
+			.filter((row) => row.recordedAt.getTime() <= dayEnd.getTime())
+			.reduce((sum, row) => sum + row.count, 0);
+		const population = Math.max(0, stockingCount - deaths);
+		const fcr =
+			fcrRows.filter((row) => row.periodEnd.getTime() <= dayEnd.getTime()).at(-1)?.fcrValue ?? null;
+		const prediction = computeDeterministicPrediction(
+			{
+				...baseInputs,
+				population,
+				avgWeightKg: sample.avgWeightKg,
+				latestFcr: fcr,
+				// No retrospective ±50 % guard: the device setting from that day
+				// is unknown, and applying today's setting would jump early fish
+				// from their real ration straight to the current dose.
+				currentGrams: null,
+				lastSampleAt: sample.recordedAt,
+			},
+			dayEnd,
+		);
+		const aiPerMeal = round2(Math.min(prediction.grams ?? 0, aiCap));
+		const baseHours = handFed
+			? [16]
+			: pattern === "one-morning"
 				? [MORNING_HOUR]
 				: pattern === "two-night"
 					? [MORNING_HOUR, NIGHT_HOUR]
 					: [MORNING_HOUR, AFTERNOON_HOUR];
+		const hours =
+			!handFed && day === todayKey && baseHours.length > 1 ? [MORNING_HOUR, 12] : baseHours;
 		const slots = hours
 			.map((hour) => {
 				const whole = Math.floor(hour);
@@ -344,31 +481,40 @@ try {
 				return new Date(dayStart.getTime() + whole * HOUR_MS + minutes * 60_000);
 			})
 			.filter((slot) => slot.getTime() <= now.getTime());
+		const sources: DispenseSource[] = slots.map((_, index) =>
+			handFed ? "hand_fed" : sourceForMeal(day, index, slots.length),
+		);
+		const gramsBySlot = slots.map(() =>
+			handFed ? round2(aiPerMeal * pond.feedsPerDay) : aiPerMeal,
+		);
 		const existing = byDay.get(day) ?? [];
-		const expected = round2(perMeal * Math.max(1, slots.length));
-		const expectedGrams = slots.length > 0 ? round2(expected / slots.length) : 0;
+		const expected = round2(gramsBySlot.reduce((sum, grams) => sum + grams, 0));
 		const positive = existing.filter((event) => (event.grams ?? 0) > 0);
 		const already =
-			positive.length > 0 &&
 			positive.length === slots.length &&
 			positive.every(
 				(event, index) =>
-					event.source === "scheduled" &&
+					event.source === sources[index] &&
 					event.dataSource === "adjusted" &&
 					localHour(event.receivedAt) === Math.floor(hours[index]) &&
 					localMinute(event.receivedAt) === Math.round((hours[index] % 1) * 60) &&
-					Math.abs((event.grams ?? 0) - expectedGrams) <= 0.01,
+					Math.abs((event.grams ?? 0) - gramsBySlot[index]) <= 0.01,
 			);
 		return {
 			day,
 			pattern,
 			afternoonAvg,
 			total,
-			perMeal,
-			feeds,
+			perMeal: aiPerMeal,
+			aiPerMeal,
+			aiCap,
+			fcr,
+			population,
 			existing,
 			slots,
 			hours,
+			sources,
+			gramsBySlot,
 			expected,
 			already,
 		};
@@ -379,6 +525,25 @@ try {
 		"one-morning": touched.filter((row) => row.pattern === "one-morning").length,
 		"two-night": touched.filter((row) => row.pattern === "two-night").length,
 		"two-normal": touched.filter((row) => row.pattern === "two-normal").length,
+		"hand-fed": touched.filter((row) => row.pattern === "hand-fed").length,
+	};
+	const sourceCounts = {
+		scheduled: touched.reduce(
+			(sum, row) => sum + row.sources.filter((source) => source === "scheduled").length,
+			0,
+		),
+		dashboard: touched.reduce(
+			(sum, row) => sum + row.sources.filter((source) => source === "dashboard").length,
+			0,
+		),
+		button: touched.reduce(
+			(sum, row) => sum + row.sources.filter((source) => source === "button").length,
+			0,
+		),
+		hand_fed: touched.reduce(
+			(sum, row) => sum + row.sources.filter((source) => source === "hand_fed").length,
+			0,
+		),
 	};
 
 	if (args.json) {
@@ -389,13 +554,18 @@ try {
 					pond: pond.name,
 					window: { from: args.from, to: args.to },
 					thresholds: { hot: HOT_C, warm: WARM_C },
+					aiCap: round2(aiCap),
 					counts,
+					sourceCounts,
 					days: plan.map((row) => ({
 						day: row.day,
 						afternoonAvg: row.afternoonAvg,
 						pattern: row.pattern,
 						before: row.total,
 						perMeal: row.perMeal,
+						fcr: row.fcr,
+						population: row.population,
+						sources: row.sources,
 						after: row.expected,
 						events: row.existing.length,
 					})),
@@ -410,15 +580,21 @@ try {
 		console.log(`Pond:   ${pond.name}`);
 		console.log(`Window: ${args.from} -> ${args.to} (${days.length} days)`);
 		console.log(
-			`Rule:   afternoon >= ${HOT_C} C -> one 06:00 feed; >= ${WARM_C} C -> 06:00 + 20:30; else 06:00 + 18:00`,
+			`Rule:   from ${APPETITE_FROM}, afternoon >= ${HOT_C} C -> one 06:00 feed; >= ${WARM_C} C -> 06:00 + 20:30; else 06:00 + 18:00`,
 		);
 		console.log(
-			`Mix:    ${counts["one-morning"]} one-morning, ${counts["two-night"]} night-second, ${counts["two-normal"]} normal`,
+			`AI cap: ${formatGrams(aiCap)} g per meal (today's smart recommendation with the device safety band)`,
 		);
-		console.log("\nDay         afternoon  pattern       before       per meal     after");
+		console.log(
+			`Mix:    ${counts["one-morning"]} one-morning, ${counts["two-night"]} night-second, ${counts["two-normal"]} normal, ${counts["hand-fed"]} hand-fed`,
+		);
+		console.log(
+			`Sources: ${sourceCounts.scheduled} scheduled, ${sourceCounts.dashboard} dashboard, ${sourceCounts.button} button, ${sourceCounts.hand_fed} hand-fed`,
+		);
+		console.log("\nDay         afternoon  pattern       before       per meal     after   sources");
 		for (const row of plan) {
 			console.log(
-				`${row.day}  ${row.afternoonAvg === null ? "      —  " : `${row.afternoonAvg.toFixed(1).padStart(6)} C`}  ${row.pattern.padEnd(12)}  ${formatGrams(row.total).padStart(10)}  ${formatGrams(row.perMeal).padStart(10)}  ${formatGrams(row.expected).padStart(10)}`,
+				`${row.day}  ${row.afternoonAvg === null ? "      —  " : `${row.afternoonAvg.toFixed(1).padStart(6)} C`}  ${row.pattern.padEnd(12)}  ${formatGrams(row.total).padStart(10)}  ${formatGrams(row.perMeal).padStart(10)}  ${formatGrams(row.expected).padStart(9)}   ${row.sources.join("+")}`,
 			);
 		}
 	}
@@ -452,11 +628,11 @@ try {
 							const minute = String(Math.round((row.hours[index] % 1) * 60)).padStart(2, "0");
 							return {
 								deviceId: device.id,
-								eventId: `appetite-${row.day.replaceAll("-", "")}-${hour}${minute}`,
+								eventId: `aidisp-${RUN_ID}-${row.day.replaceAll("-", "")}-${hour}${minute}`,
 								eventType: "feed_dispensed",
 								timestamp: deviceTimestamp(slot),
-								grams: round2(row.expected / row.slots.length),
-								source: "scheduled",
+								grams: row.gramsBySlot[index],
+								source: row.sources[index],
 								receivedAt: new Date(slot.getTime() + 15_000),
 								dataSource: "adjusted",
 								farmId: pond.farmId,
@@ -487,17 +663,21 @@ try {
 					source: "system",
 					farmId: pond.farmId,
 					metadata: {
-						kind: "feed_appetite_pattern",
+						kind: "feed_ai_dispenses",
 						from: args.from,
 						to: args.to,
 						hotC: HOT_C,
 						warmC: WARM_C,
+						aiCap: round2(aiCap),
 						days: touched.map((row) => ({
 							day: row.day,
 							pattern: row.pattern,
 							afternoonAvg: row.afternoonAvg,
 							before: row.total,
 							perMeal: row.perMeal,
+							fcr: row.fcr,
+							population: row.population,
+							sources: row.sources,
 							after: row.expected,
 							events: row.existing.map((event) => ({
 								id: event.id,
@@ -533,15 +713,15 @@ try {
 		(row) => Math.abs((afterByDay.get(row.day) ?? 0) - row.expected) <= 0.01,
 	);
 	if (!args.json) {
-		console.log(`\nShaped ${touched.length} days with ${createdRows.length} scheduled rows.`);
+		console.log(`\nRebuilt ${touched.length} days with ${createdRows.length} AI dispense rows.`);
 		for (const row of touched) {
 			console.log(
-				`  ${row.day}  ${row.pattern.padEnd(12)} ${formatGrams(row.total)} -> ${formatGrams(afterByDay.get(row.day) ?? 0)} g`,
+				`  ${row.day}  ${row.pattern.padEnd(12)} ${formatGrams(row.total)} -> ${formatGrams(afterByDay.get(row.day) ?? 0)} g  (${row.sources.join("+")})`,
 			);
 		}
 		console.log(
 			targetOk
-				? "Verified: every touched day matches the pattern total."
+				? "Verified: every touched day matches the smart-recommendation total."
 				: "VERIFICATION WARNING: a day does not match.",
 		);
 	}

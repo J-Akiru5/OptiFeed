@@ -186,17 +186,6 @@ export function waterTempLocalDayStart(dayKey: string): Date {
 	return localDayStart(dayKey);
 }
 
-function listDays(from: Date, to: Date): string[] {
-	const days: string[] = [];
-	let cursor = localDayStart(localDayKey(from));
-	const end = localDayStart(localDayKey(to));
-	while (cursor.getTime() <= end.getTime()) {
-		days.push(localDayKey(cursor));
-		cursor = new Date(cursor.getTime() + DAY_MS);
-	}
-	return days;
-}
-
 interface Profile {
 	shape: number[];
 	amplitudeC: number;
@@ -562,11 +551,6 @@ export function planWaterTempBackfill(input: WaterTempBackfillInput): WaterTempB
 			lastAt: planned.at(-1)?.recordedAt ?? null,
 		},
 	};
-}
-
-/** Build the local-day list used by callers that need the same window. */
-export function waterTempBackfillDays(from: Date, to: Date): string[] {
-	return listDays(from, to);
 }
 
 /** Local day key and hour, exported for the CLI report. */

@@ -5,6 +5,11 @@ for the same fish. This runbook rewrites the days that were outside the
 tolerance band to the deterministic feeding baseline, so the History chart and
 the AI recommendation tell the same story.
 
+> **Superseded amounts:** the later `scripts/shape-feed-appetite.ts` run replaced
+> these daily totals with the FCR-adjusted smart recommendation and mixed
+> dispense sources. This page remains as the record of the first alignment
+> pass and its `--restore` path.
+
 ## Rule
 
 Per local day:

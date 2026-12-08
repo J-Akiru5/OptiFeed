@@ -25,6 +25,7 @@ import { FEED_EVENT_SOURCES, feedSourceKey } from "@/lib/feed-sources";
 import type { HistorySnapshotData } from "@/lib/offline/snapshots";
 import {
 	countBackfilledWaterTemp,
+	getFeedHistoryStart,
 	getFeedPerDayBySource,
 	getFeedTotals,
 	getHopperLevelSeries,
@@ -56,6 +57,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 	const params = await searchParams;
 	const hopperRange = parseHopperRange(first(params.hopper), DEFAULT_HISTORY_HOPPER_RANGE);
 	const waterRange = parseWaterTempRange(first(params.water), DEFAULT_HISTORY_WATER_TEMP_RANGE);
+	const feedAll = first(params.feed) === "all";
 	const pond = await getActivePond();
 
 	if (!pond) {
@@ -92,6 +94,15 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 	const now = new Date();
 	const waterTempStart = await getWaterTempStart(deviceIds);
 	const waterStartAt = waterRange === "all" ? waterTempStart : null;
+	const activeCycle = feedAll
+		? await prisma.cropCycle.findFirst({
+				where: { pondId: pond.id, status: "ACTIVE" },
+				select: { stockingDate: true },
+			})
+		: null;
+	const feedStart = feedAll
+		? (activeCycle?.stockingDate ?? (await getFeedHistoryStart(deviceIds)))
+		: null;
 
 	// Chart series are aggregated in PostgreSQL and scoped to the same device
 	// ids as the table, so the charts cannot show another pond's history.
@@ -104,13 +115,15 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 				page: 1,
 				pageSize,
 			}),
-			getFeedPerDayBySource(deviceIds),
+			getFeedPerDayBySource(deviceIds, feedStart ? { from: feedStart } : undefined),
 			getHopperLevelSeries(deviceIds, hopperRange),
 			getFeedTotals(deviceIds),
 			getWaterTempSeries(deviceIds, waterRange, now, waterStartAt),
 			countBackfilledWaterTemp(deviceIds, waterRange, now, waterStartAt),
 		]);
 	const events = initialPage.items;
+	const feedDays = feedChart.dayKeys.length;
+	const feedWindowDays = feedAll ? feedDays : FEED_CHART_DAYS;
 
 	// Feed figures (#236). Each card names its own window; none of them sum an
 	// arbitrary page of rows. `hand_fed` rows are daily totals, so they are never
@@ -301,11 +314,11 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 			</div>
 
 			<section
-				aria-label={t("sourceBreakdown", { days: FEED_CHART_DAYS })}
+				aria-label={t("sourceBreakdown", { days: feedWindowDays })}
 				className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-2xl border border-gray-100 bg-white px-4 py-3 text-sm dark:border-gray-700/50 dark:bg-gray-900"
 			>
 				<p className="text-xs font-black uppercase tracking-wider text-gray-500 dark:text-gray-400">
-					{t("sourceBreakdown", { days: FEED_CHART_DAYS })}
+					{t("sourceBreakdown", { days: feedWindowDays })}
 				</p>
 				{FEED_EVENT_SOURCES.map((src) => {
 					const count = feedChart.countsBySource[src] ?? 0;
@@ -321,22 +334,63 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 			<section
 				aria-label={t("charts.label")}
 				data-help="history-charts"
-				className="grid grid-cols-1 gap-6 xl:grid-cols-3"
+				className={`grid grid-cols-1 gap-6 ${feedAll ? "xl:grid-cols-2" : "xl:grid-cols-3"}`}
 			>
-				<LazyStackedBars
-					title={t("charts.feedTitle")}
-					summary={t("charts.feedSummary", {
-						days: FEED_CHART_DAYS,
-						total: formatChartNumber(feedChartTotal, "g"),
-					})}
-					labels={{
-						...chartLabels,
-						empty: t("charts.feedEmpty", { days: FEED_CHART_DAYS }),
-					}}
-					stack={feedChart.stack}
-					seriesLabels={sourceSeriesLabels}
-					unit="g"
-				/>
+				<div className={`flex min-w-0 flex-col gap-2 ${feedAll ? "xl:col-span-2" : ""}`}>
+					<nav
+						aria-label={t("charts.feedRangeLabel")}
+						className="flex flex-wrap items-center justify-end gap-1.5"
+					>
+						<Link
+							href={`/dashboard/history?feed=30d&hopper=${hopperRange}&water=${waterRange}`}
+							aria-current={feedAll ? undefined : "page"}
+							className={`inline-flex min-h-11 items-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
+								feedAll
+									? "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800"
+									: "bg-[#0A3D62] text-white shadow-sm"
+							}`}
+						>
+							{t("charts.range30")}
+						</Link>
+						<Link
+							href={`/dashboard/history?feed=all&hopper=${hopperRange}&water=${waterRange}`}
+							aria-current={feedAll ? "page" : undefined}
+							className={`inline-flex min-h-11 items-center rounded-xl px-3 text-xs font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
+								feedAll
+									? "bg-[#0A3D62] text-white shadow-sm"
+									: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800"
+							}`}
+						>
+							{t("charts.rangeAll")}
+						</Link>
+					</nav>
+					<LazyStackedBars
+						className="flex-1"
+						title={t("charts.feedTitle")}
+						titleHref={
+							feedAll
+								? undefined
+								: `/dashboard/history?feed=all&hopper=${hopperRange}&water=${waterRange}`
+						}
+						plotHref={
+							feedAll
+								? undefined
+								: `/dashboard/history?feed=all&hopper=${hopperRange}&water=${waterRange}`
+						}
+						summary={t("charts.feedSummary", {
+							days: feedWindowDays,
+							total: formatChartNumber(feedChartTotal, "g"),
+						})}
+						labels={{
+							...chartLabels,
+							empty: t("charts.feedEmpty", { days: feedWindowDays }),
+						}}
+						stack={feedChart.stack}
+						seriesLabels={sourceSeriesLabels}
+						unit="g"
+						height={feedAll ? 360 : undefined}
+					/>
+				</div>
 
 				<div id="hopper-level" className="flex min-w-0 flex-col gap-2 scroll-mt-24">
 					<nav

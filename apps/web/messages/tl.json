@@ -1968,6 +1968,8 @@
 				"hopperRangeLabel": "Panahon ng kasaysayan ng hopper",
 				"range7": "7 araw",
 				"range30": "30 araw",
+				"rangeAll": "Lahat ng oras",
+				"feedRangeLabel": "Panahon ng kasaysayan ng pagpapakain",
 				"hopperEmpty": "Walang reading ng hopper sa huling {days} araw.",
 				"waterTitle": "Temperatura ng tubig",
 				"waterSummary": "Average na temperatura ng tubig sa {range}: {points} reading, pinakabago {latest} °C.",

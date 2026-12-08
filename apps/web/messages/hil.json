@@ -1019,6 +1019,8 @@
 				"hopperRangeLabel": "Panahon sang kasaysayan sang hopper",
 				"range7": "7 ka adlaw",
 				"range30": "30 ka adlaw",
+				"rangeAll": "Tanang tion",
+				"feedRangeLabel": "Panahon sang kasaysayan sang pagpakaon",
 				"hopperEmpty": "Wala sang reading sang hopper sa nagligad nga {days} ka adlaw.",
 				"waterTitle": "Temperatura sang tubig",
 				"waterSummary": "Average nga temperatura sang tubig sa {range}: {points} ka reading, pinakabag-o {latest} °C.",

@@ -3,6 +3,7 @@ import {
 	type MultiSeriesPoint,
 	type SparseChartPoint,
 	type StackedSeries,
+	buildDayKeys,
 	buildMultiSeries,
 	buildStackedSeries,
 	interpolateSparseSeries,
@@ -13,6 +14,7 @@ import {
 	type WaterTempRange,
 	resolveDayWindow,
 	resolveWaterTempWindow,
+	startOfDayInTimeZone,
 } from "@/lib/chart-windows";
 import { PH_TZ } from "@/lib/constants";
 import {
@@ -92,9 +94,22 @@ export interface FeedPerDayBySource {
  */
 export async function getFeedPerDayBySource(
 	deviceIds: ReadonlyArray<string>,
-	now = new Date(),
+	options: { from?: Date | null } = {},
 ): Promise<FeedPerDayBySource> {
-	const { start, end, dayKeys } = resolveDayWindow(FEED_CHART_DAYS, now);
+	const now = new Date();
+	let start: Date;
+	let end: Date;
+	let dayKeys: string[];
+	if (options.from) {
+		start = startOfDayInTimeZone(options.from);
+		end = now;
+		dayKeys = buildDayKeys(start, end, PH_TZ);
+	} else {
+		const window = resolveDayWindow(FEED_CHART_DAYS, now);
+		start = window.start;
+		end = window.end;
+		dayKeys = window.dayKeys;
+	}
 	const empty: StackedSeries = { sources: [], rows: [], totalsBySource: {} };
 
 	if (deviceIds.length === 0) return { dayKeys, stack: empty, countsBySource: {} };
@@ -102,7 +117,7 @@ export async function getFeedPerDayBySource(
 	const rows = await prisma.$queryRaw<FeedBucketQueryRow[]>`
 		SELECT to_char(date_trunc('day', "receivedAt" AT TIME ZONE 'UTC' AT TIME ZONE ${PH_TZ}::text), 'YYYY-MM-DD') AS day,
 		       COALESCE(NULLIF("source", ''), 'unknown') AS source,
-		       COUNT(*)::int AS total,
+		       COUNT(*) FILTER (WHERE "grams" > 0)::int AS total,
 		       COALESCE(SUM("grams"), 0)::float8 AS grams
 		FROM "FeedEvent"
 		WHERE "eventType" = 'feed_dispensed'
@@ -113,23 +128,36 @@ export async function getFeedPerDayBySource(
 	`;
 
 	const stack = buildStackedSeries(
-		rows.map((row) => ({
-			label: row.day,
-			source: row.source,
-			count: row.total,
-			grams: row.grams,
-		})),
+		rows
+			.filter((row) => row.total > 0)
+			.map((row) => ({
+				label: row.day,
+				source: row.source,
+				count: row.total,
+				grams: row.grams,
+			})),
 		dayKeys,
 		{ value: "grams" },
 	);
 
 	const countsBySource: Record<string, number> = {};
 	for (const row of rows) {
+		if (row.total === 0) continue;
 		countsBySource[row.source] = (countsBySource[row.source] ?? 0) + row.total;
 	}
 
 	if (stack.sources.length === 0) return { dayKeys, stack: empty, countsBySource };
 	return { dayKeys, stack, countsBySource };
+}
+
+/** Earliest stored dispense, used to start the full feed history. */
+export async function getFeedHistoryStart(deviceIds: ReadonlyArray<string>): Promise<Date | null> {
+	if (deviceIds.length === 0) return null;
+	const row = await prisma.feedEvent.aggregate({
+		where: { deviceId: { in: [...deviceIds] }, eventType: "feed_dispensed" },
+		_min: { receivedAt: true },
+	});
+	return row._min.receivedAt ?? null;
 }
 
 /**

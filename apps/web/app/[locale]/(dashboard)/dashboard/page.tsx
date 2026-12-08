@@ -741,6 +741,8 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							className="ofd-chart-card min-w-0"
 							plotClassName="ofd-plot"
 							title={t("controlRoom.charts.feedTitle")}
+							titleHref="/dashboard/history?feed=all"
+							plotHref="/dashboard/history?feed=all"
 							summary={t("controlRoom.charts.feedSummary", {
 								total: formatChartNumber(feedChartTotal, "g"),
 							})}

@@ -106,6 +106,7 @@ vi.mock("@/lib/pond-charts", () => ({
 		{ label: "2026-10-27", value: 29.1 },
 	]),
 	getWaterTempStart: vi.fn(async () => new Date("2026-08-14T04:00:00.000Z")),
+	getFeedHistoryStart: vi.fn(async () => new Date("2026-08-14T04:00:00.000Z")),
 	countBackfilledWaterTemp: vi.fn(async () => 0),
 }));
 

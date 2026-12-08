@@ -1,6 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/i18n/routing", async () => {
+	const React = await import("react");
+	return {
+		Link: ({ href, children }: { href: string; children?: React.ReactNode }) =>
+			React.createElement("a", { href }, children),
+	};
+});
+
 /**
  * The shared line chart must accept a gap-aware series (issue #947/hopper
  * history): a day without a sensor reading is a blank in the accessible table,

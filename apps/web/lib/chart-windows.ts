@@ -27,10 +27,15 @@ export const DEFAULT_HOPPER_RANGE: HopperRange = 7;
  */
 export const DEFAULT_HISTORY_HOPPER_RANGE: HopperRange = 30;
 
-/** Water temperature on the dashboard: the last day or the last week. */
-export const WATER_TEMP_RANGES = ["24h", "7d"] as const;
+/**
+ * Water temperature on the dashboard: the last week by default (same as the
+ * hopper), with a day, month and full-history view. The history page opens on
+ * the full history so the first reading is always in view.
+ */
+export const WATER_TEMP_RANGES = ["24h", "7d", "30d", "all"] as const;
 export type WaterTempRange = (typeof WATER_TEMP_RANGES)[number];
-export const DEFAULT_WATER_TEMP_RANGE: WaterTempRange = "24h";
+export const DEFAULT_WATER_TEMP_RANGE: WaterTempRange = "7d";
+export const DEFAULT_HISTORY_WATER_TEMP_RANGE: WaterTempRange = "all";
 
 /** Accept only the two supported hopper windows; anything else uses `fallback`. */
 export function parseHopperRange(
@@ -43,9 +48,14 @@ export function parseHopperRange(
 		: fallback;
 }
 
-/** Accept only the two supported water windows; anything else is 24 hours. */
-export function parseWaterTempRange(value: string | null | undefined): WaterTempRange {
-	return value === "7d" ? "7d" : DEFAULT_WATER_TEMP_RANGE;
+/** Accept the supported water windows; anything else uses `fallback`. */
+export function parseWaterTempRange(
+	value: string | null | undefined,
+	fallback: WaterTempRange = DEFAULT_WATER_TEMP_RANGE,
+): WaterTempRange {
+	return (WATER_TEMP_RANGES as readonly string[]).includes(value ?? "")
+		? (value as WaterTempRange)
+		: fallback;
 }
 
 /** Offset of `timeZone` at `date`, in milliseconds (wall clock − UTC). */
@@ -132,8 +142,9 @@ export interface WaterTempWindow {
 }
 
 /**
- * The water-temperature window. 24 h gives 24 hourly buckets so a handful of
- * readings still draws a trend; a week is bucketed per day.
+ * The water-temperature window. 24 h gives 24 hourly buckets; a week, a month
+ * or the full history is bucketed per day. `all` starts at `startAt` (the
+ * earliest stored reading or the cycle start) and falls back to 365 days.
  *
  * `startAt` is the active cycle's stocking date. When it falls inside the
  * requested window, the axis starts there instead of showing hours before the
@@ -151,8 +162,13 @@ export function resolveWaterTempWindow(
 	if (range === "24h") {
 		start = new Date(startOfHourInTimeZone(end).getTime() - 23 * HOUR_MS);
 		bucket = "hour";
+	} else if (range === "all") {
+		start = startAt
+			? startOfDayInTimeZone(startAt)
+			: new Date(startOfDayInTimeZone(now).getTime() - 365 * DAY_MS);
+		bucket = "day";
 	} else {
-		const window = resolveDayWindow(7, now);
+		const window = resolveDayWindow(range === "30d" ? 30 : 7, now);
 		start = window.start;
 		end = window.end;
 		bucket = "day";

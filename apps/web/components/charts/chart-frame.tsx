@@ -1,5 +1,6 @@
 import { ChartSkeleton } from "@/components/charts/chart-skeleton";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 /** Column/heading copy a chart needs from the message catalogue. */
@@ -16,6 +17,10 @@ export interface ChartLabels {
 export interface ChartProps {
 	/** Visible card title. */
 	title: string;
+	/** Optional link for the title, e.g. the full-history view. */
+	titleHref?: string;
+	/** Optional link for the plot itself, e.g. the full-history view. */
+	plotHref?: string;
 	/** Optional second line under the title. */
 	description?: string;
 	/** Localized text alternative, used as the chart's accessible name. */
@@ -53,6 +58,8 @@ export type ChartHeight = number | `${number}%`;
  */
 export function ChartFrame({
 	title,
+	titleHref,
+	plotHref,
 	description,
 	summary,
 	emptyLabel,
@@ -67,6 +74,8 @@ export function ChartFrame({
 	error = null,
 }: {
 	title: string;
+	titleHref?: string;
+	plotHref?: string;
 	description?: string;
 	summary: string;
 	emptyLabel: string;
@@ -84,12 +93,22 @@ export function ChartFrame({
 		"flex min-w-0 flex-col rounded-2xl border border-gray-200 bg-white p-5 shadow-sm max-xl:rounded-none max-xl:border-0 max-xl:bg-transparent max-xl:p-0 max-xl:shadow-none max-xl:border-b max-xl:border-[#E6ECE9] max-xl:pb-4 max-xl:last:border-b-0 dark:border-gray-700 dark:bg-gray-900 dark:max-xl:border-gray-800",
 		className,
 	);
+	const titleNode = titleHref ? (
+		<Link
+			href={titleHref}
+			className="underline-offset-2 hover:underline focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]"
+		>
+			{title}
+		</Link>
+	) : (
+		title
+	);
 
 	if (isLoading) {
 		return (
 			<figure className={figureClass}>
 				<figcaption className="text-sm font-black text-[#0A3D62] dark:text-gray-100">
-					{title}
+					{titleNode}
 					{description ? (
 						<p className="mt-0.5 text-xs font-medium text-[#3D5568] dark:text-gray-400">
 							{description}
@@ -105,7 +124,7 @@ export function ChartFrame({
 		return (
 			<figure className={figureClass}>
 				<figcaption className="text-sm font-black text-[#0A3D62] dark:text-gray-100">
-					{title}
+					{titleNode}
 					{description ? (
 						<p className="mt-0.5 text-xs font-medium text-[#3D5568] dark:text-gray-400">
 							{description}
@@ -130,7 +149,7 @@ export function ChartFrame({
 			className={figureClass}
 		>
 			<figcaption className="text-sm font-black text-[#0A3D62] dark:text-gray-100">
-				{title}
+				{titleNode}
 				{description ? (
 					<p className="mt-0.5 text-xs font-medium text-[#3D5568] dark:text-gray-400">
 						{description}
@@ -144,9 +163,25 @@ export function ChartFrame({
 				</output>
 			) : (
 				<>
-					<div role="img" aria-label={summary} className={cn("mt-4 w-full flex-1", plotClassName)}>
-						{children}
-					</div>
+					{plotHref ? (
+						<Link
+							href={plotHref}
+							aria-label={summary}
+							className="mt-4 flex w-full flex-1 cursor-pointer rounded-xl focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]"
+						>
+							<div role="img" aria-label={summary} className={cn("w-full flex-1", plotClassName)}>
+								{children}
+							</div>
+						</Link>
+					) : (
+						<div
+							role="img"
+							aria-label={summary}
+							className={cn("mt-4 w-full flex-1", plotClassName)}
+						>
+							{children}
+						</div>
+					)}
 					{aux}
 					<div className="sr-only">{table}</div>
 				</>

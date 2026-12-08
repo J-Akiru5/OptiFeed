@@ -63,6 +63,7 @@ import { getDeviceHealthSafe } from "@/lib/device-health";
 import { HEALTHY_VIEW, deviceHealthNeedsAction } from "@/lib/device-health-model";
 import { toHopperSnapshot } from "@/lib/device-hopper";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
+import { dailyTotalFeedG, formatFeedGramsGrouped } from "@/lib/feed-calc";
 import { formatFeedAmountLabel } from "@/lib/feed-figures";
 import { feedSourceKey } from "@/lib/feed-sources";
 import { IN_FLIGHT_FEED_STATUSES } from "@/lib/feed/commands";
@@ -388,6 +389,20 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 	// the strip never claims a dose the device is not actually set to dispense.
 	const nextFeedingVolumeG = energyDevice?.gramsPerFeeding ?? null;
 
+	// #992: pair the saved dose with the total the schedule will dispense in a
+	// day. Both come from the device's own dose, never from the advisor's
+	// recommendation, so the two figures always agree.
+	const dailyFeedTotalG = dailyTotalFeedG(nextFeedingVolumeG, feedsPerDay);
+	const volumeDetail = pond.isFallow || nextFeedingVolumeG === null ? null : t("feedVolumeDetail");
+	const dailyTotalValue =
+		pond.isFallow || dailyFeedTotalG === null
+			? "—"
+			: t("dailyTotalValue", { grams: formatFeedGramsGrouped(dailyFeedTotalG) });
+	const dailyTotalDetail =
+		pond.isFallow || dailyFeedTotalG === null
+			? null
+			: t("dailyTotalDetail", { count: feedsPerDay });
+
 	// Calculate days until next physical weighing (assuming every 14 days)
 	const daysSinceSample = latestBiomass
 		? Math.floor((now.getTime() - latestBiomass.recordedAt.getTime()) / (1000 * 60 * 60 * 24))
@@ -687,6 +702,10 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 								? `${nextFeedingVolumeG.toFixed(1)} g`
 								: "—"
 					}
+					volumeDetail={volumeDetail}
+					dailyTotalLabel={t("dailyTotalLabel")}
+					dailyTotalValue={dailyTotalValue}
+					dailyTotalDetail={dailyTotalDetail}
 					rateLabel={t("feedRateLabel")}
 					rateValue={`${feedingRatePct}${t("feedRateSuffix")}`}
 					basedOn={
@@ -810,9 +829,11 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 				</div>
 
 				<ControlRoomRail label={t("controlRoom.railLabel")}>
-					{/* #918: the welcome header is always the first block in the
+					{/* #918/#990: the welcome header is always the first block in the
 					    right rail, so the greeting is the first thing a farmer
-					    reads. `xl:order-none` keeps the rail in DOM order. */}
+					    reads, and Feed Now follows directly under it. The rest of
+					    the rail runs from the live readings to the alerts last.
+					    `xl:order-none` keeps the rail in DOM order. */}
 					<div className={cn(CONTROL_ROOM_ORDER.header, CONTROL_ROOM_MOBILE_BAND)}>
 						<DashboardPageHeader
 							title={
@@ -841,57 +862,6 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 								/>
 							)}
 						</DashboardPageHeader>
-					</div>
-
-					{/* #892/#918: the actionable alerts are a dedicated section in
-					    the right pane, each one a real link to its remedy. It sits
-					    second, directly under the welcome header. The left sidebar
-					    keeps only the hopper reading and the ESP32 connection
-					    state. Below `xl` the rail is `display: contents`, so the
-					    same section stacks at its mobile order. */}
-					<div
-						data-testid="dashboard-alerts"
-						className={cn(CONTROL_ROOM_ORDER.alerts, CONTROL_ROOM_MOBILE_BAND)}
-					>
-						<ControlPanel title={t("controlRoom.alertsPanel")} icon={AlertTriangle}>
-							{energyDevice && healthNeedsAction ? (
-								// The desktop copy of the health notice lives here; the
-								// page-level card above covers everything below `xl`, so
-								// the two never show at the same time.
-								<div className="mb-3 hidden xl:block">
-									{hardwareHref ? (
-										<Link
-											href={hardwareHref}
-											className="block rounded-2xl focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]"
-										>
-											<HealthNotice health={deviceHealth} tone="themed" />
-											<span className="inline-flex min-h-8 items-center gap-1 text-[11px] font-black text-[#C2410C] dark:text-[#ff8a5c]">
-												{t("controlRoom.alerts.openHardware")}{" "}
-												<ArrowRight aria-hidden="true" className="h-3 w-3" />
-											</span>
-										</Link>
-									) : (
-										<HealthNotice health={deviceHealth} tone="themed" />
-									)}
-								</div>
-							) : null}
-							<AlertsPanel
-								items={alerts}
-								emptyTitle={t("controlRoom.alerts.emptyTitle")}
-								emptyDescription={t("controlRoom.alerts.emptyDetail")}
-							/>
-						</ControlPanel>
-					</div>
-
-					<div className={cn(CONTROL_ROOM_ORDER.pond, CONTROL_ROOM_MOBILE_BAND)}>
-						<ControlPanel title={t("controlRoom.pondPanel")} icon={Wheat}>
-							<PondSummary
-								name={pond.name}
-								meta={pondMeta}
-								href="/dashboard/settings/pond"
-								linkLabel={t("controlRoom.pondLink")}
-							/>
-						</ControlPanel>
 					</div>
 
 					<div
@@ -955,6 +925,17 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							}
 						</div>
 					)}
+
+					<div className={cn(CONTROL_ROOM_ORDER.pond, CONTROL_ROOM_MOBILE_BAND)}>
+						<ControlPanel title={t("controlRoom.pondPanel")} icon={Wheat}>
+							<PondSummary
+								name={pond.name}
+								meta={pondMeta}
+								href="/dashboard/settings/pond"
+								linkLabel={t("controlRoom.pondLink")}
+							/>
+						</ControlPanel>
+					</div>
 
 					{!pond.isFallow && energyDevice && (
 						<div className={cn(CONTROL_ROOM_ORDER.advisorSummary, "hidden xl:block")}>
@@ -1189,6 +1170,45 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							<TimeCalibrationForm deviceId={energyDevice.id} canWrite={writeAccess} />
 						</div>
 					)}
+					{/* #990: the actionable alerts are the last section in the rail,
+					    so the greeting, the quick feed and the live readings come first.
+					    Each one is a real link to its remedy. The left sidebar keeps
+					    only the hopper reading and the ESP32 connection state. Below
+					    `xl` the rail is `display: contents`, so the same section
+					    stacks at its mobile order. */}
+					<div
+						data-testid="dashboard-alerts"
+						className={cn(CONTROL_ROOM_ORDER.alerts, CONTROL_ROOM_MOBILE_BAND)}
+					>
+						<ControlPanel title={t("controlRoom.alertsPanel")} icon={AlertTriangle}>
+							{energyDevice && healthNeedsAction ? (
+								// The desktop copy of the health notice lives here; the
+								// page-level card above covers everything below `xl`, so
+								// the two never show at the same time.
+								<div className="mb-3 hidden xl:block">
+									{hardwareHref ? (
+										<Link
+											href={hardwareHref}
+											className="block rounded-2xl focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]"
+										>
+											<HealthNotice health={deviceHealth} tone="themed" />
+											<span className="inline-flex min-h-8 items-center gap-1 text-[11px] font-black text-[#C2410C] dark:text-[#ff8a5c]">
+												{t("controlRoom.alerts.openHardware")}{" "}
+												<ArrowRight aria-hidden="true" className="h-3 w-3" />
+											</span>
+										</Link>
+									) : (
+										<HealthNotice health={deviceHealth} tone="themed" />
+									)}
+								</div>
+							) : null}
+							<AlertsPanel
+								items={alerts}
+								emptyTitle={t("controlRoom.alerts.emptyTitle")}
+								emptyDescription={t("controlRoom.alerts.emptyDetail")}
+							/>
+						</ControlPanel>
+					</div>
 				</ControlRoomRail>
 			</ControlRoomLayout>
 		</>

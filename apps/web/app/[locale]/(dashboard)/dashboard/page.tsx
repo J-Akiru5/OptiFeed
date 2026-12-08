@@ -456,6 +456,10 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 	);
 	const hopperLatest =
 		[...hopperPoints].reverse().find((point) => point.value !== null)?.value ?? null;
+	const hopperRealReadings = hopperPoints.filter(
+		(point) => point.value !== null && !point.estimated,
+	).length;
+	const hopperEstimated = hopperPoints.filter((point) => point.estimated).length;
 
 	function formatOfflineDuration(lastSeenAt: Date | null): string {
 		if (!lastSeenAt) return t("durationNotConnected");
@@ -749,15 +753,22 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							plotClassName="ofd-plot"
 							title={t("controlRoom.charts.hopperTitle")}
 							summary={t("controlRoom.charts.hopperSummary", {
+								points: hopperRealReadings,
 								latest: hopperLatest ?? "—",
 							})}
+							description={
+								hopperEstimated > 0
+									? t("controlRoom.charts.hopperEstimatedNote", {
+											count: hopperEstimated,
+										})
+									: undefined
+							}
 							labels={{ ...chartLabels, empty: t("controlRoom.charts.hopperEmpty") }}
 							points={hopperPoints}
 							unit="%"
 							decimals={0}
 							height="100%"
 							showDots
-							bridgeGaps
 							markLatest
 						/>
 						<div className="flex min-h-0 min-w-0 flex-col">

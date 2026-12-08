@@ -5,7 +5,6 @@ import {
 	type StackedSeries,
 	buildMultiSeries,
 	buildStackedSeries,
-	fillSparseDailySeries,
 	fillSparseSeries,
 } from "@/components/charts/chart-data";
 import {
@@ -197,12 +196,19 @@ export async function getFeedTotals(
 }
 
 /**
+ * A one-off missing day is filled; a week-long outage is not. The reader sees
+ * the difference through the `estimated` flag and the chart note.
+ */
+const HOPPER_MAX_INTERPOLATED_GAP_DAYS = 7;
+
+/**
  * Average hopper level per local day for the selected window.
  *
  * The feeder logs a reading at most every 30 minutes, so the daily average is
  * the honest trend; hours without a reading are absent rather than 0 %. Every
- * day in the window is returned, with `null` on days the device reported
- * nothing, so the chart shows the gaps instead of joining across them.
+ * day in the window is returned. A gap of up to seven days between two real
+ * readings is interpolated and marked `estimated`; a longer outage stays
+ * `null`, so the chart does not invent a week of telemetry.
  */
 export async function getHopperLevelSeries(
 	deviceIds: ReadonlyArray<string>,
@@ -222,10 +228,34 @@ export async function getHopperLevelSeries(
 		ORDER BY 1
 	`;
 
-	const readings = rows
-		.filter((row) => Number.isFinite(row.value))
-		.map((row) => ({ label: row.bucket, value: round1(row.value) }));
-	return fillSparseDailySeries(readings, dayKeys);
+	const byDay = new Map<string, number>();
+	for (const row of rows) {
+		if (Number.isFinite(row.value)) byDay.set(row.bucket, round1(row.value));
+	}
+
+	return dayKeys.map((label, index) => {
+		const value = byDay.get(label);
+		if (value !== undefined) return { label, value };
+
+		let previous = index - 1;
+		while (previous >= 0 && !byDay.has(dayKeys[previous])) previous -= 1;
+		let next = index + 1;
+		while (next < dayKeys.length && !byDay.has(dayKeys[next])) next += 1;
+
+		if (previous < 0 || next >= dayKeys.length) return { label, value: null };
+		if (next - previous > HOPPER_MAX_INTERPOLATED_GAP_DAYS) return { label, value: null };
+
+		const before = byDay.get(dayKeys[previous]);
+		const after = byDay.get(dayKeys[next]);
+		if (before === undefined || after === undefined) return { label, value: null };
+
+		const ratio = (index - previous) / (next - previous);
+		return {
+			label,
+			value: round1(before + (after - before) * ratio),
+			estimated: true,
+		};
+	});
 }
 
 /**

@@ -20,6 +20,8 @@ export interface ChartPoint {
 export interface SparseChartPoint {
 	label: string;
 	value: number | null;
+	/** True when the value was interpolated between real readings. */
+	estimated?: boolean;
 }
 
 export interface ChartDelta {

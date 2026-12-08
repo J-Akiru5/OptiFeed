@@ -789,7 +789,8 @@
 					"feedTitle": "Pagpakaon kada adlaw",
 					"feedSummary": "Mga gramo nga na-rekord kada adlaw sa nagligad nga 30 ka adlaw, {total} tanan. Ang hand-fed nga mga rekord adlaw-adlaw nga total.",
 					"hopperTitle": "Lebel sang hopper",
-					"hopperSummary": "Average nga lebel sang hopper kada adlaw sa nagligad nga 7 ka adlaw, pinakabag-o {latest}.",
+					"hopperSummary": "Average nga lebel sang hopper kada adlaw sa nagligad nga 7 ka adlaw: {points} ka adlaw-adlaw nga reading, pinakabag-o {latest}%.",
+					"hopperEstimatedNote": "{count} ka adlaw-adlaw nga value sa sini nga window ang gin-interpolate halin sa mga reading.",
 					"hopperEmpty": "Wala pa sang reading sang hopper."
 				},
 				"connection": {
@@ -1013,6 +1014,7 @@
 				"feedEmpty": "Wala sang feed nga gin-dispense sa nagligad nga {days} ka adlaw.",
 				"hopperTitle": "Lebel sang hopper",
 				"hopperSummary": "Average nga lebel sang hopper sa nagligad nga {days} ka adlaw: {points} ka adlaw-adlaw nga reading, pinakabag-o {latest}%.",
+				"hopperEstimatedNote": "{count} ka adlaw-adlaw nga value sa sini nga window ang gin-interpolate halin sa mga reading.",
 				"hopperRangeLabel": "Panahon sang kasaysayan sang hopper",
 				"range7": "7 ka adlaw",
 				"range30": "30 ka adlaw",

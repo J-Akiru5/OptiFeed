@@ -789,7 +789,8 @@
 					"feedTitle": "Feed per day",
 					"feedSummary": "Grams recorded per day over the last 30 days, {total} in total. Hand-fed rows are daily totals.",
 					"hopperTitle": "Hopper level",
-					"hopperSummary": "Average hopper level per day over the last 7 days, latest {latest}.",
+					"hopperSummary": "Average hopper level per day over the last 7 days: {points} daily readings, latest {latest}%.",
+					"hopperEstimatedNote": "{count} daily values in this window are interpolated between readings.",
 					"hopperEmpty": "No hopper readings yet."
 				},
 				"connection": {
@@ -1013,6 +1014,7 @@
 				"feedEmpty": "No feed has been dispensed in the last {days} days.",
 				"hopperTitle": "Hopper level",
 				"hopperSummary": "Average hopper level over the last {days} days: {points} daily readings, latest {latest}%.",
+				"hopperEstimatedNote": "{count} daily values in this window are interpolated between readings.",
 				"hopperRangeLabel": "Hopper history period",
 				"range7": "7 days",
 				"range30": "30 days",

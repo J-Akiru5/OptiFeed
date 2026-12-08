@@ -6,7 +6,11 @@ const { db } = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ default: db }));
 
-import { countBackfilledWaterTemp, getWaterTempSeries } from "@/lib/pond-charts";
+import {
+	countBackfilledWaterTemp,
+	getHopperLevelSeries,
+	getWaterTempSeries,
+} from "@/lib/pond-charts";
 
 /**
  * #951: the water-temperature chart must keep a continuous axis and start at
@@ -53,6 +57,43 @@ describe("getWaterTempSeries", () => {
 		expect(points).toHaveLength(7);
 		expect(points[0].label).toBe("2026-10-21");
 		expect(points.find((point) => point.label === "2026-10-26")?.value).toBe(30.2);
+	});
+});
+
+describe("getHopperLevelSeries", () => {
+	it("interpolates a short gap and flags it as estimated", async () => {
+		db.$queryRaw.mockResolvedValue([
+			{ bucket: "2026-10-21", value: 80 },
+			{ bucket: "2026-10-23", value: 78 },
+		]);
+
+		const points = await getHopperLevelSeries(["device-1"], 7, NOW);
+
+		expect(points.find((point) => point.label === "2026-10-22")).toMatchObject({
+			value: 79,
+			estimated: true,
+		});
+		expect(points.find((point) => point.label === "2026-10-21")).toMatchObject({
+			value: 80,
+		});
+		expect(points.find((point) => point.label === "2026-10-21")?.estimated).toBeUndefined();
+		// There is no later anchor, so the remaining days stay blank.
+		expect(points.find((point) => point.label === "2026-10-24")).toMatchObject({
+			value: null,
+		});
+	});
+
+	it("does not bridge an outage longer than a week", async () => {
+		db.$queryRaw.mockResolvedValue([
+			{ bucket: "2026-09-28", value: 80 },
+			{ bucket: "2026-10-08", value: 70 },
+		]);
+
+		const points = await getHopperLevelSeries(["device-1"], 30, NOW);
+
+		expect(points.find((point) => point.label === "2026-10-01")).toMatchObject({
+			value: null,
+		});
 	});
 });
 

@@ -137,7 +137,10 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 	);
 	// The series keeps every day in the window; gaps are null rather than 0 %.
 	// Count only the days that actually reported and take the newest reading.
-	const hopperReadings = hopperPoints.filter((point) => point.value !== null).length;
+	const hopperRealReadings = hopperPoints.filter(
+		(point) => point.value !== null && !point.estimated,
+	).length;
+	const hopperEstimated = hopperPoints.filter((point) => point.estimated).length;
 	const hopperLatest =
 		[...hopperPoints].reverse().find((point) => point.value !== null)?.value ?? null;
 	const waterReadings = waterPoints.filter((point) => point.value !== null).length;
@@ -354,9 +357,14 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 						title={t("charts.hopperTitle")}
 						summary={t("charts.hopperSummary", {
 							days: hopperRange,
-							points: hopperReadings,
+							points: hopperRealReadings,
 							latest: hopperLatest ?? "—",
 						})}
+						description={
+							hopperEstimated > 0
+								? t("charts.hopperEstimatedNote", { count: hopperEstimated })
+								: undefined
+						}
 						labels={{
 							...chartLabels,
 							empty: t("charts.hopperEmpty", { days: hopperRange }),
@@ -366,7 +374,6 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
 						decimals={1}
 						height={260}
 						showDots
-						bridgeGaps
 						markLatest
 					/>
 				</div>

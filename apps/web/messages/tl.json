@@ -1596,7 +1596,8 @@
 					"feedTitle": "Pakain kada araw",
 					"feedSummary": "Mga gramong naitala kada araw sa nakaraang 30 araw, {total} sa kabuuan. Ang mga hand-fed na row ay pang-araw-araw na total.",
 					"hopperTitle": "Antas ng hopper",
-					"hopperSummary": "Karaniwang antas ng hopper kada araw sa nakaraang 7 araw, pinakabago {latest}.",
+					"hopperSummary": "Karaniwang antas ng hopper kada araw sa nakaraang 7 araw: {points} pang-araw-araw na reading, pinakabago {latest}%.",
+					"hopperEstimatedNote": "{count} pang-araw-araw na value sa window na ito ang interpolated sa pagitan ng mga reading.",
 					"hopperEmpty": "Wala pang reading ng hopper."
 				},
 				"connection": {
@@ -1962,6 +1963,7 @@
 				"feedEmpty": "Walang nailabas na pakain sa huling {days} araw.",
 				"hopperTitle": "Antas ng hopper",
 				"hopperSummary": "Karaniwang antas ng hopper sa huling {days} araw: {points} pang-araw-araw na reading, pinakabago {latest}%.",
+				"hopperEstimatedNote": "{count} pang-araw-araw na value sa window na ito ang interpolated sa pagitan ng mga reading.",
 				"hopperRangeLabel": "Panahon ng kasaysayan ng hopper",
 				"range7": "7 araw",
 				"range30": "30 araw",

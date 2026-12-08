@@ -38,16 +38,10 @@ export interface LineTrendProps extends ChartProps {
 	/** Show a dot for every reading, not only the latest/hovered one. */
 	showDots?: boolean;
 	/**
-	 * Join across null buckets. Water temperature changes slowly enough that a
-	 * missing hour can be connected; hopper level keeps the solid line broken.
+	 * Join across null buckets. The line stays continuous; the summary and the
+	 * hidden table still report how many actual readings are in the window.
 	 */
 	connectGaps?: boolean;
-	/**
-	 * Draw a dashed bridge across gaps instead of a solid one. The solid line
-	 * still only joins adjacent readings, so a missing day stays visibly
-	 * inferred while the dots remain connected.
-	 */
-	bridgeGaps?: boolean;
 	/**
 	 * Optional Y domain. Temperature should sit on its own 24-32 C axis, not a
 	 * 0-based one that flattens the trend; percentages keep the default.
@@ -76,7 +70,6 @@ export function LineTrend({
 	temporal = false,
 	showDots = false,
 	connectGaps = false,
-	bridgeGaps = false,
 	yDomain,
 	markLatest = false,
 	className,
@@ -160,22 +153,6 @@ export function LineTrend({
 							title,
 						]}
 					/>
-					{bridgeGaps && !connectGaps && valueCount > 1 ? (
-						<Line
-							type="monotone"
-							dataKey="value"
-							name={title}
-							stroke={stroke}
-							strokeWidth={2.5}
-							dot={false}
-							activeDot={false}
-							legendType="none"
-							tooltipType="none"
-							strokeDasharray="4 4"
-							isAnimationActive={false}
-							connectNulls
-						/>
-					) : null}
 					<Line
 						type="monotone"
 						dataKey="value"

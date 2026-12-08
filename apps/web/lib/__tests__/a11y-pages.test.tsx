@@ -89,6 +89,7 @@ vi.mock("@/lib/actions/settings", () => ({
 	updatePondSettings: vi.fn(),
 	updateDeviceDailyCap: vi.fn(),
 	updateDeviceButtonFeed: vi.fn(),
+	updateDeviceSensorPolicy: vi.fn(),
 }));
 vi.mock("@/lib/actions/energy", () => ({
 	requestFeed: vi.fn(),

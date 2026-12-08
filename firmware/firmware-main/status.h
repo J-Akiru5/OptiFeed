@@ -30,6 +30,7 @@ enum class Fault : uint8_t {
   RTC,             // DS3231 not found at boot or not answering on I2C
   RELAY_OVERRUN,   // a dose ran past its expected end + grace (timing trip)
   SAFE_MODE,       // repeated abnormal resets locked the relay off
+  TEMP_SENSOR,     // DS18B20 absent or not answering (bit 5 = 32)
   COUNT,
 };
 
@@ -39,6 +40,7 @@ inline const char *faultName(Fault fault) {
     case Fault::RTC: return "rtc";
     case Fault::RELAY_OVERRUN: return "relay_overrun";
     case Fault::SAFE_MODE: return "safe_mode";
+    case Fault::TEMP_SENSOR: return "temp_sensor";
     default: return "none";
   }
 }

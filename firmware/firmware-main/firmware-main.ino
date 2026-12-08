@@ -3665,7 +3665,14 @@ void raiseFaultEvent(fw::Fault fault) {
 
 void recordHopperEcho(bool echoSeen) {
   lastHopperEchoCheckMs = millis();
-  recordFault(fw::Fault::HOPPER_SENSOR, hopperSensorHealth.update(echoSeen));
+  // The debounced sensor state keeps running while the sensor is "not
+  // expected", so re-enabling it starts from the current readings instead of a
+  // stale count. An expected-but-missing sensor is the fault; an intentionally
+  // unplugged one reports false, which clears the *present* bit only - a
+  // latched bit still needs the operator's acknowledgement (GPIO 17 tap).
+  const bool sensorOk = !hopperSensorHealth.update(echoSeen);
+  recordFault(fw::Fault::HOPPER_SENSOR,
+              fw::sensorFaultExpected(deviceConfig.hopperExpected >= 0.5f, sensorOk));
 }
 
 // One HC-SR04 ping, used only when no heartbeat has read the hopper recently
@@ -4987,6 +4994,10 @@ void sendTelemetry() {
   diag["faults_latched"] = faultManager.latchedMask();
   diag["faults_present"] = faultManager.presentMask();
   diag["last_fault"] = fw::faultName(faultManager.lastFault());
+  // Expected-sensor policy: false means the operator marked the probe/sensor
+  // as intentionally unplugged, so a missing reading is not a fault.
+  diag["water_temp_expected"] = deviceConfig.waterTempExpected >= 0.5f;
+  diag["hopper_expected"] = deviceConfig.hopperExpected >= 0.5f;
   diag["uptime_s"] = (millis() - bootTime) / 1000UL;
   diag["min_dispense_gap_s"] = (unsigned long)deviceConfig.minDispenseGapS;
   diag["max_dispenses_per_hour"] = (unsigned)deviceConfig.maxDispensesPerHour;
@@ -5016,13 +5027,21 @@ void sendTelemetry() {
   // anything outside 0..50 C. "Unknown" is an omitted value plus ok=false.
   tempSensor.requestTemperatures();
   const float rawTempC = tempSensor.getTempCByIndex(0);
-  if (fw::temperaturePlausible(rawTempC)) {
+  const bool waterTempOk = fw::temperaturePlausible(rawTempC);
+  if (waterTempOk) {
     doc["water_temp_c"] = rawTempC + deviceConfig.tempOffsetC;
     doc["water_temp_ok"] = true;
   } else {
     doc["water_temp_ok"] = false;
-    sensorInvalidCount++;
+    // An intentionally unplugged probe is not a sensor failure, so it does not
+    // grow the invalid-read counter (which stays a count of real failures).
+    if (deviceConfig.waterTempExpected >= 0.5f) sensorInvalidCount++;
   }
+  // A missing probe is its own FAULT bit unless the dashboard marked it as
+  // intentionally unplugged. Reporting false clears the present bit; a latched
+  // fault still needs the operator's acknowledgement.
+  recordFault(fw::Fault::TEMP_SENSOR,
+              fw::sensorFaultExpected(deviceConfig.waterTempExpected >= 0.5f, waterTempOk));
 
   // Device health metrics
   doc["free_heap"] = ESP.getFreeHeap();

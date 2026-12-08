@@ -76,6 +76,9 @@ static const int kConfigContractVersion = 1;
   X(hopperFullCm, "hopper_full_cm", 0.1f, 200.0f, false, 5.0f)                       \
   X(hopperEmptyCm, "hopper_empty_cm", 0.1f, 500.0f, false, 30.0f)                    \
   X(hopperLowPct, "hopper_low_pct", 1.0f, 90.0f, false, 20.0f)                       \
+  /* Expected-sensor policy (class B, per device): 0 = intentionally unplugged */    \
+  X(waterTempExpected, "water_temp_expected", 0.0f, 1.0f, true, 1.0f)               \
+  X(hopperExpected, "hopper_expected", 0.0f, 1.0f, true, 1.0f)                       \
   X(hopperRefillMarginPct, "hopper_refill_margin_pct", 0.0f, 50.0f, false, 10.0f)    \
   /* Hopper filter tuning (class B, guards the reading against field noise) */       \
   X(hopperRejectBelowCm, "hopper_reject_below_cm", 0.0f, 50.0f, false, 2.0f)         \

@@ -47,10 +47,11 @@ export function summarizeBatches(rows: BatchLogRow[]): BatchSummary[] {
 
 	const summaries = [...byLabel.values()];
 	for (const summary of summaries) {
-		summary.totalWeightKg = Math.round(summary.totalWeightKg * 1000) / 1000;
+		const rawTotalWeightKg = summary.totalWeightKg;
+		summary.totalWeightKg = Math.round(rawTotalWeightKg * 1000) / 1000;
 		summary.avgWeightKg =
 			summary.totalSampleCount > 0
-				? Math.round((summary.totalWeightKg / summary.totalSampleCount) * 1000) / 1000
+				? Math.round((rawTotalWeightKg / summary.totalSampleCount) * 1_000_000) / 1_000_000
 				: 0;
 	}
 

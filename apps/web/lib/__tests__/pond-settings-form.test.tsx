@@ -199,6 +199,17 @@ describe("typed values survive a failed save", () => {
 	});
 });
 
+describe("feed cost preview", () => {
+	it("uses the entered feed price to show daily and per-meal cost", () => {
+		renderForm();
+
+		expect(screen.getByText("Daily feed cost")).toBeTruthy();
+		expect(screen.getByText("₱60.00")).toBeTruthy();
+		expect(screen.getByText("Cost per meal")).toBeTruthy();
+		expect(screen.getByText("₱30.00")).toBeTruthy();
+	});
+});
+
 describe("a restored draft", () => {
 	it("brings back unsaved values and can be discarded", async () => {
 		window.sessionStorage.setItem(

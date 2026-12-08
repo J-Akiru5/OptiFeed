@@ -269,7 +269,7 @@ async function queueManualFeedRequest(
 				ok: false,
 				code: "safe_mode",
 				error:
-					"The feeder is in safe mode after repeated resets and refuses every dose. Check its power supply; it clears after 30 quiet minutes, or hold the Wi-Fi reset button for 5 seconds.",
+					"The feeder is in safe mode after repeated resets and refuses every normal dose. Check its power supply, use the supervised dose on the hardware page, or hold the Wi-Fi reset button for 5 seconds.",
 			};
 		}
 		// Supervised override: the caller has already verified SAFE_MODE and the

@@ -134,7 +134,7 @@ describe("loop() decides whether a falling edge is a real press", () => {
 describe("the GPIO interrupt is masked while the relay is on", () => {
 	it("masks the button interrupt before the relay energizes", () => {
 		const dispense = bodyOf(
-			"void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration) {",
+			"void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration,",
 		);
 		expect(dispense).toContain("maskFeedButtonInterrupt();");
 		expect(dispense.indexOf("maskFeedButtonInterrupt();")).toBeLessThan(
@@ -183,6 +183,6 @@ describe("telemetry and the existing paths keep working", () => {
 	});
 
 	it("is firmware 1.10.0", () => {
-		expect(firmware).toContain('#define FW_VERSION "1.11.0"');
+		expect(firmware).toContain('#define FW_VERSION "1.12.0"');
 	});
 });

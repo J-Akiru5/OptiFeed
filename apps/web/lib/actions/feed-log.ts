@@ -66,6 +66,7 @@ export async function logManualFeed(input: LogManualFeedInput): Promise<LogManua
 		const saved = await prisma.$transaction(async (tx) => {
 			let id: string;
 			let replaced = false;
+			let previous: Array<{ id: string; grams: number | null }> = [];
 
 			if (source === "hand_fed") {
 				const existing = await tx.feedEvent.findMany({
@@ -78,6 +79,7 @@ export async function logManualFeed(input: LogManualFeedInput): Promise<LogManua
 					orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
 					select: { id: true, grams: true },
 				});
+				previous = existing;
 				const [first, ...extras] = existing;
 				if (first) {
 					await tx.feedEvent.update({
@@ -146,6 +148,7 @@ export async function logManualFeed(input: LogManualFeedInput): Promise<LogManua
 						fedAt: fedAt.toISOString(),
 						note: note ?? null,
 						replaced,
+						previous,
 					},
 				},
 			});

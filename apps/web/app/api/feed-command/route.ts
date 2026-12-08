@@ -1,6 +1,7 @@
 import { withApi } from "@/lib/api/instrumentation";
 import { PH_UTC_OFFSET_MINUTES, REQUEST_EXPIRY_MS } from "@/lib/constants";
 import { isDeviceApproved, verifyDeviceToken } from "@/lib/device-auth";
+import { DEVICE_SYNC_REQUEST_TTL_MS, isDeviceSyncAcknowledged } from "@/lib/device-sync";
 import { claimPendingFeedRequest } from "@/lib/feed/commands";
 import { buildFirmwareConfig } from "@/lib/firmware/config";
 import { hopperFilterOverrides } from "@/lib/firmware/hopper-filter";
@@ -156,6 +157,22 @@ export const GET = withApi(
 			// afterwards would mark a real feed dispatched and silently lose it.
 			const config = await firmwareConfigFor(device);
 
+			// Sync is a one-shot flag in the device's existing poll response. The
+			// ESP32 is behind NAT, so this cannot push an HTTP request to it; it
+			// consumes the marker on its next authenticated poll and immediately
+			// posts a heartbeat carrying this request id back.
+			const syncRequest = await prisma.deviceStateEvent.findFirst({
+				where: {
+					deviceId: device.id,
+					eventType: "sync_requested",
+					createdAt: { gte: new Date(Date.now() - DEVICE_SYNC_REQUEST_TTL_MS) },
+				},
+				orderBy: { createdAt: "desc" },
+				select: { id: true, metadata: true },
+			});
+			const syncRequestId =
+				syncRequest && !isDeviceSyncAcknowledged(syncRequest.metadata) ? syncRequest.id : null;
+
 			// Lazy expiry: mark any pending requests older than 60s as expired.
 			// No cron needed — checked on every poll.
 			await prisma.feedRequest.updateMany({
@@ -188,6 +205,7 @@ export const GET = withApi(
 					feed_request_id: pendingRequest.id,
 					grams: clamp(pendingRequest.grams, 0, MAX_ACCEPTED_FEED_GRAMS),
 					calibration,
+					sync_request_id: syncRequestId,
 					...deviceConfig(device),
 					config,
 				});
@@ -198,6 +216,7 @@ export const GET = withApi(
 				feed_request_id: null,
 				grams: 0,
 				calibration: false,
+				sync_request_id: syncRequestId,
 				...deviceConfig(device),
 				config,
 			});

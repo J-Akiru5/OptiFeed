@@ -18,6 +18,7 @@ import {
 } from "@/components/dashboard/dashboard-ui";
 import { DeviceRecoveryPanel } from "@/components/device-recovery-panel";
 import { DeviceSignalReading } from "@/components/device-signal";
+import { DeviceSyncControl } from "@/components/device-sync-control";
 import { FeedLevelDisplay } from "@/components/feed-level-display";
 import { FeederViewerLazy } from "@/components/feeder/feeder-viewer-lazy";
 import { HealthNotice } from "@/components/feeder/health-notice";
@@ -281,6 +282,7 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					rtcOk: true,
 					wifiRssiDbm: true,
 					wifiRssiUpdatedAt: true,
+					diag: true,
 				},
 			});
 		}
@@ -307,6 +309,19 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 		rssiDbm,
 		inFlight: commandInFlight,
 	});
+	const deviceDiag =
+		energyDevice?.diag && typeof energyDevice.diag === "object" && !Array.isArray(energyDevice.diag)
+			? (energyDevice.diag as Record<string, unknown>)
+			: null;
+	const firmwareVersion =
+		typeof deviceDiag?.fw === "string"
+			? deviceDiag.fw
+			: typeof deviceDiag?.version === "string"
+				? deviceDiag.version
+				: null;
+	const lastHeartbeatLabel = energyDevice?.lastSeenAt
+		? formatFarmDateTime(energyDevice.lastSeenAt, tDates).full
+		: t("neverReported");
 
 	// The hero reads its own bounded slice (daily grams, effective schedule,
 	// reported firmware, the deterministic advisor) for the device the page has
@@ -548,7 +563,7 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 								<FeederViewerLazy
 									deviceId={energyDevice.id}
 									label={feederHero.deviceLabel}
-									initialFirmwareVersion={feederHero.firmwareVersion}
+									initialFirmwareVersion={firmwareVersion}
 									initialStatus={
 										feederHero.connectionState === "offline"
 											? "offline"
@@ -620,9 +635,36 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 											</dd>
 										</div>
 										<div className={statTile}>
+											<dt className={statLabel}>{t("lastHeartbeat")}</dt>
+											<dd className={statValue}>{lastHeartbeatLabel}</dd>
+										</div>
+										<div className={statTile}>
+											<dt className={statLabel}>{t("rtcClock")}</dt>
+											<dd className={statValue}>
+												{!energyDevice.lastSeenAt
+													? t("readingUnavailable")
+													: energyDevice.rtcOk
+														? t("rtcReady")
+														: t("rtcNotSet")}
+											</dd>
+										</div>
+										<div className={statTile}>
+											<dt className={statLabel}>{t("waterTemperature")}</dt>
+											<dd className={statValue}>
+												{energyDevice.waterTempOk && energyDevice.waterTempC !== null
+													? `${energyDevice.waterTempC.toFixed(1)}°C`
+													: t("readingUnavailable")}
+												{energyDevice.waterTempUpdatedAt ? (
+													<span className="mt-1 block text-[11px] font-medium text-gray-500 dark:text-gray-400">
+														{formatFarmDateTime(energyDevice.waterTempUpdatedAt, tDates).full}
+													</span>
+												) : null}
+											</dd>
+										</div>
+										<div className={statTile}>
 											<dt className={statLabel}>{t("firmware")}</dt>
 											<dd className={`${statValue} font-mono`}>
-												{feederHero?.firmwareVersion ? `v${feederHero.firmwareVersion}` : "—"}
+												{firmwareVersion ? `v${firmwareVersion}` : t("readingUnavailable")}
 											</dd>
 										</div>
 									</dl>
@@ -641,29 +683,16 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 								description={t("deviceActionsDesc")}
 								icon={RefreshCw}
 							>
-								<p
-									id="device-actions-unavailable"
-									className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-300"
-								>
-									{t("actionsUnavailable")}
-								</p>
-
 								<div className="space-y-3">
+									{energyDevice ? (
+										<DeviceSyncControl deviceId={energyDevice.id} canSync={can.canControlFeeder} />
+									) : (
+										<p className="text-sm text-gray-500 dark:text-gray-400">{t("noDevice")}</p>
+									)}
 									<button
 										type="button"
 										disabled
-										aria-describedby="device-actions-unavailable"
-										className="flex min-h-11 w-full cursor-not-allowed items-center justify-between rounded-xl border border-[#0A3D62]/10 bg-white px-4 font-bold text-[#0A3D62] opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
-									>
-										<span className="flex items-center gap-3">
-											<RefreshCw aria-hidden="true" className="h-5 w-5 text-[#E85A2A]" />
-											{t("syncNow")}
-										</span>
-									</button>
-									<button
-										type="button"
-										disabled
-										aria-describedby="device-actions-unavailable"
+										aria-describedby="device-restart-unavailable"
 										className="flex min-h-11 w-full cursor-not-allowed items-center justify-between rounded-xl border border-red-100 bg-red-50 px-4 font-bold text-[#C42B3A] opacity-50 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300"
 									>
 										<span className="flex items-center gap-3">
@@ -671,6 +700,12 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 											{t("restartDevice")}
 										</span>
 									</button>
+									<p
+										id="device-restart-unavailable"
+										className="text-xs text-gray-500 dark:text-gray-400"
+									>
+										{t("restartUnavailable")}
+									</p>
 								</div>
 							</DashboardSection>
 						</>

@@ -20,6 +20,30 @@ The fleet is a mixture: units that still run 1.6.x keep the flat response
 fields and ignore `config`; a 1.7.0 unit against an old server gets no `config`
 and keeps the compile-time defaults. Neither direction breaks.
 
+## On-demand Device Actions sync
+
+The hardware settings page's **Sync now** action is a one-shot heartbeat request,
+not an inbound network ping. ESP32 units initiate HTTPS from behind NAT, so the
+server cannot open a connection to a unit. Instead:
+
+1. The authenticated tenant action checks `control_feeder` and the selected
+   device's farm ownership, then records a `sync_requested` `DeviceStateEvent`.
+   Repeated clicks coalesce while the marker is pending; it expires after 30 s.
+2. The unit sees that marker on its existing authenticated
+   `GET /api/feed-command?device_id=<mac>` poll (normally every 5 s).
+3. If it is not actively dispensing, the firmware sends one extra heartbeat
+   after the poll. If it is dispensing, the pending marker is included in its
+   normal heartbeat and does not interrupt or extend the relay pulse.
+4. Ingest acknowledges only the exact marker id on that authenticated device's
+   heartbeat. The UI shows “synced” and refreshes server-owned status/readings
+   only after that acknowledgement. A browser refresh or queued marker alone is
+   never shown as a successful device sync.
+
+If the unit is offline or does not poll within the marker window, the UI reports
+no response and retains the last reading timestamps. Remote restart remains
+unavailable because the current firmware contract has no reboot command; it is
+not simulated by a server-side status mutation.
+
 ## Contract
 
 `GET /api/feed-command?device_id=<mac>` (the existing device-authenticated poll;

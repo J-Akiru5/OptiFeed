@@ -23,6 +23,7 @@ vi.mock("@/lib/prisma", () => ({
 		membership: { findMany: vi.fn() },
 		organization: { findMany: vi.fn() },
 		orgSetting: { findMany: vi.fn() },
+		deviceStateEvent: { findFirst: vi.fn() },
 	},
 }));
 
@@ -45,6 +46,7 @@ const mockUser = vi.mocked(prisma.user);
 const mockMembership = vi.mocked(prisma.membership);
 const mockOrganization = vi.mocked(prisma.organization);
 const mockOrgSetting = vi.mocked(prisma.orgSetting);
+const mockDeviceStateEvent = vi.mocked(prisma.deviceStateEvent);
 
 const DEVICE = {
 	id: "dev-1",
@@ -91,6 +93,7 @@ describe("GET /api/feed-command", () => {
 		mockMembership.findMany.mockResolvedValue([{ userId: "user-1", orgId: "org-1" }] as never);
 		mockOrganization.findMany.mockResolvedValue([{ id: "org-1" }] as never);
 		mockOrgSetting.findMany.mockResolvedValue([] as never);
+		mockDeviceStateEvent.findFirst.mockResolvedValue(null as never);
 	});
 
 	it("returns 401 when the device token header is missing", async () => {
@@ -172,7 +175,34 @@ describe("GET /api/feed-command", () => {
 		expect(body.feed_request_id).toBeNull();
 		expect(body.grams).toBe(0);
 		expect(body.grams_per_feeding).toBe(150);
+		expect(body.sync_request_id).toBeNull();
 		expect(mockRateLimit).toHaveBeenCalledWith(DEVICE.mac, "feed");
+	});
+
+	it("delivers an unacknowledged one-shot sync request on the normal poll", async () => {
+		mockDeviceStateEvent.findFirst.mockResolvedValue({
+			id: "sync-cuid-1234567890",
+			metadata: { requestedAt: new Date().toISOString(), protocol: "poll-heartbeat-v1" },
+		} as never);
+
+		const body = await (await GET(pollRequest("test-token"))).json();
+
+		expect(body.sync_request_id).toBe("sync-cuid-1234567890");
+		expect(body.feed_requested).toBe(false);
+	});
+
+	it("does not redeliver an already acknowledged sync request", async () => {
+		mockDeviceStateEvent.findFirst.mockResolvedValue({
+			id: "sync-cuid-1234567890",
+			metadata: {
+				requestedAt: new Date(Date.now() - 5000).toISOString(),
+				acknowledgedAt: new Date().toISOString(),
+			},
+		} as never);
+
+		const body = await (await GET(pollRequest("test-token"))).json();
+
+		expect(body.sync_request_id).toBeNull();
 	});
 
 	it("sends the 1.7.0 config object with a stable revision (I-100)", async () => {

@@ -1,6 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/i18n/routing", async () => {
+	const React = await import("react");
+	return {
+		Link: ({ href, children }: { href: string; children?: React.ReactNode }) =>
+			React.createElement("a", { href }, children),
+	};
+});
+
 /**
  * The shared line chart must accept a gap-aware series (issue #947/hopper
  * history): a day without a sensor reading is a blank in the accessible table,
@@ -13,18 +21,51 @@ vi.mock("recharts", async () => {
 		React.createElement(React.Fragment, null, children);
 	return {
 		ResponsiveContainer: passthrough,
-		LineChart: passthrough,
+		LineChart: ({
+			children,
+			margin,
+		}: {
+			children?: React.ReactNode;
+			margin?: { top?: number; right?: number };
+		}) =>
+			React.createElement(
+				"span",
+				{
+					"data-testid": "line-chart",
+					"data-margin-top": String(margin?.top ?? ""),
+					"data-margin-right": String(margin?.right ?? ""),
+				},
+				children,
+			),
 		CartesianGrid: () => null,
-		Line: ({ connectNulls }: { connectNulls?: boolean }) =>
+		Line: ({
+			connectNulls,
+			strokeDasharray,
+			tooltipType,
+		}: {
+			connectNulls?: boolean;
+			strokeDasharray?: string;
+			tooltipType?: string;
+		}) =>
 			React.createElement("span", {
 				"data-testid": "line",
 				"data-connect-nulls": String(connectNulls),
+				"data-dash": strokeDasharray ?? "",
+				"data-tooltip-type": tooltipType ?? "",
 			}),
 		Tooltip: () => null,
 		XAxis: () => null,
-		YAxis: () => null,
-		ReferenceDot: ({ label }: { label?: { value?: string } }) =>
-			React.createElement("span", { "data-testid": "latest-dot" }, label?.value),
+		YAxis: ({ domain }: { domain?: unknown }) =>
+			React.createElement("span", {
+				"data-testid": "y-axis",
+				"data-domain": JSON.stringify(domain),
+			}),
+		ReferenceDot: ({ label }: { label?: { value?: string; position?: string } }) =>
+			React.createElement(
+				"span",
+				{ "data-testid": "latest-dot", "data-position": label?.position },
+				label?.value,
+			),
 	};
 });
 
@@ -52,6 +93,28 @@ describe("LineTrend", () => {
 
 		expect(html).toContain("<td>—</td>");
 		expect(html).toContain("47.9 %");
+	});
+
+	it("puts the latest value above the dot, not beside it", () => {
+		const html = renderToStaticMarkup(
+			<LineTrend
+				title="Hopper level"
+				summary="Hopper level history"
+				labels={LABELS}
+				points={[
+					{ label: "2026-12-04", value: 58.7 },
+					{ label: "2026-12-06", value: 58.7 },
+					{ label: "2026-12-08", value: 58.7 },
+				]}
+				unit="%"
+				decimals={1}
+				markLatest
+			/>,
+		);
+
+		expect(html).toContain('data-position="top"');
+		expect(html).toContain('data-margin-top="24"');
+		expect(html).toContain('data-margin-right="28"');
 	});
 
 	it("shows the empty label when every bucket is a gap", () => {
@@ -92,5 +155,24 @@ describe("LineTrend", () => {
 			/>,
 		);
 		expect(connected).toContain('data-connect-nulls="true"');
+	});
+
+	it("passes a fitted y domain to the axis", () => {
+		const html = renderToStaticMarkup(
+			<LineTrend
+				title="Water temperature"
+				summary="Water temperature history"
+				labels={LABELS}
+				points={[
+					{ label: "2026-12-03", value: 27.4 },
+					{ label: "2026-12-08", value: 28.1 },
+				]}
+				unit="°C"
+				decimals={1}
+				yDomain={[24, 32]}
+			/>,
+		);
+
+		expect(html).toContain('data-domain="[24,32]"');
 	});
 });

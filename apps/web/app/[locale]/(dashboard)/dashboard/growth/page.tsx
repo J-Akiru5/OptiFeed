@@ -47,6 +47,7 @@ import { fcrTrendDirection } from "@/lib/growth/fcr-trend";
 import { getLiveCountForPond, mortalityRatePct } from "@/lib/growth/live-count";
 import type { GrowthSnapshotData } from "@/lib/offline/snapshots";
 import { getHopperLevelSeries } from "@/lib/pond-charts";
+import { parsePondProfile } from "@/lib/pond-profile";
 import { getActivePond } from "@/lib/pond-selection";
 import { computeDeterministicPrediction } from "@/lib/prediction";
 import prisma from "@/lib/prisma";
@@ -229,6 +230,7 @@ export default async function GrowthPage() {
 		isFallow: pond.isFallow,
 		cycle: cycleContext,
 	});
+	const feedPricePerKg = parsePondProfile(pond.notificationPrefs).feedPricePerKg;
 
 	let feedLevelPoints: SparseChartPoint[] = [];
 	let feedLevelPreview: {
@@ -480,6 +482,7 @@ export default async function GrowthPage() {
 						initialPrediction={initialPrediction}
 						canWrite={writeAccess}
 						pondName={pond.name}
+						feedPricePerKg={feedPricePerKg}
 					/>
 				)
 			)}

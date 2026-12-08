@@ -219,6 +219,19 @@ describe("deviation veto", () => {
 		expect(result).toMatchObject({ success: true, newGrams: 210 });
 	});
 
+	it("accepts one-decimal rounding just above the boundary", async () => {
+		const result = await applyPredictedGrams("dev-1", 210.1);
+
+		expect(result).toMatchObject({ success: true, newGrams: 210.1 });
+	});
+
+	it("still refuses a clearly over-boundary change", async () => {
+		const result = await applyPredictedGrams("dev-1", 210.2);
+
+		expect(result.success).toBe(false);
+		expect(result.error).toContain("safety threshold");
+	});
+
 	it("skips the deviation veto when the device has no positive baseline", async () => {
 		prisma.energyDevice.findFirst.mockResolvedValue({ ...DEVICE, gramsPerFeeding: 0 });
 

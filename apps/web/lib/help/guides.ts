@@ -68,6 +68,7 @@ export const HELP_SECTIONS: HelpSection[] = [
 		items: [
 			{ text: "items.history-log", target: "history-event-log" },
 			{ text: "items.history-charts", target: "history-charts" },
+			{ text: "items.history-manual-feed", target: "log-feed" },
 			{ text: "items.history-export", target: "export-data" },
 			{ text: "items.history-import", target: "history-import" },
 			{ text: "items.history-feed-level" },

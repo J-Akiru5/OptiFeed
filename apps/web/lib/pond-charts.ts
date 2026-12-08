@@ -3,10 +3,10 @@ import {
 	type MultiSeriesPoint,
 	type SparseChartPoint,
 	type StackedSeries,
+	buildDayKeys,
 	buildMultiSeries,
 	buildStackedSeries,
-	fillSparseDailySeries,
-	fillSparseSeries,
+	interpolateSparseSeries,
 } from "@/components/charts/chart-data";
 import {
 	FEED_CHART_DAYS,
@@ -14,6 +14,7 @@ import {
 	type WaterTempRange,
 	resolveDayWindow,
 	resolveWaterTempWindow,
+	startOfDayInTimeZone,
 } from "@/lib/chart-windows";
 import { PH_TZ } from "@/lib/constants";
 import {
@@ -93,9 +94,22 @@ export interface FeedPerDayBySource {
  */
 export async function getFeedPerDayBySource(
 	deviceIds: ReadonlyArray<string>,
-	now = new Date(),
+	options: { from?: Date | null } = {},
 ): Promise<FeedPerDayBySource> {
-	const { start, end, dayKeys } = resolveDayWindow(FEED_CHART_DAYS, now);
+	const now = new Date();
+	let start: Date;
+	let end: Date;
+	let dayKeys: string[];
+	if (options.from) {
+		start = startOfDayInTimeZone(options.from);
+		end = now;
+		dayKeys = buildDayKeys(start, end, PH_TZ);
+	} else {
+		const window = resolveDayWindow(FEED_CHART_DAYS, now);
+		start = window.start;
+		end = window.end;
+		dayKeys = window.dayKeys;
+	}
 	const empty: StackedSeries = { sources: [], rows: [], totalsBySource: {} };
 
 	if (deviceIds.length === 0) return { dayKeys, stack: empty, countsBySource: {} };
@@ -103,7 +117,7 @@ export async function getFeedPerDayBySource(
 	const rows = await prisma.$queryRaw<FeedBucketQueryRow[]>`
 		SELECT to_char(date_trunc('day', "receivedAt" AT TIME ZONE 'UTC' AT TIME ZONE ${PH_TZ}::text), 'YYYY-MM-DD') AS day,
 		       COALESCE(NULLIF("source", ''), 'unknown') AS source,
-		       COUNT(*)::int AS total,
+		       COUNT(*) FILTER (WHERE "grams" > 0)::int AS total,
 		       COALESCE(SUM("grams"), 0)::float8 AS grams
 		FROM "FeedEvent"
 		WHERE "eventType" = 'feed_dispensed'
@@ -114,23 +128,36 @@ export async function getFeedPerDayBySource(
 	`;
 
 	const stack = buildStackedSeries(
-		rows.map((row) => ({
-			label: row.day,
-			source: row.source,
-			count: row.total,
-			grams: row.grams,
-		})),
+		rows
+			.filter((row) => row.total > 0)
+			.map((row) => ({
+				label: row.day,
+				source: row.source,
+				count: row.total,
+				grams: row.grams,
+			})),
 		dayKeys,
 		{ value: "grams" },
 	);
 
 	const countsBySource: Record<string, number> = {};
 	for (const row of rows) {
+		if (row.total === 0) continue;
 		countsBySource[row.source] = (countsBySource[row.source] ?? 0) + row.total;
 	}
 
 	if (stack.sources.length === 0) return { dayKeys, stack: empty, countsBySource };
 	return { dayKeys, stack, countsBySource };
+}
+
+/** Earliest stored dispense, used to start the full feed history. */
+export async function getFeedHistoryStart(deviceIds: ReadonlyArray<string>): Promise<Date | null> {
+	if (deviceIds.length === 0) return null;
+	const row = await prisma.feedEvent.aggregate({
+		where: { deviceId: { in: [...deviceIds] }, eventType: "feed_dispensed" },
+		_min: { receivedAt: true },
+	});
+	return row._min.receivedAt ?? null;
 }
 
 /**
@@ -159,6 +186,7 @@ export async function getFeedTotals(
 				deviceId: { in: [...deviceIds] },
 				eventType: "feed_dispensed",
 				source: { in: [...MACHINE_FEED_SOURCES] },
+				grams: { gt: 0 },
 			},
 			orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
 			select: { grams: true, source: true, receivedAt: true },
@@ -168,6 +196,7 @@ export async function getFeedTotals(
 				deviceId: { in: [...deviceIds] },
 				eventType: "feed_dispensed",
 				receivedAt: { gte: todayStart },
+				grams: { gt: 0 },
 			},
 			_sum: { grams: true },
 			_count: { _all: true },
@@ -177,6 +206,7 @@ export async function getFeedTotals(
 				deviceId: { in: [...deviceIds] },
 				eventType: "feed_dispensed",
 				receivedAt: { gte: week.start, lt: week.end },
+				grams: { gt: 0 },
 			},
 			_sum: { grams: true },
 			_count: { _all: true },
@@ -201,8 +231,8 @@ export async function getFeedTotals(
  *
  * The feeder logs a reading at most every 30 minutes, so the daily average is
  * the honest trend; hours without a reading are absent rather than 0 %. Every
- * day in the window is returned, with `null` on days the device reported
- * nothing, so the chart shows the gaps instead of joining across them.
+ * day in the window is returned. A missing day is filled from the nearest real
+ * readings and marked `estimated`; the raw level log is not changed.
  */
 export async function getHopperLevelSeries(
 	deviceIds: ReadonlyArray<string>,
@@ -225,7 +255,7 @@ export async function getHopperLevelSeries(
 	const readings = rows
 		.filter((row) => Number.isFinite(row.value))
 		.map((row) => ({ label: row.bucket, value: round1(row.value) }));
-	return fillSparseDailySeries(readings, dayKeys);
+	return interpolateSparseSeries(readings, dayKeys);
 }
 
 /**
@@ -283,7 +313,7 @@ export async function getWaterTempSeries(
 			GROUP BY 1
 			ORDER BY 1
 		`;
-		return fillSparseSeries(
+		return interpolateSparseSeries(
 			rows
 				.filter((row) => Number.isFinite(row.value))
 				.map((row) => ({ label: row.bucket, value: round1(row.value) })),
@@ -300,10 +330,42 @@ export async function getWaterTempSeries(
 		GROUP BY 1
 		ORDER BY 1
 	`;
-	return fillSparseSeries(
+	return interpolateSparseSeries(
 		rows
 			.filter((row) => Number.isFinite(row.value))
 			.map((row) => ({ label: row.bucket, value: round1(row.value) })),
 		keys,
 	);
+}
+
+/** Earliest stored water-temperature reading, used to start the All view. */
+export async function getWaterTempStart(deviceIds: ReadonlyArray<string>): Promise<Date | null> {
+	if (deviceIds.length === 0) return null;
+	const row = await prisma.waterTempLog.aggregate({
+		where: { deviceId: { in: [...deviceIds] } },
+		_min: { recordedAt: true },
+	});
+	return row._min.recordedAt ?? null;
+}
+
+/**
+ * How many rows in the current water-temperature window were reconstructed by
+ * the backfill job. The chart shows a small note when this is non-zero so an
+ * estimated reading is never presented as a raw probe measurement.
+ */
+export async function countBackfilledWaterTemp(
+	deviceIds: ReadonlyArray<string>,
+	range: WaterTempRange,
+	now = new Date(),
+	startAt: Date | null = null,
+): Promise<number> {
+	if (deviceIds.length === 0) return 0;
+	const { start, end } = resolveWaterTempWindow(range, now, startAt);
+	return prisma.waterTempLog.count({
+		where: {
+			deviceId: { in: [...deviceIds] },
+			dataSource: "backfill",
+			recordedAt: { gte: start, lt: end },
+		},
+	});
 }

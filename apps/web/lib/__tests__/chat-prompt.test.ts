@@ -9,6 +9,9 @@ const baseCtx: ChatContext = {
 	feedingRatePct: 5,
 	population: 1000,
 	totalBiomassG: 250000,
+	feedPricePerKg: 32,
+	estimatedDailyFeedCost: 400,
+	estimatedMealCost: 133.33,
 	scheduleStart: new Date("2026-01-01T00:00:00Z"),
 	scheduleEnd: new Date("2026-01-01T12:00:00Z"),
 	deviceOnline: true,
@@ -42,6 +45,25 @@ describe("buildSystemPrompt", () => {
 		expect(prompt).toContain("AI predicted grams per feeding: 138.5g");
 		expect(prompt).toContain("Current grams per feeding (device): 140g");
 		expect(prompt).toContain("Reasoning: Standard feed math gives 138.5g per meal.");
+	});
+
+	it("includes the feed price and estimated cost so the model can quote exact cost", () => {
+		const prompt = buildSystemPrompt(baseCtx, "en");
+		expect(prompt).toContain("Feed price: PHP 32.00/kg");
+		expect(prompt).toContain("Estimated feed cost per day: PHP 400.00");
+		expect(prompt).toContain("Estimated feed cost per meal: PHP 133.33");
+		expect(prompt).toContain("AI predicted cost per meal: PHP 4.43");
+		expect(prompt).toContain("AI predicted cost per day: PHP 13.30");
+		expect(prompt).toContain("Never invent a price");
+	});
+
+	it("asks for a feed price when none is set", () => {
+		const prompt = buildSystemPrompt(
+			{ ...baseCtx, feedPricePerKg: null, estimatedDailyFeedCost: null, estimatedMealCost: null },
+			"en",
+		);
+		expect(prompt).toContain("Feed price: Not set");
+		expect(prompt).toContain("Settings > Pond > Feed Price");
 	});
 
 	it("includes grow-out and fallow context", () => {

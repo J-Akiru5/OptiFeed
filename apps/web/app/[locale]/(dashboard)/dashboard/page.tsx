@@ -63,14 +63,20 @@ import { getDeviceHealthSafe } from "@/lib/device-health";
 import { HEALTHY_VIEW, deviceHealthNeedsAction } from "@/lib/device-health-model";
 import { toHopperSnapshot } from "@/lib/device-hopper";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
-import { feedPerMealG, totalBiomassG } from "@/lib/feed-calc";
 import { formatFeedAmountLabel } from "@/lib/feed-figures";
 import { feedSourceKey } from "@/lib/feed-sources";
 import { IN_FLIGHT_FEED_STATUSES } from "@/lib/feed/commands";
 import { getFeedNowLimitForDevice } from "@/lib/feed/feed-now-limit";
 import { getLiveCountForPond, mortalityRatePct } from "@/lib/growth/live-count";
 import type { DashboardSnapshotData } from "@/lib/offline/snapshots";
-import { getFeedPerDayBySource, getHopperLevelSeries, getWaterTempSeries } from "@/lib/pond-charts";
+import {
+	countBackfilledWaterTemp,
+	getFeedPerDayBySource,
+	getHopperLevelSeries,
+	getWaterTempSeries,
+	getWaterTempStart,
+} from "@/lib/pond-charts";
+import { parsePondProfile } from "@/lib/pond-profile";
 import { getActivePond } from "@/lib/pond-selection";
 import { computeDeterministicPrediction } from "@/lib/prediction";
 import prisma from "@/lib/prisma";
@@ -214,6 +220,8 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 	const energyDevice = energyDevices[0] ?? null;
 	const deviceIds = energyDevices.map((row) => row.id);
 	const now = new Date();
+	const waterTempStart = energyDevice ? await getWaterTempStart([energyDevice.id]) : null;
+	const waterStartAt = activeCycle?.stockingDate ?? (waterRange === "all" ? waterTempStart : null);
 	const connection = evaluateDeviceStatus({
 		lastSeenAt: energyDevice?.lastSeenAt ?? null,
 		now,
@@ -235,6 +243,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		currentConfig,
 		feedingHistory,
 		waterTempPoints,
+		waterTempBackfill,
 		feedChart,
 		hopperPoints,
 		driftWindow,
@@ -246,14 +255,22 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		resolveCurrentSchedule(pond.id, energyDevice?.id ?? null),
 		energyDevice
 			? prisma.feedEvent.findMany({
-					where: { deviceId: energyDevice.id, eventType: "feed_dispensed" },
+					where: {
+						deviceId: energyDevice.id,
+						eventType: "feed_dispensed",
+						// Zeroed correction rows stay for audit but were not dispenses.
+						grams: { gt: 0 },
+					},
 					orderBy: { receivedAt: "desc" },
 					take: 5,
 				})
 			: Promise.resolve([]),
 		energyDevice
-			? getWaterTempSeries([energyDevice.id], waterRange, now, activeCycle?.stockingDate ?? null)
+			? getWaterTempSeries([energyDevice.id], waterRange, now, waterStartAt)
 			: Promise.resolve([]),
+		energyDevice
+			? countBackfilledWaterTemp([energyDevice.id], waterRange, now, waterStartAt)
+			: Promise.resolve(0),
 		getFeedPerDayBySource(deviceIds),
 		getHopperLevelSeries(deviceIds, DEFAULT_HOPPER_RANGE),
 		// One loader for every surface (#6): device output only, seven days.
@@ -345,6 +362,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		isFallow: pond.isFallow,
 		cycle: cycleContext,
 	});
+	const feedPricePerKg = parsePondProfile(pond.notificationPrefs).feedPricePerKg;
 
 	// Calculate next feeding time. The stored schedule is a farm wall clock
 	// (Asia/Manila), so the comparison must be wall clock against wall clock —
@@ -365,18 +383,10 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		? formatWallClockTime(nextFeedingSlot.hours, nextFeedingSlot.minutes, tDates)
 		: "—";
 
-	// Daily Feed (g) = Total Biomass (g) × Feeding Rate (%)
-	// Feed per Meal (g) = Daily Feed (g) ÷ Feeds Per Day  (see lib/feed-calc.ts)
-	const pondPopulation = pond.population;
-	let nextFeedingVolumeG: number | null = energyDevice?.gramsPerFeeding ?? null;
-	if (latestBiomass) {
-		const recommended = feedPerMealG(
-			totalBiomassG(pondPopulation, latestBiomass.avgWeightKg),
-			feedingRatePct,
-			feedsPerDay,
-		);
-		if (recommended !== null) nextFeedingVolumeG = recommended;
-	}
+	// The next scheduled feed uses the device's saved per-meal amount. The
+	// advisor's recommendation is shown beside it instead of replacing it, so
+	// the strip never claims a dose the device is not actually set to dispense.
+	const nextFeedingVolumeG = energyDevice?.gramsPerFeeding ?? null;
 
 	// Calculate days until next physical weighing (assuming every 14 days)
 	const daysSinceSample = latestBiomass
@@ -405,12 +415,35 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		name: tCommon("charts.name"),
 		empty: tCommon("charts.empty"),
 	};
-	const waterRangeLabel = waterRange === "24h" ? t("waterRange24h") : t("waterRange7d");
-	const latestWaterTemp =
-		energyDevice?.waterTempOk && energyDevice.waterTempC !== null
-			? `${energyDevice.waterTempC.toFixed(1)}°C`
-			: "—";
+	const waterRangeLabel =
+		waterRange === "24h"
+			? t("waterRange24h")
+			: waterRange === "7d"
+				? t("waterRange7d")
+				: waterRange === "30d"
+					? t("waterRange30d")
+					: t("waterRangeAll");
+	const waterTempLatest =
+		[...waterTempPoints].reverse().find((point) => point.value !== null)?.value ?? null;
+	const latestWaterTemp = waterTempLatest !== null ? `${waterTempLatest.toFixed(1)}°C` : "—";
 	const waterTempReadings = waterTempPoints.filter((point) => point.value !== null).length;
+	const waterTempValues = waterTempPoints
+		.map((point) => point.value)
+		.filter((value): value is number => value !== null && Number.isFinite(value));
+	const waterTempDomain: [number, number] =
+		waterTempValues.length > 0
+			? [Math.floor(Math.min(...waterTempValues) - 1), Math.ceil(Math.max(...waterTempValues) + 1)]
+			: [20, 34];
+	const waterTempLastReading = energyDevice?.waterTempUpdatedAt
+		? formatFarmDateTime(energyDevice.waterTempUpdatedAt, tDates)
+		: null;
+	const waterEmptyLabel = waterTempLastReading
+		? t("waterChartEmptyLast", {
+				range: waterRangeLabel,
+				date: waterTempLastReading.date,
+				time: waterTempLastReading.time,
+			})
+		: t("waterChartEmpty", { range: waterRangeLabel });
 
 	const sourceSeriesLabels = Object.fromEntries(
 		feedChart.stack.sources.map((source) => [source, tHist(`source_${feedSourceKey(source)}`)]),
@@ -421,6 +454,10 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 	);
 	const hopperLatest =
 		[...hopperPoints].reverse().find((point) => point.value !== null)?.value ?? null;
+	const hopperRealReadings = hopperPoints.filter(
+		(point) => point.value !== null && !point.estimated,
+	).length;
+	const hopperEstimated = hopperPoints.filter((point) => point.estimated).length;
 
 	function formatOfflineDuration(lastSeenAt: Date | null): string {
 		if (!lastSeenAt) return t("durationNotConnected");
@@ -643,11 +680,19 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 					isPaused={isPaused}
 					statusLabel={isPaused ? t("schedulePaused") : t("timerOn")}
 					volumeLabel={t("feedVolumeLabel")}
-					volumeValue={pond.isFallow ? "—" : `${nextFeedingVolumeG} g`}
+					volumeValue={
+						pond.isFallow
+							? "—"
+							: nextFeedingVolumeG !== null
+								? `${nextFeedingVolumeG.toFixed(1)} g`
+								: "—"
+					}
 					rateLabel={t("feedRateLabel")}
 					rateValue={`${feedingRatePct}${t("feedRateSuffix")}`}
 					basedOn={
-						latestBiomass ? t("basedOnLog", { date: formatDate(latestBiomass.recordedAt) }) : null
+						initialPrediction.grams !== null
+							? t("advisorSuggests", { grams: initialPrediction.grams.toFixed(1) })
+							: null
 					}
 					updateLabel={tBtn("updateBiomass")}
 					updateHref="/dashboard/log-sample"
@@ -679,13 +724,19 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 									href={`/dashboard?water=${option}`}
 									aria-current={option === waterRange ? "page" : undefined}
 									className={cn(
-										"inline-flex min-h-9 items-center rounded-lg px-3 text-[11px] font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]",
+										"inline-flex min-h-9 min-w-16 items-center justify-center rounded-lg px-3 text-[11px] font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]",
 										option === waterRange
 											? "bg-[#0A3D62] text-white shadow-sm"
 											: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800",
 									)}
 								>
-									{option === "24h" ? t("waterRange24h") : t("waterRange7d")}
+									{option === "24h"
+										? t("waterRange24h")
+										: option === "7d"
+											? t("waterRange7d")
+											: option === "30d"
+												? t("waterRange30d")
+												: t("waterRangeAll")}
 								</Link>
 							))}
 						</nav>
@@ -696,6 +747,8 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							className="ofd-chart-card min-w-0"
 							plotClassName="ofd-plot"
 							title={t("controlRoom.charts.feedTitle")}
+							titleHref="/dashboard/history?feed=all"
+							plotHref="/dashboard/history?feed=all"
 							summary={t("controlRoom.charts.feedSummary", {
 								total: formatChartNumber(feedChartTotal, "g"),
 							})}
@@ -710,8 +763,16 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							plotClassName="ofd-plot"
 							title={t("controlRoom.charts.hopperTitle")}
 							summary={t("controlRoom.charts.hopperSummary", {
+								points: hopperRealReadings,
 								latest: hopperLatest ?? "—",
 							})}
+							description={
+								hopperEstimated > 0
+									? t("controlRoom.charts.hopperEstimatedNote", {
+											count: hopperEstimated,
+										})
+									: undefined
+							}
 							labels={{ ...chartLabels, empty: t("controlRoom.charts.hopperEmpty") }}
 							points={hopperPoints}
 							unit="%"
@@ -720,23 +781,31 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							showDots
 							markLatest
 						/>
-						<LazyLineTrend
-							className="ofd-chart-card min-w-0"
-							plotClassName="ofd-plot"
-							title={t("waterChartTitle")}
-							summary={t("waterChartSummary", {
-								range: waterRangeLabel,
-								points: waterTempReadings,
-								latest: latestWaterTemp,
-							})}
-							labels={{ ...chartLabels, empty: t("waterChartEmpty") }}
-							points={waterTempPoints}
-							unit="°C"
-							decimals={1}
-							height="100%"
-							showDots
-							connectGaps
-						/>
+						<div className="flex min-h-0 min-w-0 flex-col">
+							<LazyLineTrend
+								className="ofd-chart-card min-w-0 flex-1"
+								plotClassName="ofd-plot"
+								title={t("waterChartTitle")}
+								summary={t("waterChartSummary", {
+									range: waterRangeLabel,
+									points: waterTempReadings,
+									latest: latestWaterTemp,
+								})}
+								labels={{ ...chartLabels, empty: waterEmptyLabel }}
+								points={waterTempPoints}
+								unit="°C"
+								decimals={1}
+								yDomain={waterTempDomain}
+								height="100%"
+								showDots
+								connectGaps
+							/>
+							{waterTempBackfill > 0 && (
+								<p className="mt-1 px-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
+									{t("waterEstimatedNote", { count: waterTempBackfill })}
+								</p>
+							)}
+						</div>
 					</div>
 				</div>
 
@@ -785,7 +854,13 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 					>
 						<FeedNowButton
 							deviceId={energyDevice?.id ?? device.id}
-							nextFeedingVolume={pond.isFallow ? "0g" : `${nextFeedingVolumeG}g`}
+							nextFeedingVolume={
+								pond.isFallow
+									? "0g"
+									: nextFeedingVolumeG !== null
+										? `${nextFeedingVolumeG.toFixed(1)}g`
+										: "0g"
+							}
 							label={tBtn("feedNow")}
 							deviceName={energyDevice?.label ?? device.name}
 							connectionStatus={connection.state}
@@ -894,6 +969,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 									initialPrediction={initialPrediction}
 									canWrite={writeAccess}
 									pondName={pond.name}
+									feedPricePerKg={feedPricePerKg}
 								/>
 							)
 						)}

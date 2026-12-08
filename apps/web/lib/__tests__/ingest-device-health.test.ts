@@ -8,7 +8,7 @@ vi.mock("@/lib/prisma", () => ({
 		waterTempLog: { findFirst: vi.fn(), create: vi.fn() },
 		pond: { findUnique: vi.fn() },
 		feedRequest: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-		deviceStateEvent: { findFirst: vi.fn(), create: vi.fn() },
+		deviceStateEvent: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
 		notification: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
 		$transaction: vi.fn(async function (this: unknown, input: unknown) {
 			if (Array.isArray(input)) return Promise.all(input);
@@ -113,12 +113,60 @@ beforeEach(() => {
 	mockFeedRequest.updateMany.mockResolvedValue({ count: 1 } as never);
 	mockDeviceStateEvent.create.mockResolvedValue({} as never);
 	mockDeviceStateEvent.findFirst.mockResolvedValue(null as never);
+	mockDeviceStateEvent.update.mockResolvedValue({} as never);
 	mockNotification.create.mockResolvedValue({} as never);
 	mockNotification.findFirst.mockResolvedValue(null as never);
 	mockPond.findUnique.mockResolvedValue({ ownerId: "farm-1", notificationPrefs: null } as never);
 });
 
 describe("POST /api/ingest - device health", () => {
+	it("acknowledges a sync marker only when the authenticated device echoes its id", async () => {
+		mockDeviceStateEvent.findFirst.mockResolvedValue({
+			id: "sync-request-1",
+			deviceId: DEVICE.id,
+			eventType: "sync_requested",
+			createdAt: new Date("2026-11-01T00:00:00Z"),
+			metadata: { requestedAt: "2026-11-01T00:00:00Z", protocol: "poll-heartbeat-v1" },
+		} as never);
+
+		const res = await POST(
+			ingestRequest(
+				heartbeatBody("hb-sync-ack-1", {
+					sync_request_id: "sync-request-1",
+					firmware_version: "1.10.0",
+				}),
+			),
+		);
+
+		expect(res.status).toBe(204);
+		expect(mockDeviceStateEvent.update).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: { id: "sync-request-1" },
+				data: {
+					metadata: expect.objectContaining({
+						requestedAt: "2026-11-01T00:00:00.000Z",
+						acknowledgedAt: expect.any(String),
+						firmwareVersion: "1.10.0",
+						rtcOk: true,
+					}),
+				},
+			}),
+		);
+	});
+
+	it("does not acknowledge another device's sync marker", async () => {
+		// The marker belongs to a different device, so the deviceId-scoped lookup
+		// must not find it even when a client guesses its id.
+		mockDeviceStateEvent.findFirst.mockResolvedValue(null as never);
+
+		const res = await POST(
+			ingestRequest(heartbeatBody("hb-sync-ack-foreign", { sync_request_id: "foreign-sync-id" })),
+		);
+
+		expect(res.status).toBe(204);
+		expect(mockDeviceStateEvent.update).not.toHaveBeenCalled();
+	});
+
 	it("records safe mode as a device_health row and alerts the pond", async () => {
 		const res = await POST(ingestRequest(safeModeHeartbeat("hb-health-1")));
 

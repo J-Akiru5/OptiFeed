@@ -2,6 +2,12 @@
 
 import { requirePermission } from "@/lib/auth/permissions";
 import { getCurrentPondOwnerId, requireWriteAccess } from "@/lib/auth/session";
+import { isDeviceApproved } from "@/lib/device-auth";
+import {
+	DEVICE_SYNC_REQUEST_TTL_MS,
+	isDeviceSyncAcknowledged,
+	readDeviceSyncMetadata,
+} from "@/lib/device-sync";
 import { createManualFeedRequest } from "@/lib/feed/commands";
 import {
 	HOPPER_FILTER_CHANGED_EVENT,
@@ -22,6 +28,94 @@ import {
 } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+
+/** Queue a one-shot heartbeat on the device's existing authenticated poll. */
+export async function requestDeviceSync(deviceId: string): Promise<{
+	success: boolean;
+	requestId?: string;
+	error?: string;
+}> {
+	await requireWriteAccess();
+	await requirePermission("control_feeder");
+
+	const ownerId = await getCurrentPondOwnerId();
+	const device = await prisma.energyDevice.findFirst({
+		where: { id: deviceId, pond: { ownerId } },
+		select: { id: true, approvalStatus: true },
+	});
+	if (!device) return { success: false, error: "Device not found or access denied" };
+	if (!isDeviceApproved(device)) return { success: false, error: "Device is not approved" };
+
+	const now = new Date();
+	const latest = await prisma.deviceStateEvent.findFirst({
+		where: {
+			deviceId: device.id,
+			eventType: "sync_requested",
+			createdAt: { gte: new Date(now.getTime() - DEVICE_SYNC_REQUEST_TTL_MS) },
+		},
+		orderBy: { createdAt: "desc" },
+		select: { id: true, metadata: true },
+	});
+
+	// Repeated clicks while one request is outstanding share the same request;
+	// this avoids a queue of sync markers if the device has gone offline.
+	if (latest && !isDeviceSyncAcknowledged(latest.metadata)) {
+		return { success: true, requestId: latest.id };
+	}
+
+	const request = await prisma.deviceStateEvent.create({
+		data: {
+			deviceId: device.id,
+			eventType: "sync_requested",
+			source: "user",
+			actorId: ownerId,
+			metadata: { requestedAt: now.toISOString(), protocol: "poll-heartbeat-v1" },
+		},
+		select: { id: true },
+	});
+
+	revalidatePath("/[locale]/(dashboard)/dashboard/settings/hardware", "page");
+	return { success: true, requestId: request.id };
+}
+
+/** Read the acknowledgement for a sync request without trusting the client ID. */
+export async function getDeviceSyncStatus(
+	deviceId: string,
+	requestId: string,
+): Promise<{
+	success: boolean;
+	state?: "waiting" | "synced" | "expired";
+	acknowledgedAt?: string;
+	error?: string;
+}> {
+	await requireWriteAccess();
+	await requirePermission("control_feeder");
+	const ownerId = await getCurrentPondOwnerId();
+
+	const device = await prisma.energyDevice.findFirst({
+		where: { id: deviceId, pond: { ownerId } },
+		select: { id: true, approvalStatus: true },
+	});
+	if (!device) return { success: false, error: "Device not found or access denied" };
+	if (!isDeviceApproved(device)) return { success: false, error: "Device is not approved" };
+
+	const request = await prisma.deviceStateEvent.findFirst({
+		where: { id: requestId, deviceId: device.id, eventType: "sync_requested" },
+		select: { createdAt: true, metadata: true },
+	});
+	if (!request) return { success: false, error: "Sync request not found" };
+
+	const metadata = readDeviceSyncMetadata(request.metadata);
+	if (typeof metadata.acknowledgedAt === "string") {
+		return { success: true, state: "synced", acknowledgedAt: metadata.acknowledgedAt };
+	}
+
+	return {
+		success: true,
+		state:
+			Date.now() - request.createdAt.getTime() > DEVICE_SYNC_REQUEST_TTL_MS ? "expired" : "waiting",
+	};
+}
 
 // The caps and the full command sequence live in lib/feed/commands.ts, shared
 // with superadmin remote control (plan M5.2). STALE_DISPATCHED_MS there is 10

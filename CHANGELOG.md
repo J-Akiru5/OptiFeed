@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A cleared safe-mode refusal no longer keeps the dashboard's health alert glowing (#729).** `deviceHealthNeedsAction` treated any refusal inside the 24-hour lookback as an active alert, so the field unit's 22:00 safe-mode refusal kept the alerts panel lit after safe mode cleared at 22:30 — hours after nothing was wrong. A refusal is now actionable for 15 minutes; it remains visible as history for the rest of the window, and `safeMode`/`faults` stay the authority on whether the unit needs attention now.
 
 
+### Security
+
+- **Next.js is upgraded from 16.4.2 to 16.4.6.** The seven moderate advisories affecting 16.4.2 (image SVG bypass, HttpOnly cookie exposure, cross-client response injection, `use cache` cache disclosure/poisoning across binary arguments/root params, and `unstable_cache()` root-param disclosure) are fixed in 16.4.5; 16.4.6 adds the latest 16.4.x backports. The minimum-patch choice avoids the broader 16.5.1 minor. React, next-intl, Prisma and the app configuration are unchanged; `next typegen` + typecheck and the focused advisor/Next-config tests pass.
+
 ## [1.59.1] - 2026-11-08
 
 ### Changed

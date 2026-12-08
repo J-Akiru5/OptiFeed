@@ -9,7 +9,7 @@ row volume, without touching the production project.
 | Item | Value |
 |---|---|
 | Commit | `9d3caaf` (merge of PR #101 into `develop`) + the auth fast path |
-| Runtime | Windows, Node 24, Next.js 16.4.2, production build (`next start`) |
+| Runtime | Windows, Node 24, Next.js 16.4.6, production build (`next start`) |
 | Database | PostgreSQL 16 (embedded, local, `initdb --encoding=UTF8`), 29 Prisma migrations |
 | Auth | Local ES256 JWKS fixture + a `@supabase/ssr`-shaped session cookie; same `getClaims()` path as production |
 | Dataset | 10,056 `FeedEvent` rows, 56 seeded feed events, 45 feed-level logs, 4 biomass logs, 3 FCR reports |

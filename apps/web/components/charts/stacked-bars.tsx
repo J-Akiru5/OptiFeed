@@ -31,6 +31,8 @@ export interface StackedBarsProps extends ChartProps {
 /** Bars per day, split by source (scheduled / dashboard / button). */
 export function StackedBars({
 	title,
+	titleHref,
+	plotHref,
 	summary,
 	labels,
 	stack,
@@ -70,6 +72,8 @@ export function StackedBars({
 	return (
 		<ChartFrame
 			title={title}
+			titleHref={titleHref}
+			plotHref={plotHref}
 			summary={summary}
 			emptyLabel={labels.empty}
 			isEmpty={rows.length === 0}

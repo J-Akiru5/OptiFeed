@@ -295,7 +295,20 @@ export function PondSettingsForm({
 
 	const gramFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
 	const densityFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+	const moneyFormat = new Intl.NumberFormat(locale, {
+		style: "currency",
+		currency: "PHP",
+		maximumFractionDigits: 2,
+	});
 	const grams = (value: number) => `${gramFormat.format(Math.round(value))} g`;
+	const money = (value: number) => moneyFormat.format(value);
+
+	const feedPrice = Number.parseFloat(draft.feedPricePerKg);
+	const hasFeedPrice = Number.isFinite(feedPrice) && feedPrice > 0;
+	const dailyFeedCost =
+		hasFeedPrice && preview.dailyG !== null ? (preview.dailyG / 1000) * feedPrice : null;
+	const mealFeedCost =
+		hasFeedPrice && preview.perMealG !== null ? (preview.perMealG / 1000) * feedPrice : null;
 
 	const population = Number.parseInt(draft.population, 10);
 	const area = Number.parseFloat(draft.areaM2);
@@ -503,6 +516,22 @@ export function PondSettingsForm({
 						</dt>
 						<dd className="mt-0.5 text-sm font-black text-[#0A3D62] dark:text-gray-100">
 							{preview.perMealG !== null ? grams(preview.perMealG) : "—"}
+						</dd>
+					</div>
+					<div>
+						<dt className="text-[10px] font-black tracking-wider text-[#3D5568] uppercase dark:text-gray-400">
+							{t("derivedDailyCost")}
+						</dt>
+						<dd className="mt-0.5 text-sm font-black text-[#0A3D62] dark:text-gray-100">
+							{dailyFeedCost !== null ? money(dailyFeedCost) : "—"}
+						</dd>
+					</div>
+					<div>
+						<dt className="text-[10px] font-black tracking-wider text-[#3D5568] uppercase dark:text-gray-400">
+							{t("derivedMealCost")}
+						</dt>
+						<dd className="mt-0.5 text-sm font-black text-[#0A3D62] dark:text-gray-100">
+							{mealFeedCost !== null ? money(mealFeedCost) : "—"}
 						</dd>
 					</div>
 					<div>

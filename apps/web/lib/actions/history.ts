@@ -47,6 +47,8 @@ export async function getFeedEvents(params: {
 	const where = {
 		deviceId: { in: validIds },
 		eventType: "feed_dispensed",
+		// Rows zeroed by a correction stay in the table for audit; they are not real dispenses.
+		grams: { gt: 0 },
 		...(filters.source ? { source: filters.source } : {}),
 		...(filters.recordedBetween ? { receivedAt: filters.recordedBetween } : {}),
 	};

@@ -289,6 +289,10 @@ vi.mock("@/lib/prisma", () => ({
 			count: vi.fn(async () => 0),
 		},
 		feedLevelLog: { findMany: vi.fn(async () => []) },
+		waterTempLog: {
+			aggregate: vi.fn(async () => ({ _min: { recordedAt: null } })),
+			count: vi.fn(async () => 0),
+		},
 		// The dashboard's chart readers use raw SQL; an empty result keeps every
 		// series on its empty state without inventing rows.
 		$queryRaw: vi.fn(async () => []),

@@ -1,3 +1,4 @@
+import { LogFeedDialog } from "@/components/LogFeedDialog";
 import { ScheduleControls } from "@/components/ScheduleControls";
 import { ScheduleEditor } from "@/components/ScheduleEditor";
 import { StuckRequestBanner } from "@/components/StuckRequestBanner";
@@ -186,7 +187,18 @@ export default async function SchedulePage() {
 				pondName={pond.name}
 				data={scheduleSnapshot}
 			/>
-			<DashboardPageHeader icon={CalendarClock} title={t("title")} description={t("desc")} />
+			<DashboardPageHeader
+				icon={CalendarClock}
+				title={t("title")}
+				description={t("desc")}
+				actions={
+					<LogFeedDialog
+						deviceId={energyDevice.id}
+						canWrite={writeAccess}
+						defaultGrams={energyDevice.gramsPerFeeding}
+					/>
+				}
+			/>
 
 			<HealthNotice health={deviceHealth} tone="themed" />
 

@@ -58,7 +58,7 @@ export function NextFeedingStrip({
 				aria-hidden="true"
 				className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-[#0A3D62]/5 dark:bg-[#5b9bd5]/10"
 			/>
-			<div className="relative flex min-w-0 flex-col gap-4 xl:flex-row xl:items-center xl:justify-between xl:gap-6">
+			<div className="relative flex min-w-0 flex-col gap-4 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between xl:gap-4">
 				<div className="flex min-w-0 items-center gap-3 min-[1700px]:min-w-[10rem] min-[1700px]:flex-1">
 					<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0A3D62]/5 text-[#0A3D62] dark:bg-white/5 dark:text-[#8fc0ea]">
 						<Clock aria-hidden="true" className="h-5 w-5" />
@@ -100,7 +100,7 @@ export function NextFeedingStrip({
 					</span>
 				</div>
 
-				<dl className="flex items-end gap-6 xl:border-l xl:border-gray-100 xl:pl-6 dark:xl:border-gray-700/60">
+				<dl className="flex flex-wrap items-end gap-4">
 					<div>
 						<dt className="text-[10px] font-bold uppercase tracking-wider text-[#3D5568] dark:text-gray-400">
 							{volumeLabel}

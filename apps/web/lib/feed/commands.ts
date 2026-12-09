@@ -8,8 +8,9 @@ import {
 	resolveDailyCapG,
 	resolveFeedNowLimitG,
 } from "@/lib/limits";
+import type { DeviceStatusPolicy } from "@/lib/device-status";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
-import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFeedingLimits, type FeedingCaps } from "@/lib/settings/feeding-caps";
 import type { FeedRequest, Prisma, PrismaClient } from "@prisma/client";
 
 /**
@@ -157,13 +158,51 @@ async function lockDeviceRow(db: CommandDb, input: ManualFeedInput): Promise<voi
  * message and writes no FeedRequest, so a remote command that safety rejects
  * can never look like it was accepted.
  */
+/**
+ * The platform settings the manual-feed decision needs.
+ *
+ * Read once, *before* the transaction opens. Fetching them through the global
+ * client from inside the interactive transaction needs a second pooled
+ * connection while that transaction already holds one: every device polls
+ * `/api/ingest` and `/api/feed-command` every few seconds, so the wait can
+ * outlast the transaction budget and abort the command with P2028 ("query
+ * cannot be executed on an expired transaction"). The member then sees the
+ * generic "Failed to create feed request" even though nothing is wrong with
+ * the pond, the device, or the daily ceiling.
+ */
+type ManualFeedSettings = {
+	feedingLimits: FeedingCaps;
+	deviceStatusPolicy: DeviceStatusPolicy;
+};
+
+async function readManualFeedSettings(): Promise<ManualFeedSettings> {
+	const [feedingLimits, deviceStatusPolicy] = await Promise.all([
+		getFeedingLimits(),
+		getDeviceStatusPolicy(),
+	]);
+	return { feedingLimits, deviceStatusPolicy };
+}
+
+/**
+ * A user-facing button, so the budget is sized for a slow round trip rather
+ * than for a batch job. The device heartbeat can hold the `EnergyDevice` row
+ * for the length of one ingest; that must not cost the operator their dose.
+ */
+const MANUAL_FEED_TX_TIMEOUT_MS = 15_000;
+const MANUAL_FEED_TX_MAX_WAIT_MS = 5_000;
+
 export async function createManualFeedRequest(
 	db: CommandDb,
 	input: ManualFeedInput,
 ): Promise<ManualFeedOutcome> {
+	const settings = await readManualFeedSettings();
+
 	if (canOpenTransaction(db)) {
 		try {
-			return await db.$transaction((tx) => queueManualFeedRequest(tx, input));
+			return await db.$transaction(
+				(tx) => queueManualFeedRequest(tx, input, settings),
+				{ timeout: MANUAL_FEED_TX_TIMEOUT_MS, maxWait: MANUAL_FEED_TX_MAX_WAIT_MS },
+			);
 		} catch (error) {
 			if (!isUniqueViolation(error)) throw error;
 			// The transaction rolled back. A writer that did not take the device
@@ -179,7 +218,7 @@ export async function createManualFeedRequest(
 	}
 
 	try {
-		return await queueManualFeedRequest(db, input);
+		return await queueManualFeedRequest(db, input, settings);
 	} catch (error) {
 		if (isUniqueViolation(error)) {
 			throw new FeedRequestAlreadyPendingError(input.deviceId);
@@ -191,6 +230,7 @@ export async function createManualFeedRequest(
 async function queueManualFeedRequest(
 	db: CommandDb,
 	input: ManualFeedInput,
+	settings: ManualFeedSettings,
 ): Promise<ManualFeedOutcome> {
 	await lockDeviceRow(db, input);
 
@@ -234,7 +274,7 @@ async function queueManualFeedRequest(
 
 	// N10: reject while the device is offline — it cannot pick the request up,
 	// so queueing it would silently strand the dose.
-	if (isDeviceUnreachable(device.lastSeenAt, new Date(), await getDeviceStatusPolicy())) {
+	if (isDeviceUnreachable(device.lastSeenAt, new Date(), settings.deviceStatusPolicy)) {
 		return {
 			ok: false,
 			code: "offline",
@@ -292,7 +332,7 @@ async function queueManualFeedRequest(
 	}
 
 	// The platform factor and a calibrated hopper may only lower the daily ceiling.
-	const limits = await getFeedingLimits();
+	const limits = settings.feedingLimits;
 	const dailyCapG = resolveDailyCapG({
 		configuredCapG: device.dailyCapG,
 		hopperCapacityG: device.hopperCapacityG,

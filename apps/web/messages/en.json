@@ -1135,6 +1135,7 @@
 			"sampleLengthCol": "Length",
 			"sgrTitle": "Specific Growth Rate",
 			"sgrOverall": "Overall since first sampling",
+			"sgrLatest": "Latest interval",
 			"sgrAverageGain": "Average daily gain",
 			"sgrUnit": "%/day",
 			"sgrExplain": "How fast the fish gain weight each day, as a percentage of their body weight.",

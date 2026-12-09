@@ -1476,6 +1476,7 @@
 		"dashboard.growth.seedBadge",
 		"dashboard.growth.sgrAverageGain",
 		"dashboard.growth.sgrExplain",
+		"dashboard.growth.sgrLatest",
 		"dashboard.growth.sgrOverall",
 		"dashboard.growth.sgrReasons.insufficientSamples",
 		"dashboard.growth.sgrReasons.intervalTooShort",

@@ -73,14 +73,19 @@ test.describe("QA release-critical flows", () => {
 		await page.locator("#sampleCount").fill("20");
 		await page.locator("#batchLabel").fill(batch);
 
+		// A sample only drives the feeder once a staff member confirms it
+		// (#1003); without this the Save button stays disabled and the click
+		// waits until the test times out.
+		await page.locator("#biomass-confirm").check();
+		await expect(page.getByRole("button", { name: "Save Sample" })).toBeEnabled();
 		await page.getByRole("button", { name: "Save Sample" }).click();
 
 		// The ration may be applied, kept by the safety guard, or skipped. All
 		// are valid outcomes for this fixture; the sample must still be saved.
+		// Titles come from `feedPerFeeding` / `resultUnchangedTitle` /
+		// `resultSkippedTitle` in en.json.
 		await expect(
-			page.getByText(
-				/Feed to dispense per feeding|Calculated dose .* not applied|Device schedule not changed/,
-			),
+			page.getByText(/Feed to dispense per feeding|Current schedule|No schedule update/),
 		).toBeVisible({ timeout: 20_000 });
 		await expect(page.getByText("Saved to")).toBeVisible();
 		await expect(page.getByText(batch, { exact: true }).first()).toBeVisible();

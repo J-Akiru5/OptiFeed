@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.61.8] - 2026-12-09
+
+### Fixed
+
+- **The dashboard now shows the firmware temperature-sensor fault.** Firmware 1.11.2 reports `Fault::TEMP_SENSOR` at bit 5 (32), but the app's fault map stopped at `safe_mode` (bit 4). The dashboard therefore said "No faults reported" while the unit's FAULT lamp was on. The map, the health label and a regression test now cover bit 5. App-only; no migration and no firmware change.
 ## [1.61.7] - 2026-12-09
 
 ### Added

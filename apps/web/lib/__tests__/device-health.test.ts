@@ -27,6 +27,7 @@ describe("faultsFromMask", () => {
 		expect(faultsFromMask(1 << 2)).toEqual(["rtc"]);
 		expect(faultsFromMask(1 << 3)).toEqual(["relay_overrun"]);
 		expect(faultsFromMask(1 << 4)).toEqual(["safe_mode"]);
+		expect(faultsFromMask(1 << 5)).toEqual(["temp_sensor"]);
 		expect(faultsFromMask((1 << 1) | (1 << 4))).toEqual(["hopper_sensor", "safe_mode"]);
 	});
 

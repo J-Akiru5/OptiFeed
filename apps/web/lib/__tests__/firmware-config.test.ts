@@ -63,6 +63,8 @@ const DEVICE = {
 	hopperEmptyCm: 30,
 	dailyCapG: 2000,
 	maxDispenseMs: 300_000,
+	waterTempExpected: true,
+	hopperExpected: true,
 };
 
 function build(
@@ -94,6 +96,8 @@ describe("firmware config defaults", () => {
 			heartbeat_interval_s: 5,
 			ota_check_interval_s: 1800,
 			ota_min_rssi_dbm: -75,
+			water_temp_expected: 1,
+			hopper_expected: 1,
 		});
 	});
 
@@ -208,6 +212,34 @@ describe("buildFirmwareConfig", () => {
 		});
 		expect(config.weak_after_min).toBe(3);
 		expect(config.offline_after_min).toBe(12);
+	});
+
+	it("sends the expected-sensor policy as integer 0/1", () => {
+		// Installed (the default): the firmware faults a missing sensor.
+		const installed = build();
+		expect(installed.water_temp_expected).toBe(1);
+		expect(installed.hopper_expected).toBe(1);
+
+		// Intentionally unplugged: 0 suppresses the fault on the device.
+		const unplugged = build({ waterTempExpected: false, hopperExpected: false });
+		expect(unplugged.water_temp_expected).toBe(0);
+		expect(unplugged.hopper_expected).toBe(0);
+		// The policy is part of the config revision the unit acknowledges.
+		expect(unplugged.rev).not.toBe(installed.rev);
+
+		// One flag does not move the other.
+		const tempOnly = build({ waterTempExpected: false });
+		expect(tempOnly.water_temp_expected).toBe(0);
+		expect(tempOnly.hopper_expected).toBe(1);
+	});
+
+	it("keeps both sensors expected when a call site sends no policy", () => {
+		const config = buildFirmwareConfig({
+			device: { ...DEVICE, waterTempExpected: undefined, hopperExpected: undefined },
+			gates: FIRMWARE_DEFAULTS,
+		});
+		expect(config.water_temp_expected).toBe(1);
+		expect(config.hopper_expected).toBe(1);
 	});
 
 	it("sends the motor floor from the gate row through the normal payload (#661)", () => {

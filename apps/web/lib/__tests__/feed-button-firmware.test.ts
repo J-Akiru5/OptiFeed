@@ -131,8 +131,8 @@ describe("loop() decides whether a falling edge is a real press", () => {
 	});
 });
 
-describe("the GPIO interrupt is masked while the relay is on", () => {
-	it("masks the button interrupt before the relay energizes", () => {
+describe("the feed button is polled, not interrupt-driven", () => {
+	it("discards a candidate press before the relay energizes", () => {
 		const dispense = bodyOf(
 			"void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration) {",
 		);
@@ -142,20 +142,29 @@ describe("the GPIO interrupt is masked while the relay is on", () => {
 		);
 
 		const mask = bodyOf("void maskFeedButtonInterrupt() {");
-		expect(mask).toContain("gpio_intr_disable((gpio_num_t)BUTTON_PIN)");
 		expect(mask).toContain("discardQueuedFeedButtonPress()");
+		expect(mask).toContain("feedButtonIsrMasked = true;");
+		// The GPIO ISR crashed on a bad handler pointer (2026-11-10 core dump).
+		expect(firmware).not.toContain("attachInterrupt(digitalPinToInterrupt(BUTTON_PIN)");
+		expect(mask).not.toContain("gpio_intr_disable(");
 	});
 
-	it("re-enables it only after the dose and its quiet window", () => {
+	it("clears the post-dose quiet window after the dose", () => {
 		const loop = bodyOf("void loop() {");
 		expect(loop).toContain(
 			"if (!feederActive && !buttonQuietWindowActive()) unmaskFeedButtonInterrupt();",
 		);
 
 		const unmask = bodyOf("void unmaskFeedButtonInterrupt() {");
-		expect(unmask).toContain("gpio_intr_enable((gpio_num_t)BUTTON_PIN)");
-		// A latched edge must not become a feed when the interrupt comes back.
 		expect(unmask).toContain("dispenseQuietUntilMs = millis() + 200UL;");
+		expect(unmask).toContain("feedButtonIsrMasked = false;");
+		expect(unmask).not.toContain("gpio_intr_enable(");
+	});
+
+	it("polls the button from handleButton and kickWatchdog", () => {
+		expect(bodyOf("void handleButton() {")).toContain("pollFeedButton();");
+		expect(bodyOf("void kickWatchdog() {")).toContain("pollFeedButton();");
+		expect(bodyOf("void pollFeedButton() {")).toContain("digitalRead(BUTTON_PIN)");
 	});
 });
 
@@ -166,11 +175,11 @@ describe("telemetry and the existing paths keep working", () => {
 		expect(telemetry).toContain("buttonGlitchCount");
 	});
 
-	it("keeps the boot-hold Wi-Fi reset before the interrupt is attached", () => {
+	it("keeps the boot-hold Wi-Fi reset before the feed-button init", () => {
 		const setup = firmware.slice(firmware.indexOf("void setup()"));
 		expect(setup.indexOf("bootButtonResetHeld()")).toBeGreaterThan(-1);
 		expect(setup.indexOf("bootButtonResetHeld()")).toBeLessThan(
-			setup.indexOf("attachInterrupt(digitalPinToInterrupt(BUTTON_PIN)"),
+			setup.indexOf("[INIT] Feed button GPIO"),
 		);
 	});
 
@@ -182,7 +191,7 @@ describe("telemetry and the existing paths keep working", () => {
 		expect(download).not.toContain('dispenseFeed(cachedButtonFeedGrams, "button", String())');
 	});
 
-	it("is firmware 1.10.0", () => {
-		expect(firmware).toContain('#define FW_VERSION "1.11.1"');
+	it("is firmware 1.11.2", () => {
+		expect(firmware).toContain('#define FW_VERSION "1.11.2"');
 	});
 });

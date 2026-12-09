@@ -269,6 +269,30 @@ export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 		group: "device",
 		editable: false,
 	},
+	// Expected-sensor policy. A missing probe/sensor is a fault by default; the
+	// dashboard can mark one as intentionally unplugged for this installation.
+	// Integer 0/1 (the firmware reads them with the integer envelope) and
+	// `defaultValue: 1` keeps an old server's silence = "expected".
+	{
+		id: "water_temp_expected",
+		key: "water_temp_expected",
+		min: 0,
+		max: 1,
+		integer: true,
+		defaultValue: 1,
+		group: "device",
+		editable: false,
+	},
+	{
+		id: "hopper_expected",
+		key: "hopper_expected",
+		min: 0,
+		max: 1,
+		integer: true,
+		defaultValue: 1,
+		group: "device",
+		editable: false,
+	},
 	{
 		id: "hopper_refill_margin_pct",
 		key: "hopper_refill_margin_pct",
@@ -724,6 +748,13 @@ export interface DeviceConfigInput {
 	tempOffsetC: number | null | undefined;
 	hopperFullCm: number | null | undefined;
 	hopperEmptyCm: number | null | undefined;
+	/**
+	 * Expected-sensor policy (per device). A missing probe/sensor is a fault by
+	 * default; `false` marks it as intentionally unplugged. Absent keeps the
+	 * firmware's "expected" default, so an older call site changes nothing.
+	 */
+	waterTempExpected?: boolean | null;
+	hopperExpected?: boolean | null;
 	/** Resolved daily ceiling (`resolveDailyCapG`), already factor/hopper capped. */
 	dailyCapG: number;
 	/** Platform relay-time cap (`feeding.limits.maxDispenseMs`). */
@@ -767,12 +798,19 @@ export function buildFirmwareConfig(input: BuildFirmwareConfigInput): FirmwareCo
 		values[id] = value === null || value === undefined ? field.defaultValue : value;
 	};
 
+	// A boolean column rides the integer 0/1 envelope; absent keeps "expected".
+	const setFlag = (id: string, expected: boolean | null | undefined) => {
+		set(id, expected === null || expected === undefined ? undefined : expected ? 1 : 0);
+	};
+
 	set("grams_per_feeding", input.device.gramsPerFeeding);
 	set("button_feed_grams", input.device.buttonFeedGrams);
 	set("grams_per_second", input.device.gramsPerSecond);
 	set("temp_offset_c", input.device.tempOffsetC);
 	set("hopper_full_cm", input.device.hopperFullCm);
 	set("hopper_empty_cm", input.device.hopperEmptyCm);
+	setFlag("water_temp_expected", input.device.waterTempExpected);
+	setFlag("hopper_expected", input.device.hopperExpected);
 	set("max_grams_per_day", input.device.dailyCapG);
 	set("max_dispense_ms", input.device.maxDispenseMs);
 	set("weak_after_min", input.deviceStatus?.weakAfterMin);

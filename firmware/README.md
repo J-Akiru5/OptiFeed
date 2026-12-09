@@ -375,8 +375,9 @@ should still be fixed:
 - 10 kOhm pull-up from GPIO 23 to 3V3: the internal pull-up alone is too weak for
   a long run next to the motor.
 - 100 nF from GPIO 23 to GND at the pin, so RF and switching noise is shunted.
-- Flyback diode across the motor (stripe/cathode to motor +), so the collapsing
-  coil current does not couple into the button wiring.
+- RC snubber (or MOV) across the relay contacts, so the arc at switch-off does not couple
+  into the button wiring. The load is 220 V AC, so a flyback diode — a DC-coil device — does
+  not apply here.
 - Twist the button pair and keep it away from the motor and relay wiring.
 - Recommended nearby: 100 nF on GPIO 16 and 17, and 470-1000 uF on the 5 V rail.
 
@@ -387,7 +388,7 @@ logs `[BUTTON] cooldown` and does not dispense.
 ## Firmware 1.6.0 fail-safe model
 
 Firmware 1.6.0 makes the unit behave safely **without** the wiring fixes listed
-above (pull-up, 100 nF, flyback diode, bulk capacitor). It was driven by the CICT
+above (pull-up, 100 nF, contact snubber, bulk capacitor). It was driven by the CICT
 Building A field evidence in `docs/hardware/2026-10-28-cict-pin-map-and-health.md`:
 phantom button feeds, a hopper reading flapping 0 % <-> 47 % in under a minute,
 brownout reset loops with the motor on the same supply, and one task-watchdog

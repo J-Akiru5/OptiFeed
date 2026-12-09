@@ -20,6 +20,11 @@ import prisma from "@/lib/prisma";
 import { BUTTON_FEED_CHANGED_EVENT } from "@/lib/settings/button-feed";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 import {
+	type DeviceSensorPolicy,
+	SENSOR_POLICY_CHANGED_EVENT,
+	sensorPolicySchema,
+} from "@/lib/settings/sensor-policy";
+import {
 	type PondDeviceConflict,
 	type PondSettingsFieldError,
 	buildPondDeviceConstraints,
@@ -512,5 +517,82 @@ export async function updateDeviceButtonFeed(
 		if (denied) return denied;
 		console.error("Failed to update the button feed amount:", error);
 		return { success: false, error: "Failed to update the button feed amount" };
+	}
+}
+
+/**
+ * Mark a sensor as installed or intentionally unplugged (expected-sensor policy).
+ *
+ * A missing DS18B20 probe or HC-SR04 hopper sensor is a FAULT by default; some
+ * installations deliberately run without one. The flags are a per-device
+ * installation fact, so they are a feeding-adjacent control guarded by the same
+ * revocable `control_feeder` permission. The update and its
+ * `sensor_policy_changed` audit row commit together, with the previous values in
+ * the metadata so the transition is readable afterwards. The device applies the
+ * pair on its next poll (`water_temp_expected` / `hopper_expected`).
+ */
+export async function updateDeviceSensorPolicy(
+	deviceId: string,
+	policy: DeviceSensorPolicy,
+): Promise<{
+	success: boolean;
+	error?: string;
+	waterTempExpected?: boolean;
+	hopperExpected?: boolean;
+	code?: ActionDenialReason;
+}> {
+	try {
+		await requirePermission("control_feeder");
+		const parsed = sensorPolicySchema.safeParse(policy);
+		if (!parsed.success) {
+			return { success: false, error: formatZodError(parsed.error) };
+		}
+
+		const ownerId = await getCurrentPondOwnerId();
+		const device = await prisma.energyDevice.findFirst({
+			where: { id: deviceId, pond: { ownerId } },
+			select: { id: true, waterTempExpected: true, hopperExpected: true },
+		});
+		if (!device) {
+			return { success: false, error: "Device not found" };
+		}
+
+		await prisma.$transaction([
+			prisma.energyDevice.update({
+				where: { id: device.id },
+				data: {
+					waterTempExpected: parsed.data.waterTempExpected,
+					hopperExpected: parsed.data.hopperExpected,
+				},
+			}),
+			prisma.deviceStateEvent.create({
+				data: {
+					deviceId: device.id,
+					eventType: SENSOR_POLICY_CHANGED_EVENT,
+					source: "user",
+					actorId: ownerId,
+					metadata: {
+						waterTempExpected: parsed.data.waterTempExpected,
+						hopperExpected: parsed.data.hopperExpected,
+						previousWaterTempExpected: device.waterTempExpected,
+						previousHopperExpected: device.hopperExpected,
+					},
+				},
+			}),
+		]);
+
+		revalidatePath("/[locale]/(dashboard)/dashboard/settings/hardware", "page");
+		revalidatePath("/[locale]/(dashboard)", "layout");
+		return {
+			success: true,
+			waterTempExpected: parsed.data.waterTempExpected,
+			hopperExpected: parsed.data.hopperExpected,
+		};
+	} catch (error) {
+		rethrowIfNavigationError(error);
+		const denied = actionDenialResult(error);
+		if (denied) return denied;
+		console.error("Failed to update the sensor policy:", error);
+		return { success: false, error: "Failed to update the sensor policy" };
 	}
 }

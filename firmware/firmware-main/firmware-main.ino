@@ -142,7 +142,7 @@
 
 // Reported at boot and in the heartbeat body so the fleet and the OTA rollout
 // can tell builds apart. Bump on every firmware change.
-#define FW_VERSION "1.11.1"
+#define FW_VERSION "1.11.2"
 // Board string the signed manifest must carry. One value for every unit this
 // firmware runs on (ESP32-WROOM-32U); a manifest for another board is refused.
 #define FW_BOARD "wroom32u"
@@ -889,9 +889,11 @@ bool readHopperLevel(float &percent, float &cm);
 int8_t netJitter();
 void discardQueuedFeedButtonPress();
 bool buttonQuietWindowActive();
+void pollFeedButton();
 
 void kickWatchdog() {
   if (watchdogSubscribed) esp_task_wdt_reset();
+  pollFeedButton();
   // A blocking HTTPS call can delay loop() past the end of a short dose. The
   // relay is switched off here, at every network boundary, instead of waiting
   // for the next pass.
@@ -899,37 +901,22 @@ void kickWatchdog() {
   serviceIndicators();
 }
 
-// The feed-button line is long and picks up motor noise. The core dump from the
-// 2026-11-10 field unit shows the GPIO ISR (__onPinInterrupt) crashing on a bad
-// handler pointer while the relay was on. The button is already ignored during
-// and after a dose, so mask its GPIO interrupt for that window at the
-// peripheral and re-enable it once the post-dose quiet window has passed.
+// The feed-button line is long and picks up motor noise. The 2026-11-10 field
+// core dump showed the GPIO ISR (__onPinInterrupt) crashing on a bad handler
+// pointer while the relay was on, so the button is polled instead (no ISR).
+// These two hooks keep the post-dose behaviour: a candidate press during the
+// relay window is discarded, and the button stays quiet for 200 ms after OFF.
 void maskFeedButtonInterrupt() {
   if (feedButtonIsrMasked) return;
   discardQueuedFeedButtonPress();
-  const esp_err_t err = gpio_intr_disable((gpio_num_t)BUTTON_PIN);
   feedButtonIsrMasked = true;
-  if (err != ESP_OK) {
-    Serial.printf("[BUTTON] WARN: could not mask ISR (%d)\n", (int)err);
-  } else {
-    Serial.println("[BUTTON] ISR masked while the relay is on");
-  }
 }
 
 void unmaskFeedButtonInterrupt() {
   if (!feedButtonIsrMasked) return;
-  // A latched edge can fire once when the interrupt is re-enabled. Hold the
-  // button quiet for a short extra grace period so that edge cannot become a
-  // feed after the normal quiet window has ended.
   dispenseQuietUntilMs = millis() + 200UL;
   discardQueuedFeedButtonPress();
-  const esp_err_t err = gpio_intr_enable((gpio_num_t)BUTTON_PIN);
   feedButtonIsrMasked = false;
-  if (err != ESP_OK) {
-    Serial.printf("[BUTTON] WARN: could not re-enable ISR (%d)\n", (int)err);
-  } else {
-    Serial.println("[BUTTON] ISR re-enabled after the dose");
-  }
 }
 
 // Event ID counter — combined with esp_random() for uniqueness across reboots
@@ -3670,7 +3657,14 @@ void raiseFaultEvent(fw::Fault fault) {
 
 void recordHopperEcho(bool echoSeen) {
   lastHopperEchoCheckMs = millis();
-  recordFault(fw::Fault::HOPPER_SENSOR, hopperSensorHealth.update(echoSeen));
+  // The debounced sensor state keeps running while the sensor is "not
+  // expected", so re-enabling it starts from the current readings instead of a
+  // stale count. An expected-but-missing sensor is the fault; an intentionally
+  // unplugged one reports false, which clears the *present* bit only - a
+  // latched bit still needs the operator's acknowledgement (GPIO 17 tap).
+  const bool sensorOk = !hopperSensorHealth.update(echoSeen);
+  recordFault(fw::Fault::HOPPER_SENSOR,
+              fw::sensorFaultExpected(deviceConfig.hopperExpected >= 0.5f, sensorOk));
 }
 
 // One HC-SR04 ping, used only when no heartbeat has read the hopper recently
@@ -3819,8 +3813,9 @@ void setup() {
     clearSafetyStateForReset();   // a deliberate reset hold also leaves safe mode
     credentialsResetAtBoot = true;
   }
-  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onFeedButtonPress, FALLING);
-  Serial.printf("[INIT] Feed button GPIO%d: falling-edge interrupt, %lums debounce, "
+  // Feed button is polled (no GPIO ISR): the 2026-11-10 core dump showed
+  // __onPinInterrupt crashing on a bad handler pointer under motor noise.
+  Serial.printf("[INIT] Feed button GPIO%d: polled, %lums debounce, "
                 "%d ms confirmation, %lus boot grace\n",
                 BUTTON_PIN, (unsigned long)deviceConfig.buttonDebounceMs,
                 BUTTON_CONFIRM_SAMPLES * BUTTON_CONFIRM_SAMPLE_MS,
@@ -4684,6 +4679,25 @@ void discardQueuedFeedButtonPress() {
   portEXIT_CRITICAL(&feedButtonMux);
 }
 
+// Polled edge detector (no GPIO ISR). Keeps the same debounce and boot grace
+// the ISR used. Called from loop()/handleButton() and from kickWatchdog(), so a
+// press during a blocking HTTPS call is still seen.
+void pollFeedButton() {
+  static bool lastLevel = HIGH;
+  const bool level = digitalRead(BUTTON_PIN);
+  const unsigned long now = millis();
+  if (lastLevel == HIGH && level == LOW) {
+    if (now >= (unsigned long)deviceConfig.buttonStartupGraceMs &&
+        now - feedButtonLastEdgeMs >= (unsigned long)deviceConfig.buttonDebounceMs) {
+      feedButtonLastEdgeMs = now;
+      portENTER_CRITICAL(&feedButtonMux);
+      feedButtonPressQueued = true;   // at most one pending press, ever
+      portEXIT_CRITICAL(&feedButtonMux);
+    }
+  }
+  lastLevel = level;
+}
+
 // True from relay ON until 2 s after relay OFF, whatever started the dispense.
 bool buttonQuietWindowActive() {
   if (feederActive) return true;
@@ -4740,6 +4754,7 @@ bool requestButtonDispense() {
 // A queued press is evaluated on the next loop pass. The shared dispense mutex
 // still drops it if the relay is busy.
 void handleButton() {
+  pollFeedButton();
   const unsigned long now = millis();
 
   // A line that keeps producing rejected edges is faulty, not pressed. More than
@@ -4992,6 +5007,10 @@ void sendTelemetry() {
   diag["faults_latched"] = faultManager.latchedMask();
   diag["faults_present"] = faultManager.presentMask();
   diag["last_fault"] = fw::faultName(faultManager.lastFault());
+  // Expected-sensor policy: false means the operator marked the probe/sensor
+  // as intentionally unplugged, so a missing reading is not a fault.
+  diag["water_temp_expected"] = deviceConfig.waterTempExpected >= 0.5f;
+  diag["hopper_expected"] = deviceConfig.hopperExpected >= 0.5f;
   diag["uptime_s"] = (millis() - bootTime) / 1000UL;
   diag["min_dispense_gap_s"] = (unsigned long)deviceConfig.minDispenseGapS;
   diag["max_dispenses_per_hour"] = (unsigned)deviceConfig.maxDispensesPerHour;
@@ -5021,13 +5040,21 @@ void sendTelemetry() {
   // anything outside 0..50 C. "Unknown" is an omitted value plus ok=false.
   tempSensor.requestTemperatures();
   const float rawTempC = tempSensor.getTempCByIndex(0);
-  if (fw::temperaturePlausible(rawTempC)) {
+  const bool waterTempOk = fw::temperaturePlausible(rawTempC);
+  if (waterTempOk) {
     doc["water_temp_c"] = rawTempC + deviceConfig.tempOffsetC;
     doc["water_temp_ok"] = true;
   } else {
     doc["water_temp_ok"] = false;
-    sensorInvalidCount++;
+    // An intentionally unplugged probe is not a sensor failure, so it does not
+    // grow the invalid-read counter (which stays a count of real failures).
+    if (deviceConfig.waterTempExpected >= 0.5f) sensorInvalidCount++;
   }
+  // A missing probe is its own FAULT bit unless the dashboard marked it as
+  // intentionally unplugged. Reporting false clears the present bit; a latched
+  // fault still needs the operator's acknowledgement.
+  recordFault(fw::Fault::TEMP_SENSOR,
+              fw::sensorFaultExpected(deviceConfig.waterTempExpected >= 0.5f, waterTempOk));
 
   // Device health metrics
   doc["free_heap"] = ESP.getFreeHeap();

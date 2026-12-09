@@ -61,6 +61,15 @@ inline const char *refusalReason(Refusal reason) {
 }
 
 // ---------------------------------------------------------------------------
+// Expected-sensor policy. A missing probe/sensor is a FAULT unless the
+// dashboard marks it as intentionally unplugged for this installation
+// (`water_temp_expected` / `hopper_expected` = 0 in the poll config). Pure, so
+// the rule is unit-tested without a board; the sketch only feeds it the two
+// booleans.
+// ---------------------------------------------------------------------------
+inline bool sensorFaultExpected(bool expected, bool sensorOk) { return expected && !sensorOk; }
+
+// ---------------------------------------------------------------------------
 // Dispense gate: one decision point for every source (button, schedule,
 // dashboard) so a limit cannot be bypassed by picking another trigger.
 // ---------------------------------------------------------------------------

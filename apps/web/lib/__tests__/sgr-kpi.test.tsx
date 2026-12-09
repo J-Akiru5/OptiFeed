@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 const labels: SgrKpiLabels = {
 	title: "Specific Growth Rate",
 	overall: "Overall since first sampling",
+	latest: "Latest interval",
 	averageGain: "Average daily gain",
 	unit: "%/day",
 	explanation: "How fast the fish gain weight each day, as a percentage of their body weight.",
@@ -16,24 +17,29 @@ const labels: SgrKpiLabels = {
 };
 
 describe("SgrKpi", () => {
-	it("shows the latest and overall SGR, the unit and the explanation", () => {
+	it("leads with the overall SGR and reports the latest interval underneath", () => {
 		const html = renderToStaticMarkup(
 			<SgrKpi
-				latestSgrPctPerDay={2.3104}
-				overallSgrPctPerDay={2.31}
-				averageDailyGainG={0.33}
+				latestSgrPctPerDay={0.8342}
+				overallSgrPctPerDay={4.2013}
+				averageDailyGainG={3.94}
 				reason={null}
 				labels={labels}
 			/>,
 		);
 
 		expect(html).toContain("Specific Growth Rate");
-		expect(html).toContain("2.31");
-		expect(html).toContain("%/day");
+		// The headline is the whole-cycle rate, not the latest interval.
+		expect(html).toContain("4.20");
 		expect(html).toContain("Overall since first sampling");
+		expect(html.indexOf("4.20")).toBeLessThan(html.indexOf("0.83"));
+		// The latest interval is still shown, explicitly labelled.
+		expect(html).toContain("Latest interval");
+		expect(html).toContain("0.83");
+		expect(html).toContain("%/day");
 		expect(html).toContain("Average daily gain");
 		expect(html).toContain("How fast the fish gain weight each day");
-		expect(html).toContain("0.3 g/day");
+		expect(html).toContain("3.9 g/day");
 		expect(html).not.toContain("Log at least two samplings");
 	});
 
@@ -64,6 +70,7 @@ describe("SgrKpi", () => {
 		);
 
 		expect(html).toContain("text-red-600");
+		expect(html).toContain("-0.80");
 		expect(html).toContain("-1.20");
 	});
 });

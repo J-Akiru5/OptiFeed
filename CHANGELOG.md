@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.62.0] - 2026-12-09
+
+### Added
+
+- **A missing sensor is now a fault unless the pond marks it as intentionally unplugged (#996).** A detached DS18B20 only reported `water_temp_ok: false` and never raised a fault, so an accidental disconnect looked identical to a deliberate one. Each device now carries two expected/installed flags, `waterTempExpected` and `hopperExpected` (boolean, default `true`); an expected-but-missing probe raises the new `TEMP_SENSOR` bit (32, bit 5), lights the FAULT lamp and appears in device health, while a sensor marked as intentionally unplugged reports that state and raises nothing. The additive migration `20261209080000_add_sensor_expected_flags` adds both columns `NOT NULL DEFAULT true`, so every existing device keeps today's behaviour and no row is rewritten.
+- **Settings → Hardware has a sensor policy form for the two flags (#996).** The firmware config carries `water_temp_expected` / `hopper_expected` on both the versioned and the flat poll path, and the hopper fault is gated by the same policy.
+- **Firmware 1.11.2 implements the policy on the unit.** `Fault::TEMP_SENSOR` at bit 5, `sensorFaultExpected()` in `safety.h`, hopper gating on the echo, and a polled feed button instead of the interrupt path. The demo unit already runs this image; the OTA channel is unchanged.
+
+### Changed
+
+- **The SGR KPI leads with the overall rate since the first sampling (#1019).** The headline used to be the most recent sampling interval, which falls as fish grow and reads as a sudden slowdown — 0.83 %/day on the demo pond — even though the whole-cycle rate was 4.20 %/day. The latest interval remains visible as a labelled second line. The Hopkins formula in `lib/sgr.ts` is unchanged; this is presentation only.
+
+### Fixed
+
+- **The hardware guide now describes the machine that exists (#1001).** The unit switches a 220 V AC speed-control motor and an AC blower through the relay, so the advice to fit a flyback diode (correct only for a DC coil) is replaced by an RC snubber or MOV, and the 12 V DC motor assumption is removed. Unverified points — relay coil voltage, contact side, earth/RCD — are recorded as open checks rather than asserted.
+
+## [1.61.8] - 2026-12-09
+
+### Fixed
+
+- **The dashboard now shows the firmware temperature-sensor fault.** Firmware 1.11.2 reports `Fault::TEMP_SENSOR` at bit 5 (32), but the app's fault map stopped at `safe_mode` (bit 4). The dashboard therefore said "No faults reported" while the unit's FAULT lamp was on. The map, the health label and a regression test now cover bit 5. App-only; no migration and no firmware change.
+## [1.61.7] - 2026-12-09
+
+### Added
+
+- **A biomass entry now has to be confirmed by staff before it can move the feeder (#1003, #1006).** The Biomass Log form shows the resulting dose and requires an explicit acknowledgement; the sample records `validatedAt` and `validatedBy`, so history can distinguish a confirmed measurement from an unconfirmed one.
+- **A validated entry recalculates immediately, including inside the growth-plan window (#1006).** The 15-day adjustment interval no longer suppresses a staff-confirmed sample. The 10 % per-adjustment cap, the daily cap, the relay-time window, the 5 000 g sanity bound and the 50 % deviation gate all still apply, and each has a test.
+- **The dose uses the live count.** Stocked minus recorded mortality, falling back to the pond population only when no cycle exists — the same count the settings path already used.
+- **Editing or deleting a sample now recomputes the dose** from the newest remaining sample, and every skipped or rejected update is recorded instead of only logged.
+
+### Fixed
+
+- Offline replay carries the operator's confirmation, so a queued sample no longer fails on replay (#1009).
+- The assistant no longer auto-validates a biomass entry; it asks the staff member to confirm in the form (#1009).
+- The Growth page no longer shows a stale "next adjustment" note after a validated sample moved the dose (#1009).
 ## [1.61.6] - 2026-12-09
 
 ### Added

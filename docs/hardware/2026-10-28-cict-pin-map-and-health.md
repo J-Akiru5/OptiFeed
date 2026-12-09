@@ -55,7 +55,7 @@ listed together.
 | 26 | WI-FI lamp (blue): LED + 100 Ω to GND | 1.8.0. Solid = joined the saved network, 1 Hz blink = setup portal, off = not connected |
 | — | POWER lamp (white) | No GPIO: 5 V rail + 330 Ω, always on in hardware |
 | — | FEEDING lamp (green) | No GPIO: LED + 200 Ω tapped onto the relay control line (GPIO 5 here), so it follows the relay |
-| 5V / GND | Buck converter (12 V → 5 V) | 12 V adapter also feeds the relay and the motor |
+| 5V / GND | Buck converter (12 V → 5 V) | 12 V feeds the relay coil and the buck; the relay contacts switch the **220 V AC** motor and blower (see Actuator and mains wiring) |
 
 Wiring as proven on the bench (`firmware/bench/led-bench-test`, 2026-10-31): each LED has
 a series resistor to GND, longer leg (anode) toward the resistor. The green LED is a
@@ -64,6 +64,45 @@ with the GPIO 5 boot glitch; label it FEED or RELAY. Blue is dim on 3.3 V even a
 Keep the LED leads away from the GPIO 23 button line and the motor/relay wiring. Lamps are a
 notice, not an interlock. Status on this unit: bench-verified with the bench sketch only;
 not yet seen running 1.8.0 (2026-10-31).
+
+## Actuator and mains wiring (recorded 2026-12-08)
+
+The dispensing load is **220 V AC**, not a low-voltage DC motor. Recorded from the physical unit
+by the owner; this supersedes the earlier 12 V assumption in this document and in
+`firmware/README.md`.
+
+| Item | Value |
+|---|---|
+| Motor | 220 V AC, **M206-42**, 6 W speed-control gear motor, run through its own controller box |
+| Blower | 220 V AC, **switched by the same relay** as the motor |
+| Relay | Songle **SLA-05VDC-SL-C**, SPDT, contact rating **10 A 250 VAC** (datasheet) |
+| Relay coil supply | fed from the **12 V** rail; the `05VDC` part is a **5 V coil** — see the open checks below |
+| Supplies | 220 V AC mains to the relay contacts; 12 V adapter → relay coil and 12 V→5 V buck → ESP32 5 V |
+| Snubber / MOV | **none fitted** |
+| Flyback diode | **none fitted** — and not applicable: the load is AC, so an RC snubber or MOV is the correct device |
+| Protective earth / RCD | **none** |
+| Enclosure | plastic; mains terminals covered |
+| Bulk capacitor on 5 V | none |
+| Button pull-up | 10 kΩ to 3V3; **no 100 nF** fitted |
+
+### Known gaps
+
+1. **The coil is a 5 V part on a 12 V rail.** Either the fitted relay is `SLA-12VDC-SL-C`, or the
+   coil is over-driven (~171 mA / ~2.1 W versus ~71 mA / ~0.36 W rated), or the board regulates its
+   own coil supply. Unverified.
+2. **No snubber across the contacts** while switching two inductive AC loads. Arcing at every
+   switch-off is the most likely source of the EMI behind the phantom button feeds documented below.
+3. **No earth and no RCD** on a mains-carrying plastic enclosure.
+4. **No bulk capacitance** on the 5 V rail, on a board that shares a supply with a switching relay.
+
+### Open checks
+
+- Read the relay marking: `SLA-05VDC-SL-C` or `SLA-12VDC-SL-C`.
+- Confirm what drives the coil (transistor, optocoupler or relay module). A GPIO cannot source even
+  the 71 mA of a 5 V coil.
+- Confirm whether the relay switches **mains into** the motor controller, or the controller's
+  **output to the motor**. The first is the safe design; the second opens a controlled waveform
+  under load.
 
 ## Component health
 
@@ -86,8 +125,8 @@ server feed request. They arrive in pairs or triples ~20 s apart, which is one 8
 dispense: a new "press" registers as the relay and motor switch off. The likely cause
 is switching noise coupling into the button line (internal pull-up only, long wire).
 
-Hardware fix (to do): 10 kΩ GPIO 23 → 3V3, 100 nF GPIO 23 → GND at the pin, flyback
-diode across the motor (stripe to motor +), and button wires twisted and kept away
+Hardware fix (to do): 10 kΩ GPIO 23 → 3V3, 100 nF GPIO 23 → GND at the pin, an RC
+snubber (or MOV) across the relay contacts, and button wires twisted and kept away
 from the motor/relay wiring. Recommended: 470–1000 µF on the 5 V rail, 100 nF on
 GPIO 16/17. A firmware guard is built in 1.5.3 (press must stay LOW ≥ 50 ms; edges
 ignored during a dispense and for 2 s after; one button dispense per 30 s) — see

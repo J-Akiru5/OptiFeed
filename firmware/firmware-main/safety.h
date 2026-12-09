@@ -61,6 +61,15 @@ inline const char *refusalReason(Refusal reason) {
 }
 
 // ---------------------------------------------------------------------------
+// Expected-sensor policy. A missing probe/sensor is a FAULT unless the
+// dashboard marks it as intentionally unplugged for this installation
+// (`water_temp_expected` / `hopper_expected` = 0 in the poll config). Pure, so
+// the rule is unit-tested without a board; the sketch only feeds it the two
+// booleans.
+// ---------------------------------------------------------------------------
+inline bool sensorFaultExpected(bool expected, bool sensorOk) { return expected && !sensorOk; }
+
+// ---------------------------------------------------------------------------
 // Dispense gate: one decision point for every source (button, schedule,
 // dashboard) so a limit cannot be bypassed by picking another trigger.
 // ---------------------------------------------------------------------------
@@ -393,7 +402,9 @@ class SafetyTrip {
 // ---------------------------------------------------------------------------
 // Button noise guard: more than `maxGlitches` rejected edges inside `windowMs`
 // disables the button for `disableMs`. A real press is never rejected, so only
-// a genuinely noisy line reaches the limit.
+// a genuinely noisy line reaches the limit. A zero `disableMs` means "never
+// latch": glitches are still counted (for the heartbeat diagnostic) but the
+// button is never taken out of service.
 // ---------------------------------------------------------------------------
 class ButtonNoiseGuard {
  public:
@@ -422,6 +433,9 @@ class ButtonNoiseGuard {
       glitches_ = 0;
     }
     if (glitches_ < 255) glitches_++;
+    // A zero window is the "never latch" setting: keep counting so the
+    // heartbeat can still report a noisy line, but never disable the button.
+    if (disableMs_ == 0) return;
     if (!disabled_ && glitches_ > maxGlitches_) {
       disabled_ = true;
       justDisabled_ = true;

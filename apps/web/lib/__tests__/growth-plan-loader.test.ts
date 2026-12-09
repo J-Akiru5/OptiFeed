@@ -200,10 +200,26 @@ describe("effective schedule", () => {
 describe("last applied adjustment", () => {
 	it("uses the newest event whose metadata names the active cycle", async () => {
 		prisma.deviceStateEvent.findMany.mockResolvedValue([
-			{ createdAt: new Date("2026-02-28T00:00:00.000Z"), metadata: null },
-			{ createdAt: new Date("2026-02-27T00:00:00.000Z"), metadata: ["not", "an", "object"] },
-			{ createdAt: new Date("2026-02-26T00:00:00.000Z"), metadata: { cycleId: "cycle-old" } },
-			{ createdAt: new Date("2026-02-20T00:00:00.000Z"), metadata: { cycleId: "cycle-1" } },
+			{
+				createdAt: new Date("2026-02-28T00:00:00.000Z"),
+				eventType: "growth_plan_applied",
+				metadata: null,
+			},
+			{
+				createdAt: new Date("2026-02-27T00:00:00.000Z"),
+				eventType: "growth_plan_applied",
+				metadata: ["not", "an", "object"],
+			},
+			{
+				createdAt: new Date("2026-02-26T00:00:00.000Z"),
+				eventType: "growth_plan_applied",
+				metadata: { cycleId: "cycle-old" },
+			},
+			{
+				createdAt: new Date("2026-02-20T00:00:00.000Z"),
+				eventType: "growth_plan_applied",
+				metadata: { cycleId: "cycle-1" },
+			},
 		]);
 
 		const plan = (await loadGrowthPlanForPond("pond-1"))?.plan;
@@ -215,7 +231,11 @@ describe("last applied adjustment", () => {
 
 	it("ignores an adjustment recorded for a different cycle", async () => {
 		prisma.deviceStateEvent.findMany.mockResolvedValue([
-			{ createdAt: new Date("2026-02-20T00:00:00.000Z"), metadata: { cycleId: "cycle-old" } },
+			{
+				createdAt: new Date("2026-02-20T00:00:00.000Z"),
+				eventType: "growth_plan_applied",
+				metadata: { cycleId: "cycle-old" },
+			},
 		]);
 
 		const plan = (await loadGrowthPlanForPond("pond-1"))?.plan;
@@ -226,14 +246,62 @@ describe("last applied adjustment", () => {
 		expect(plan?.adjustmentBlock).not.toBe("adjustmentWindow");
 	});
 
-	it("queries only growth_plan_applied events for the device", async () => {
+	it("counts a validated sample that moved the dose as the last adjustment", async () => {
+		// Objective 3: the sample itself changed the feeder, so the Growth page
+		// must not still offer "Next adjustment" as if nothing had happened.
+		prisma.deviceStateEvent.findMany.mockResolvedValue([
+			{
+				createdAt: new Date("2026-02-28T00:00:00.000Z"),
+				eventType: "biomass_logged",
+				metadata: { applied: false, status: "skipped_config" },
+			},
+			{
+				createdAt: new Date("2026-02-20T00:00:00.000Z"),
+				eventType: "biomass_logged",
+				metadata: { applied: true, status: "updated", gramsAdjusted: 1150 },
+			},
+		]);
+
+		const plan = (await loadGrowthPlanForPond("pond-1"))?.plan;
+
+		expect(plan).toMatchObject({ hasPriorAdjustment: true, nextAdjustmentDate: "2026-03-07" });
+		expect(plan?.adjustmentAllowed).toBe(false);
+		expect(plan?.adjustmentBlock).toBe("adjustmentWindow");
+	});
+
+	it("does not start the window from a sample that left the dose alone", async () => {
+		prisma.deviceStateEvent.findMany.mockResolvedValue([
+			{
+				createdAt: new Date("2026-02-20T00:00:00.000Z"),
+				eventType: "biomass_logged",
+				metadata: { applied: false, status: "unchanged", reason: "within tolerance" },
+			},
+		]);
+
+		const plan = (await loadGrowthPlanForPond("pond-1"))?.plan;
+
+		expect(plan).toMatchObject({ hasPriorAdjustment: false, nextAdjustmentDate: null });
+		expect(plan?.adjustmentBlock).not.toBe("adjustmentWindow");
+	});
+
+	it("queries the dose-moving events for the device", async () => {
 		await loadGrowthPlanForPond("pond-1");
 
 		expect(prisma.deviceStateEvent.findMany).toHaveBeenCalledWith({
-			where: { deviceId: "dev-1", eventType: "growth_plan_applied" },
+			where: {
+				deviceId: "dev-1",
+				eventType: {
+					in: [
+						"growth_plan_applied",
+						"biomass_logged",
+						"biomass_log_edited",
+						"biomass_log_deleted",
+					],
+				},
+			},
 			orderBy: { createdAt: "desc" },
 			take: 20,
-			select: { createdAt: true, metadata: true },
+			select: { createdAt: true, eventType: true, metadata: true },
 		});
 	});
 });

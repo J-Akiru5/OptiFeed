@@ -612,6 +612,49 @@ void test_fault_counts_each_new_occurrence(void) {
   TEST_ASSERT_EQUAL_STRING("safe_mode", faultName(Fault::SAFE_MODE));
 }
 
+// A missing DS18B20 probe is bit 5 of the fault masks. The bit must stay clear
+// of the pre-existing faults: the server's name map and the heartbeat `diag`
+// masks are indexed by this value.
+void test_temp_sensor_is_fault_bit_five(void) {
+  TEST_ASSERT_EQUAL_UINT8(32, faultBit(Fault::TEMP_SENSOR));
+  TEST_ASSERT_EQUAL_UINT8(1 << 5, faultBit(Fault::TEMP_SENSOR));
+  TEST_ASSERT_EQUAL_STRING("temp_sensor", faultName(Fault::TEMP_SENSOR));
+  // Still below COUNT, so FaultManager can store and report it.
+  TEST_ASSERT_TRUE((uint8_t)Fault::TEMP_SENSOR < (uint8_t)Fault::COUNT);
+
+  FaultManager f;
+  TEST_ASSERT_TRUE(f.report(Fault::TEMP_SENSOR, true, 1000, 10));
+  TEST_ASSERT_TRUE(f.present(Fault::TEMP_SENSOR));
+  TEST_ASSERT_EQUAL_UINT8(32, f.presentMask());
+}
+
+// Expected-sensor policy: a missing sensor is a fault only while it is expected.
+// An intentionally unplugged one reports false, which clears the *present* bit
+// while the latched bit waits for the operator's acknowledgement.
+void test_sensor_fault_expected_policy(void) {
+  TEST_ASSERT_TRUE(sensorFaultExpected(true, false));    // expected, missing
+  TEST_ASSERT_FALSE(sensorFaultExpected(true, true));    // expected, present
+  TEST_ASSERT_FALSE(sensorFaultExpected(false, false));  // unplugged, missing
+  TEST_ASSERT_FALSE(sensorFaultExpected(false, true));   // unplugged, present
+
+  FaultManager f;
+  f.report(Fault::TEMP_SENSOR, sensorFaultExpected(true, false), 1000, 10);
+  TEST_ASSERT_TRUE(f.present(Fault::TEMP_SENSOR));
+  TEST_ASSERT_TRUE(f.latched(Fault::TEMP_SENSOR));
+
+  // The operator marks it unplugged: the present bit clears, the latch stays.
+  f.report(Fault::TEMP_SENSOR, sensorFaultExpected(false, false), 1001, 20);
+  TEST_ASSERT_FALSE(f.present(Fault::TEMP_SENSOR));
+  TEST_ASSERT_TRUE(f.latched(Fault::TEMP_SENSOR));
+  TEST_ASSERT_TRUE(f.indicatorOn());
+  TEST_ASSERT_EQUAL_UINT8(faultBit(Fault::TEMP_SENSOR), f.acknowledge());
+  TEST_ASSERT_FALSE(f.indicatorOn());
+
+  // Re-enabling the expectation raises it again (a new occurrence).
+  TEST_ASSERT_TRUE(f.report(Fault::TEMP_SENSOR, sensorFaultExpected(true, false), 1002, 30));
+  TEST_ASSERT_EQUAL_UINT16(2, f.count(Fault::TEMP_SENSOR));
+}
+
 void test_indicators_follow_the_status_rules(void) {
   IndicatorInputs in = { false, false, false, false };
   IndicatorLevels out = indicatorLevels(in, 0, 1000);
@@ -687,6 +730,8 @@ int main(int, char **) {
   RUN_TEST(test_fault_latches_until_cause_gone_and_acknowledged);
   RUN_TEST(test_fault_acknowledge_keeps_faults_still_present);
   RUN_TEST(test_fault_counts_each_new_occurrence);
+  RUN_TEST(test_temp_sensor_is_fault_bit_five);
+  RUN_TEST(test_sensor_fault_expected_policy);
   RUN_TEST(test_indicators_follow_the_status_rules);
   RUN_TEST(test_wifi_indicator_blinks_while_provisioning);
 

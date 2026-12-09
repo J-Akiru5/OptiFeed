@@ -10,12 +10,23 @@ test("saving a sample shows the feed calculation result and a sampling batch car
 	await page.goto("/en/dashboard/log-sample");
 
 	// Average Mode is the default.
+	const saveButton = page.getByRole("button", { name: "Save Sample" });
+
 	await page.locator("#weightGrams").fill("220");
 	await page.locator("#lengthCm").fill("24");
 	await page.locator("#sampleCount").fill("20");
 	await page.locator("#batchLabel").fill("e2e-batch-2026");
 
-	await page.getByRole("button", { name: "Save Sample" }).click();
+	// A sample only counts once a staff member confirms it (#3 objective): with
+	// the measurements filled in, the save is still blocked until the
+	// confirmation box is ticked.
+	await expect(page.locator("#biomass-confirm")).not.toBeChecked();
+	await expect(saveButton).toBeDisabled();
+
+	await page.locator("#biomass-confirm").check();
+	await expect(saveButton).toBeEnabled();
+
+	await saveButton.click();
 
 	// Result panel with the calculated feed amount. The headline is status
 	// specific (#751): green/applied, kept by a safety guard, unchanged, or
@@ -25,7 +36,10 @@ test("saving a sample shows the feed calculation result and a sampling batch car
 			/Feed to dispense per feeding|Calculated dose|Current schedule|No schedule update/,
 		),
 	).toBeVisible({ timeout: 20_000 });
-	await expect(page.getByText(/\d+\.\d{2} g/)).toBeVisible();
+	// The applied sentence renders the dose as `798.80g` (no space before the
+	// unit); accept either spacing so the assertion tracks the copy, not a
+	// formatting accident.
+	await expect(page.getByText(/\d+\.\d{2}\s?g/)).toBeVisible();
 	await expect(page.getByText("Saved to")).toBeVisible();
 	// Schedule status: applied, kept by safety guard, or skipped — any is valid here.
 	await expect(

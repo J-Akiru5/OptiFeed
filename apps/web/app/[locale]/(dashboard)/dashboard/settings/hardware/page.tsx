@@ -22,12 +22,17 @@ import { DeviceSyncControl } from "@/components/device-sync-control";
 import { FeedLevelDisplay } from "@/components/feed-level-display";
 import { FeederViewerLazy } from "@/components/feeder/feeder-viewer-lazy";
 import { HealthNotice } from "@/components/feeder/health-notice";
+import { SensorPolicyForm } from "@/components/SensorPolicyForm";
 import {
 	DeviceSettingsTabs,
 	type DeviceSwitcherOption,
 } from "@/components/settings/device-settings-tabs";
 import { saveHopperFilterSettings } from "@/lib/actions/energy";
-import { updateDeviceButtonFeed, updateDeviceDailyCap } from "@/lib/actions/settings";
+import {
+	updateDeviceButtonFeed,
+	updateDeviceDailyCap,
+	updateDeviceSensorPolicy,
+} from "@/lib/actions/settings";
 import { getCurrentPermissions, writeCapabilities } from "@/lib/auth/permissions";
 import { canWrite } from "@/lib/auth/session";
 import { computeCalibrationDrift } from "@/lib/calibration/drift";
@@ -279,6 +284,8 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					waterTempC: true,
 					waterTempOk: true,
 					waterTempUpdatedAt: true,
+					waterTempExpected: true,
+					hopperExpected: true,
 					rtcOk: true,
 					wifiRssiDbm: true,
 					wifiRssiUpdatedAt: true,
@@ -632,9 +639,14 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 													levelPercent={hopper?.levelPercent ?? null}
 													updatedAt={hopper?.levelUpdatedAt ?? null}
 													isOffline={hopperOffline}
-													sensorOffline={hopperSensorOffline}
+													sensorOffline={hopperSensorOffline && energyDevice.hopperExpected}
 													showBar={false}
 												/>
+												{!energyDevice.hopperExpected && (
+													<span className="mt-1 block text-[11px] font-medium text-[#3D5568] dark:text-gray-400">
+														{t("sensorIntentionallyUnplugged")}
+													</span>
+												)}
 											</dd>
 										</div>
 										<div className={statTile}>
@@ -654,9 +666,19 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 										<div className={statTile}>
 											<dt className={statLabel}>{t("waterTemperature")}</dt>
 											<dd className={statValue}>
-												{energyDevice.waterTempOk && energyDevice.waterTempC !== null
-													? `${energyDevice.waterTempC.toFixed(1)}°C`
-													: t("readingUnavailable")}
+												{energyDevice.waterTempOk && energyDevice.waterTempC !== null ? (
+													`${energyDevice.waterTempC.toFixed(1)}°C`
+												) : !energyDevice.lastSeenAt ? (
+													// The default `waterTempOk: false` on a never-seen row is
+													// "no report yet", not a missing-probe fault.
+													t("readingUnavailable")
+												) : energyDevice.waterTempExpected ? (
+													<span className="text-[#C42B3A] dark:text-red-300">
+														{t("sensorFaultMissing")}
+													</span>
+												) : (
+													t("sensorIntentionallyUnplugged")
+												)}
 												{energyDevice.waterTempUpdatedAt ? (
 													<span className="mt-1 block text-[11px] font-medium text-gray-500 dark:text-gray-400">
 														{formatFarmDateTime(energyDevice.waterTempUpdatedAt, tDates).full}
@@ -679,6 +701,27 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 									/>
 								)}
 							</DashboardSection>
+
+							{/* Expected-sensor policy */}
+							{energyDevice && (
+								<DashboardSection
+									id="sensor-policy"
+									title={t("sensorsTitle")}
+									description={t("sensorsDesc")}
+									icon={Thermometer}
+								>
+									<SensorPolicyForm
+										key={energyDevice.id}
+										deviceId={energyDevice.id}
+										initial={{
+											waterTempExpected: energyDevice.waterTempExpected,
+											hopperExpected: energyDevice.hopperExpected,
+										}}
+										saveAction={updateDeviceSensorPolicy}
+										canWrite={can.canControlFeeder}
+									/>
+								</DashboardSection>
+							)}
 
 							{/* Device Actions */}
 							<DashboardSection

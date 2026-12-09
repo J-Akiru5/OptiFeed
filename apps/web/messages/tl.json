@@ -2646,7 +2646,6 @@
 			"healthResets": "Mga kamakailang reset: {reasons}",
 			"healthFaultsTitle": "Kailangang suriin",
 			"healthFaultHopperSensor": "Hindi sumasagot ang hopper sensor. Suriin ang mga wire ng TRIG at ECHO at ang 5 V na supply.",
-			"healthFaultTempSensor": "Hindi sumasagot ang water temperature probe. Suriin ang data wire ng DS18B20 at ang 3.3 V na supply, o markahan itong sadyang tinanggal.",
 			"healthFaultRtc": "Hindi sumasagot ang orasan. Suriin ang mga wire ng SDA at SCL.",
 			"healthFaultTempSensor": "Hindi sumasagot ang water-temperature probe. Suriin ang data wire ng DS18B20 at ang 3.3 V supply nito, o markahan itong sadyang hindi nakakabit sa Settings → Hardware → Sensors.",
 			"healthFaultRelayOverrun": "Lumampas ang isang dose sa inaasahang oras at pinatay ang relay.",

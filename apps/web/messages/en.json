@@ -656,7 +656,6 @@
 			"healthResets": "Recent resets: {reasons}",
 			"healthFaultsTitle": "Needs a check",
 			"healthFaultHopperSensor": "The hopper sensor is not answering. Check the TRIG and ECHO wires and the 5 V supply.",
-			"healthFaultTempSensor": "The water temperature probe is not answering. Check the DS18B20 data wire and its 3.3 V supply, or mark it as intentionally unplugged.",
 			"healthFaultRtc": "The clock is not answering. Check the SDA and SCL wires.",
 			"healthFaultTempSensor": "The water-temperature probe is not answering. Check the DS18B20 data wire and its 3.3 V supply, or mark it as intentionally unplugged in Settings → Hardware → Sensors.",
 			"healthFaultRelayOverrun": "A dose ran past its expected time and the relay was forced off.",

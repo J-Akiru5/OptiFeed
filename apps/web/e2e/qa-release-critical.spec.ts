@@ -73,6 +73,11 @@ test.describe("QA release-critical flows", () => {
 		await page.locator("#sampleCount").fill("20");
 		await page.locator("#batchLabel").fill(batch);
 
+		// A sample only drives the feeder once a staff member confirms it
+		// (#1003); without this the Save button stays disabled and the click
+		// waits until the test times out.
+		await page.locator("#biomass-confirm").check();
+		await expect(page.getByRole("button", { name: "Save Sample" })).toBeEnabled();
 		await page.getByRole("button", { name: "Save Sample" }).click();
 
 		// The ration may be applied, kept by the safety guard, or skipped. All

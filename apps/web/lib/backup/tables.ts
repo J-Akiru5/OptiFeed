@@ -447,6 +447,8 @@ export const BACKUP_TABLES: readonly BackupTable[] = [
 			"waterTempC",
 			"waterTempOk",
 			"waterTempUpdatedAt",
+			"waterTempExpected",
+			"hopperExpected",
 			"wifiRssiDbm",
 			"wifiRssiUpdatedAt",
 			"hopperEmptyCm",

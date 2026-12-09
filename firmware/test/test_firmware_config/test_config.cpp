@@ -91,6 +91,10 @@ void test_defaults_match_the_shipped_values(void) {
   TEST_ASSERT_EQUAL_FLOAT(5.0f, config.hopperFullCm);
   TEST_ASSERT_EQUAL_FLOAT(30.0f, config.hopperEmptyCm);
   TEST_ASSERT_EQUAL_FLOAT(20.0f, config.hopperLowPct);
+  // Expected-sensor policy: a missing probe/sensor is a fault unless the
+  // dashboard says otherwise, so the compile-time default is 1 (expected).
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, config.waterTempExpected);
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, config.hopperExpected);
   TEST_ASSERT_EQUAL_FLOAT(5.0f, config.heartbeatIntervalS);
   TEST_ASSERT_EQUAL_FLOAT(1800.0f, config.otaCheckIntervalS);
   TEST_ASSERT_EQUAL_FLOAT(-75.0f, config.otaMinRssiDbm);

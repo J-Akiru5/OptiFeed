@@ -29,11 +29,13 @@ describe("faultsFromMask", () => {
 		expect(faultsFromMask(1 << 4)).toEqual(["safe_mode"]);
 		expect(faultsFromMask(1 << 5)).toEqual(["temp_sensor"]);
 		expect(faultsFromMask((1 << 1) | (1 << 4))).toEqual(["hopper_sensor", "safe_mode"]);
+		expect(faultsFromMask((1 << 1) | (1 << 5))).toEqual(["hopper_sensor", "temp_sensor"]);
 	});
 
 	it("ignores zero, bit 0, unknown bits and non-integers", () => {
 		expect(faultsFromMask(0)).toEqual([]);
 		expect(faultsFromMask(1)).toEqual([]);
+		expect(faultsFromMask(1 << 6)).toEqual([]);
 		expect(faultsFromMask(1 << 7)).toEqual([]);
 		expect(faultsFromMask(-4)).toEqual([]);
 		expect(faultsFromMask(2.5)).toEqual([]);

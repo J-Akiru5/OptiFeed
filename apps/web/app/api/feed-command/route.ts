@@ -36,6 +36,10 @@ type DeviceConfig = {
 	hopperFullCm: number | null;
 	gramsPerSecond: number;
 	tempOffsetC: number;
+	// Expected-sensor policy: false = intentionally unplugged, so a missing
+	// probe/sensor is not a fault on this unit.
+	waterTempExpected: boolean;
+	hopperExpected: boolean;
 	hopperCapacityG: number | null;
 	dailyCapG: number | null;
 	// #659: per-device hopper filter tuning; null keeps the firmware default.
@@ -91,6 +95,10 @@ async function firmwareConfigFor(device: DeviceConfig) {
 			buttonFeedGrams: device.buttonFeedGrams,
 			gramsPerSecond: device.gramsPerSecond,
 			tempOffsetC: device.tempOffsetC,
+			// Expected-sensor policy (per device): a missing probe/sensor is a
+			// fault unless the dashboard marks it as intentionally unplugged.
+			waterTempExpected: device.waterTempExpected,
+			hopperExpected: device.hopperExpected,
 			hopperFullCm: device.hopperFullCm,
 			hopperEmptyCm: device.hopperEmptyCm,
 			dailyCapG,

@@ -410,6 +410,11 @@ model EnergyDevice {
   waterTempC         Float? // last reading in °C, null until first reading arrives
   waterTempOk        Boolean   @default(false) // false if probe undetected on last heartbeat
   waterTempUpdatedAt DateTime? // last time a reading was ingested
+  // Expected-sensor policy: a missing probe/sensor is a FAULT unless the
+  // operator explicitly marks it as intentionally unplugged. Sent to the
+  // firmware as `water_temp_expected` / `hopper_expected` (1/0) in `config`.
+  waterTempExpected Boolean @default(true)
+  hopperExpected    Boolean @default(true)
 
   // Wi-Fi signal reported on the heartbeat (firmware 1.6.2+). Both stay null on
   // old firmware, which keeps the timing-only connectivity rule working.

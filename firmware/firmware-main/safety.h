@@ -402,7 +402,9 @@ class SafetyTrip {
 // ---------------------------------------------------------------------------
 // Button noise guard: more than `maxGlitches` rejected edges inside `windowMs`
 // disables the button for `disableMs`. A real press is never rejected, so only
-// a genuinely noisy line reaches the limit.
+// a genuinely noisy line reaches the limit. A zero `disableMs` means "never
+// latch": glitches are still counted (for the heartbeat diagnostic) but the
+// button is never taken out of service.
 // ---------------------------------------------------------------------------
 class ButtonNoiseGuard {
  public:
@@ -431,6 +433,9 @@ class ButtonNoiseGuard {
       glitches_ = 0;
     }
     if (glitches_ < 255) glitches_++;
+    // A zero window is the "never latch" setting: keep counting so the
+    // heartbeat can still report a noisy line, but never disable the button.
+    if (disableMs_ == 0) return;
     if (!disabled_ && glitches_ > maxGlitches_) {
       disabled_ = true;
       justDisabled_ = true;

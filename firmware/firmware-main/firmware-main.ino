@@ -142,7 +142,7 @@
 
 // Reported at boot and in the heartbeat body so the fleet and the OTA rollout
 // can tell builds apart. Bump on every firmware change.
-#define FW_VERSION "1.11.2"
+#define FW_VERSION "1.11.3"
 // Board string the signed manifest must carry. One value for every unit this
 // firmware runs on (ESP32-WROOM-32U); a manifest for another board is refused.
 #define FW_BOARD "wroom32u"
@@ -481,6 +481,20 @@ bool resetButtonsArmed = false;
 #define BUTTON_CONFIRM_SAMPLES            10    // samples in the confirmation window
 #define BUTTON_CONFIRM_SAMPLE_MS           5    // 10 x 5 ms = 50 ms total
 #define BUTTON_CONFIRM_MIN_LOW_SAMPLES     9    // >= 90 % of the samples must be LOW
+
+// ---- Noise-latch switch (1.11.3) ------------------------------------------
+// Up to 1.11.2 the guard latched the feed button OFF for `button_disable_ms`
+// (10 min) as soon as the line produced more than `button_noise_max` rejected
+// edges inside `button_noise_window_ms`. A unit without the 100 nF debounce cap
+// on GPIO 23 (only the 10 kOhm pull-up) picks up relay/motor EMI, trips the
+// counter and leaves the button dead for ten minutes at a time -- exactly when
+// someone reaches for it.
+//
+// Each individual spike is still rejected by the 50 ms / 90 % confirmation
+// window above, so switching the latch off does not make a phantom feed
+// possible; it only stops a working button from being disabled. Restore the
+// latch (set to 1) once the debounce cap is fitted on the board.
+#define BUTTON_NOISE_DISABLE_ENABLED       0
 
 // ---- Fail-safe relay guard (firmware 1.6.0) -------------------------------
 // The 2 s overrun trip is safety logic, not an operational value: it is never
@@ -823,6 +837,11 @@ fw::DispenseGate dispenseGate;
 fw::ResetHistory resetHistory;
 fw::SafeModeWindow safeModeWindow;
 fw::ButtonNoiseGuard buttonNoise;
+// The disable window actually handed to the guard. 0 means "never latch the
+// button off" (see BUTTON_NOISE_DISABLE_ENABLED); it is kept separate from
+// deviceConfig.buttonDisableMs so the heartbeat/logs report what is enforced,
+// not what the server asked for.
+unsigned long buttonNoiseDisableMs = 0;
 fw::HopperFilter hopperFilter;
 fw::TokenBucket dispensedEventBucket;
 fw::TokenBucket refusedEventBucket;
@@ -1205,9 +1224,10 @@ void applyConfigToRuntime() {
   limits.minPulseMs = (unsigned long)deviceConfig.motorMinPulseMs;
   dispenseGate.configure(limits);
 
+  buttonNoiseDisableMs =
+      BUTTON_NOISE_DISABLE_ENABLED ? (unsigned long)deviceConfig.buttonDisableMs : 0UL;
   buttonNoise.configure((unsigned long)deviceConfig.buttonNoiseWindowMs,
-                        (uint8_t)deviceConfig.buttonNoiseMax,
-                        (unsigned long)deviceConfig.buttonDisableMs);
+                        (uint8_t)deviceConfig.buttonNoiseMax, buttonNoiseDisableMs);
   configureHopperFilter();
   gramsPerSecond = deviceConfig.gramsPerSecond;
 }
@@ -4763,7 +4783,7 @@ void handleButton() {
   if (buttonNoise.disabled(now)) {
     if (!buttonWasDisabled) {
       buttonWasDisabled = true;
-      Serial.printf("[BUTTON] disabled for %lu s: noisy line\n", (unsigned long)deviceConfig.buttonDisableMs / 1000UL);
+      Serial.printf("[BUTTON] disabled for %lu s: noisy line\n", buttonNoiseDisableMs / 1000UL);
     }
     if (takeQueuedFeedButtonPress() && buttonLogDue(lastDisabledLogMs)) {
       Serial.println("[BUTTON] disabled: noisy line");
@@ -4793,7 +4813,7 @@ void handleButton() {
     buttonNoise.recordGlitch(millis());
     if (buttonNoise.justDisabled()) {
       buttonNoise.clearJustDisabled();
-      Serial.printf("[BUTTON] disabled for %lu s: noisy line\n", (unsigned long)deviceConfig.buttonDisableMs / 1000UL);
+      Serial.printf("[BUTTON] disabled for %lu s: noisy line\n", buttonNoiseDisableMs / 1000UL);
       buttonWasDisabled = true;
     } else if (buttonLogDue(lastGlitchLogMs)) {
       Serial.printf("[BUTTON] rejected glitch (%lu ms low)\n", lowMs);

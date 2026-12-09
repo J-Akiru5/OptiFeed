@@ -330,6 +330,7 @@ export default async function GrowthPage() {
 	const sgrLabels: SgrKpiLabels = {
 		title: t("sgrTitle"),
 		overall: t("sgrOverall"),
+		latest: t("sgrLatest"),
 		averageGain: t("sgrAverageGain"),
 		unit: t("sgrUnit"),
 		explanation: t("sgrExplain"),

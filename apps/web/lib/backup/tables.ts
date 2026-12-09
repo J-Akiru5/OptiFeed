@@ -342,6 +342,9 @@ export const BACKUP_TABLES: readonly BackupTable[] = [
 			"batchLabel",
 			"source",
 			"recordedAt",
+			// Objective 3: the staff validation stamp is part of the sample record.
+			"validatedAt",
+			"validatedBy",
 			"farmId",
 		],
 		tenantWhere: byPondFk,

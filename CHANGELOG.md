@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.62.1] - 2026-12-09
+
+### Fixed
+
+- **The FCR trend now plots one point per sampling interval (#1017).** The chart read stored `FcrReport` rows, but the in-app flow derives FCR from feed and biomass logs and never writes those rows, so a pond with one imported report showed a single dot at a single date. The trend is now derived from consecutive samplings — biomass gain against the feed dispensed in the same tiled interval — using the same `lib/analytics/fcr.ts` formula as the headline, so the chart and the number cannot disagree. App-only hotfix: `FW_VERSION` stays **1.11.2** and no firmware file is touched.
+
 ## [1.62.0] - 2026-12-09
 
 ### Added

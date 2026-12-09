@@ -199,10 +199,10 @@ export async function createManualFeedRequest(
 
 	if (canOpenTransaction(db)) {
 		try {
-			return await db.$transaction(
-				(tx) => queueManualFeedRequest(tx, input, settings),
-				{ timeout: MANUAL_FEED_TX_TIMEOUT_MS, maxWait: MANUAL_FEED_TX_MAX_WAIT_MS },
-			);
+			return await db.$transaction((tx) => queueManualFeedRequest(tx, input, settings), {
+				timeout: MANUAL_FEED_TX_TIMEOUT_MS,
+				maxWait: MANUAL_FEED_TX_MAX_WAIT_MS,
+			});
 		} catch (error) {
 			if (!isUniqueViolation(error)) throw error;
 			// The transaction rolled back. A writer that did not take the device

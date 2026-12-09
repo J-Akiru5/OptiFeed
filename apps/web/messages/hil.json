@@ -658,6 +658,7 @@
 			"healthFaultHopperSensor": "Wala nagasabat ang hopper sensor. Tan-awa ang TRIG kag ECHO nga wire kag ang 5 V nga supply.",
 			"healthFaultTempSensor": "Wala nagasabat ang water temperature probe. Tan-awa ang data wire sang DS18B20 kag ang 3.3 V nga supply, ukon markahi nga tinuyo nga ginkuha.",
 			"healthFaultRtc": "Wala nagasabat ang orasan. Tan-awa ang SDA kag SCL nga wire.",
+			"healthFaultTempSensor": "Wala nagasabat ang water-temperature probe. Tan-awa ang data wire sang DS18B20 kag ang 3.3 V supply sini, ukon markahi nga tinuyo nga wala ginakabit sa Settings → Hardware → Sensors.",
 			"healthFaultRelayOverrun": "Naglapas ang isa ka dose sa dapat nga oras kag gin-patay ang relay.",
 			"healthSince": "Halin {date}, {time}",
 			"refusalTitle": "Katapusan nga dose nga gin-refuse",

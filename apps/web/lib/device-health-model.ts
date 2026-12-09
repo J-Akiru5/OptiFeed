@@ -26,7 +26,8 @@ const FAULT_BITS = {
 	rtc: 1 << 2,
 	relay_overrun: 1 << 3,
 	safe_mode: 1 << 4,
-	// bit 5 = fw::Fault TEMP_SENSOR (DS18B20 missing / not answering)
+	// Firmware 1.11.2 / #996: a missing DS18B20 is a fault unless the device is
+	// marked as intentionally unplugged. Bit 5 = 32 (status.h Fault::TEMP_SENSOR).
 	temp_sensor: 1 << 5,
 } as const;
 
@@ -325,7 +326,7 @@ const FAULT_PHRASES: Record<DeviceSensorFault, string> = {
 	hopper_sensor: "the hopper sensor is not answering",
 	rtc: "the clock is not answering",
 	relay_overrun: "a dose ran past its time",
-	temp_sensor: "the water temperature sensor is not answering",
+	temp_sensor: "the water-temperature probe is not answering",
 };
 
 /**

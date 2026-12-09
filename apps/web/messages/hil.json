@@ -1135,6 +1135,7 @@
 			"sampleLengthCol": "Katas-on",
 			"sgrTitle": "Specific Growth Rate (SGR)",
 			"sgrOverall": "Kabuuan halin sa una nga sampling",
+			"sgrLatest": "Katapusan nga pagitan",
 			"sgrAverageGain": "Average nga pagtubo kada adlaw",
 			"sgrUnit": "%/day",
 			"sgrExplain": "Kon kapaspas ang pagtubo sang timbang sang isda kada adlaw, bilang porsyento sang ila timbang sang lawas.",

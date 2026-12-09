@@ -11,7 +11,10 @@ import { TrendingUp } from "lucide-react";
 
 export interface SgrKpiLabels {
 	title: string;
+	/** Caption for the headline: the whole-cycle rate since the first sampling. */
 	overall: string;
+	/** Label for the secondary line: the most recent sampling interval. */
+	latest: string;
 	averageGain: string;
 	unit: string;
 	explanation: string;
@@ -37,7 +40,7 @@ export function SgrKpi({
 	reason,
 	labels,
 }: SgrKpiProps) {
-	const reasonText = latestSgrPctPerDay === null && reason ? labels.reasons[reason] : null;
+	const reasonText = overallSgrPctPerDay === null && reason ? labels.reasons[reason] : null;
 
 	return (
 		<div className="flex flex-col justify-between rounded-3xl border border-gray-100 bg-white p-6 shadow-sm dark:border-gray-700/50 dark:bg-gray-900">
@@ -46,9 +49,9 @@ export function SgrKpi({
 					<p className="text-sm font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-400">
 						{labels.title}
 					</p>
-					<p className={`mt-1 text-4xl font-extrabold ${sgrTone(latestSgrPctPerDay)}`}>
-						{latestSgrPctPerDay === null ? "—" : latestSgrPctPerDay.toFixed(2)}
-						{latestSgrPctPerDay !== null && (
+					<p className={`mt-1 text-4xl font-extrabold ${sgrTone(overallSgrPctPerDay)}`}>
+						{overallSgrPctPerDay === null ? "—" : overallSgrPctPerDay.toFixed(2)}
+						{overallSgrPctPerDay !== null && (
 							<span className="text-lg font-medium text-gray-500 dark:text-gray-400">
 								{" "}
 								{labels.unit}
@@ -56,11 +59,14 @@ export function SgrKpi({
 						)}
 					</p>
 					<p className="mt-1 text-sm font-medium text-gray-600 dark:text-gray-300">
-						{labels.overall}:{" "}
-						<span className={`font-bold ${sgrTone(overallSgrPctPerDay)}`}>
-							{overallSgrPctPerDay === null
+						{labels.overall}
+					</p>
+					<p className="text-sm font-medium text-gray-600 dark:text-gray-300">
+						{labels.latest}:{" "}
+						<span className={`font-bold ${sgrTone(latestSgrPctPerDay)}`}>
+							{latestSgrPctPerDay === null
 								? "—"
-								: `${overallSgrPctPerDay.toFixed(2)} ${labels.unit}`}
+								: `${latestSgrPctPerDay.toFixed(2)} ${labels.unit}`}
 						</span>
 					</p>
 					{averageDailyGainG !== null && (

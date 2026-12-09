@@ -33,6 +33,7 @@ const FAULT_KEYS = {
 	hopper_sensor: "healthFaultHopperSensor",
 	rtc: "healthFaultRtc",
 	relay_overrun: "healthFaultRelayOverrun",
+	temp_sensor: "healthFaultTempSensor",
 } as const;
 
 /** The hero sits on a dark card; the settings page is themed light or dark. */

@@ -1,3 +1,4 @@
+import { type LiveCount, deriveLiveCount } from "@/lib/growth/live-count";
 import { ADJUSTMENT_INTERVAL_DAYS, MAX_ADJUSTMENT_PCT } from "@/lib/growth-plan";
 import { loadGrowthPlanForPond } from "@/lib/growth-plan-loader";
 import { FEEDING_RATE_PCT_MAX, FEEDING_RATE_PCT_MIN, feedGramsSchema } from "@/lib/limits";
@@ -5,6 +6,7 @@ import prisma from "@/lib/prisma";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 import { maxDosePerMealG } from "@/lib/settings/pond-conflicts";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
+import type { PrismaClient } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 
 /**
@@ -23,6 +25,43 @@ export interface ApplyGrowthPlanResult {
 	appliedAt?: string;
 }
 
+/**
+ * The delegates the live-count derivation reads. The singleton client and a
+ * `Prisma.TransactionClient` both satisfy it, so a caller inside an interactive
+ * transaction keeps the read on the transaction's connection.
+ */
+export type LiveCountClient = Pick<PrismaClient, "cropCycle" | "mortalityLog">;
+
+/**
+ * Live fish count for the dose, derived inside the caller's transaction so the
+ * read and the write see the same rows (issue #709 / Objective 3).
+ *
+ * Same precedence as `getLiveCountForPond`: the ACTIVE cycle's `stockingCount`
+ * is authoritative and its stocking date bounds the mortality that belongs to
+ * this grow-out; `Pond.population` is the fallback for a pond with no cycle.
+ */
+export async function deriveLiveCountInTransaction(
+	client: LiveCountClient,
+	pondId: string,
+	fallbackPopulation: number | null,
+): Promise<LiveCount> {
+	const cycle = await client.cropCycle.findFirst({
+		where: { pondId, status: "ACTIVE" },
+		select: { stockingCount: true, stockingDate: true },
+	});
+	const mortality = await client.mortalityLog.aggregate({
+		where: cycle ? { pondId, recordedAt: { gte: cycle.stockingDate } } : { pondId },
+		_sum: { count: true },
+	});
+	const stocked = cycle ? cycle.stockingCount : fallbackPopulation;
+	const source: LiveCount["source"] = cycle
+		? "crop_cycle"
+		: stocked !== null
+			? "legacy_population"
+			: "none";
+	return deriveLiveCount(stocked, mortality._sum.count ?? 0, source);
+}
+
 const DAY_MS = 86_400_000;
 
 /**
@@ -39,6 +78,13 @@ export async function applyGrowthPlanForPond(params: {
 	initialize?: boolean;
 	/** Initialize automatically when this cycle has no prior plan adjustment. */
 	initializeIfFirst?: boolean;
+	/**
+	 * Objective 3: a staff-validated biomass sample may recalculate the dose
+	 * immediately, even inside the 15-day interval. Only the interval is
+	 * overridden — the 10% one-step cap, the daily/relay ceilings, the sanity
+	 * bound and the caller's own deviation gate still apply below.
+	 */
+	overrideAdjustmentWindow?: boolean;
 }): Promise<ApplyGrowthPlanResult> {
 	try {
 		const loaded = await loadGrowthPlanForPond(params.pondId, { ownerId: params.ownerId });
@@ -69,20 +115,27 @@ export async function applyGrowthPlanForPond(params: {
 				};
 			}
 		} else if (!plan.adjustmentAllowed) {
-			if (plan.adjustmentBlock === "adjustmentWindow" && plan.nextAdjustmentDate) {
-				return {
-					success: false,
-					error: `The last adjustment was too recent. The next one is available on ${plan.nextAdjustmentDate}.`,
-				};
+			// A validated sample re-opens a closed interval, nothing else. When the
+			// only blocker is the interval we continue; every other block (no
+			// sample, device cap, no device, no target) still refuses.
+			const intervalOverridden =
+				params.overrideAdjustmentWindow === true && plan.adjustmentBlock === "adjustmentWindow";
+			if (!intervalOverridden) {
+				if (plan.adjustmentBlock === "adjustmentWindow" && plan.nextAdjustmentDate) {
+					return {
+						success: false,
+						error: `The last adjustment was too recent. The next one is available on ${plan.nextAdjustmentDate}.`,
+					};
+				}
+				if (plan.adjustmentBlock === "deviceCap") {
+					return {
+						success: false,
+						error:
+							"This target needs more feed per meal than the feeder supports. Add meals or a second feeder.",
+					};
+				}
+				return { success: false, error: "The plan is not ready for an adjustment yet." };
 			}
-			if (plan.adjustmentBlock === "deviceCap") {
-				return {
-					success: false,
-					error:
-						"This target needs more feed per meal than the feeder supports. Add meals or a second feeder.",
-				};
-			}
-			return { success: false, error: "The plan is not ready for an adjustment yet." };
 		}
 
 		const requested = initialize
@@ -116,18 +169,19 @@ export async function applyGrowthPlanForPond(params: {
 			});
 			if (!device) return { kind: "error" as const, message: "Feeder not found." };
 
-			const recent = initialize
-				? null
-				: await tx.deviceStateEvent.findFirst({
-						where: {
-							deviceId: device.id,
-							eventType: "growth_plan_applied",
-							createdAt: {
-								gte: new Date(Date.now() - ADJUSTMENT_INTERVAL_DAYS * DAY_MS),
+			const recent =
+				initialize || params.overrideAdjustmentWindow
+					? null
+					: await tx.deviceStateEvent.findFirst({
+							where: {
+								deviceId: device.id,
+								eventType: "growth_plan_applied",
+								createdAt: {
+									gte: new Date(Date.now() - ADJUSTMENT_INTERVAL_DAYS * DAY_MS),
+								},
 							},
-						},
-						select: { id: true },
-					});
+							select: { id: true },
+						});
 			if (recent) {
 				return {
 					kind: "error" as const,
@@ -177,7 +231,12 @@ export async function applyGrowthPlanForPond(params: {
 				select: { feedingRatePct: true, feedsPerDay: true, population: true },
 			});
 			if (!pond) return { kind: "error" as const, message: "Pond not found." };
-			if (!pond.population || pond.population <= 0) {
+			// The dose follows the live count (stocked − mortality), not the
+			// stocked count alone (#709 / Objective 3), so a validated sample on a
+			// pond that has lost fish is not over-fed.
+			const liveCount = await deriveLiveCountInTransaction(tx, params.pondId, pond.population);
+			const population = liveCount.live;
+			if (population === null || population <= 0) {
 				return {
 					kind: "error" as const,
 					message: "Set the pond's fish count before applying a feeding plan.",
@@ -209,7 +268,7 @@ export async function applyGrowthPlanForPond(params: {
 				latestBiomass.avgWeightKg,
 				nextRate,
 				pond.feedsPerDay,
-				pond.population,
+				population,
 			);
 			if (derivedGrams === null) {
 				return {
@@ -290,6 +349,12 @@ export async function applyGrowthPlanForPond(params: {
 						fcrAssumption: plan.feed.fcrAssumption,
 						initialized: initialize,
 						note: params.note ?? null,
+						// Objective 3: why the interval did not gate this
+						// adjustment, and the count the dose was derived from.
+						adjustmentWindowOverridden: params.overrideAdjustmentWindow === true,
+						livePopulation: population,
+						populationSource: liveCount.source,
+						deadFish: liveCount.dead,
 					},
 				},
 			});

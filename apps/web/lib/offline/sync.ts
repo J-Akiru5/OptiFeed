@@ -64,6 +64,11 @@ function buildFormData(item: OutboxItem): FormData {
 	formData.append("sampleCount", String(payload.sampleCount));
 	formData.append("batchLabel", payload.batchLabel ?? "");
 	formData.append("recordedAt", payload.recordedAt);
+	// The operator confirmed the measurement when they entered it; the queue
+	// only exists because the network dropped afterwards. The action refuses a
+	// sample without this flag, so the replay carries that confirmation forward
+	// instead of losing a queued sample to `confirmationRequired`.
+	formData.append("confirmed", "true");
 	if (payload.fishSamples && payload.fishSamples.length > 0) {
 		formData.append("fishSamples", JSON.stringify(payload.fishSamples));
 	}

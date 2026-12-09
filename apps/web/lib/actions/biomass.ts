@@ -3,7 +3,8 @@
 import { getCurrentPondOwnerId, requireWriteAccess } from "@/lib/auth/session";
 import { dateOnlyToUtcDate, isValidDateOnly } from "@/lib/crop-cycle/dates";
 import { isDeviceUnreachable } from "@/lib/device-status";
-import { applyGrowthPlanForPond } from "@/lib/growth-plan-apply";
+import type { LiveCount } from "@/lib/growth/live-count";
+import { applyGrowthPlanForPond, deriveLiveCountInTransaction } from "@/lib/growth-plan-apply";
 import {
 	biomassLogSchema,
 	feedGramsSchema,
@@ -16,9 +17,15 @@ import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 import { maxDosePerMealG } from "@/lib/settings/pond-conflicts";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
+import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 
 const DEVIATION_THRESHOLD = 0.5; // 50% — reject if new value differs this much from current
+
+/** What triggered a recalculation. Recorded on every event so the audit trail explains it. */
+type SampleTrigger = "sample_saved" | "sample_edited" | "sample_deleted";
+
+type BiomassEventType = "biomass_logged" | "biomass_log_edited" | "biomass_log_deleted";
 
 interface FishSampleInput {
 	weightGrams: number;
@@ -46,18 +53,468 @@ export interface FeedCalculationResult {
 	dailyFeedG: number | null;
 	feedsPerDay: number;
 	feedingRatePct: number;
+	/** Live fish count (stocked − mortality) the dose was derived from. */
 	population: number;
 	status: FeedScheduleStatus;
 	deviceOffline: boolean;
 	batchLabel: string | null;
+	/** Why the dose did or did not move — the same string the device event carries. */
+	reason: string;
 }
 
+/**
+ * The UI contract for Objective 3: `applied` says whether the feeder dose
+ * actually changed, and the optional fields carry the resulting schedule. The
+ * full `feed` breakdown stays for the existing result panel and the assistant.
+ */
 export type SaveBiomassResult =
-	| { success: true; feed: FeedCalculationResult }
+	| {
+			success: true;
+			applied: boolean;
+			gramsPerFeeding?: number;
+			dailyFeedG?: number;
+			skippedReason?: string;
+			feed: FeedCalculationResult;
+	  }
 	| { success: false; error: string };
+
+interface PondDoseSettings {
+	feedingRatePct: number;
+	feedsPerDay: number;
+	population: number | null;
+}
+
+interface DoseDevice {
+	id: string;
+	gramsPerFeeding: number;
+	gramsPerSecond: number;
+	dailyCapG: number | null;
+	hopperCapacityG: number | null;
+}
+
+interface DoseDeviceRow extends DoseDevice {
+	lastSeenAt: Date | null;
+}
+
+interface DoseDecision {
+	status: FeedScheduleStatus;
+	/** The dose this sample implies (null when it cannot be computed). */
+	calculatedGrams: number | null;
+	/** The dose left on the device (null when no feeder is linked). */
+	effectiveGrams: number | null;
+	/** Always populated: the applied, skipped and rejected paths all explain themselves. */
+	reason: string;
+	/** Extra audit detail for the event metadata. */
+	detail: Record<string, unknown>;
+}
+
+const DEVICE_DOSE_SELECT = {
+	id: true,
+	gramsPerFeeding: true,
+	gramsPerSecond: true,
+	dailyCapG: true,
+	hopperCapacityG: true,
+	lastSeenAt: true,
+} as const;
+
+/**
+ * Decide the dose a validated sample implies. Nothing is written here; every
+ * safety gate the biomass path had before still runs in the same order:
+ * configuration → feeder → live count → sanity bound → daily ceiling →
+ * relay-time window → 50% one-step deviation.
+ */
+async function decideDoseFromValidatedSample(params: {
+	pond: PondDoseSettings;
+	device: DoseDevice | null;
+	previousGrams: number | null;
+	population: number | null;
+	avgWeightKg: number;
+}): Promise<DoseDecision> {
+	const { pond, device, previousGrams, population, avgWeightKg } = params;
+
+	if (pond.feedingRatePct <= 0 || pond.feedsPerDay <= 0) {
+		console.warn(
+			`[biomass] skipped device update: pond config incomplete (feedingRatePct=${pond.feedingRatePct}, feedsPerDay=${pond.feedsPerDay})`,
+		);
+		return {
+			status: "skipped_config",
+			calculatedGrams: null,
+			effectiveGrams: previousGrams,
+			reason: `pond configuration is incomplete (feedingRatePct=${pond.feedingRatePct}, feedsPerDay=${pond.feedsPerDay})`,
+			detail: {
+				autoAdjustSkipped: true,
+				feedingRatePct: pond.feedingRatePct,
+				feedsPerDay: pond.feedsPerDay,
+			},
+		};
+	}
+
+	if (!device) {
+		console.warn("[biomass] skipped device update: no linked EnergyDevice");
+		return {
+			status: "skipped_no_device",
+			calculatedGrams: null,
+			effectiveGrams: null,
+			reason: "no feeder is linked to this pond",
+			detail: { autoAdjustSkipped: true },
+		};
+	}
+
+	if (population === null || population <= 0) {
+		return {
+			status: "skipped_no_population",
+			calculatedGrams: null,
+			effectiveGrams: previousGrams,
+			reason: "live population not set — cannot compute biomass without a fish count",
+			detail: { autoAdjustSkipped: true, population },
+		};
+	}
+
+	const newGrams = calculateNextFeeding(
+		avgWeightKg,
+		pond.feedingRatePct,
+		pond.feedsPerDay,
+		population,
+	);
+
+	if (newGrams === null) {
+		return {
+			status: "skipped_config",
+			calculatedGrams: null,
+			effectiveGrams: previousGrams,
+			reason: "population or average weight invalid",
+			detail: { autoAdjustSkipped: true, population },
+		};
+	}
+
+	const newGramsCheck = feedGramsSchema.safeParse(newGrams);
+	if (!newGramsCheck.success) {
+		return {
+			status: "rejected_out_of_range",
+			calculatedGrams: newGrams,
+			effectiveGrams: previousGrams,
+			reason: formatZodError(newGramsCheck.error),
+			detail: {
+				autoAdjustRejected: true,
+				gramsProposed: newGrams,
+				gramsCurrent: device.gramsPerFeeding,
+			},
+		};
+	}
+
+	// The daily ceiling is the only gram cap. feedGramsSchema is just the
+	// 5,000 g sanity bound, so a within-schema dose still has to fit the
+	// pond's daily allowance before it may move the device.
+	const feedingLimits = await getFeedingLimits();
+	const dailyCapG = resolveDailyCapG({
+		configuredCapG: device.dailyCapG,
+		hopperCapacityG: device.hopperCapacityG,
+		dailyCapFactor: feedingLimits.dailyCapFactor,
+	});
+	const scheduledDailyG = newGrams * pond.feedsPerDay;
+	if (scheduledDailyG > dailyCapG + 0.05) {
+		return {
+			status: "rejected_out_of_range",
+			calculatedGrams: newGrams,
+			effectiveGrams: previousGrams,
+			reason: "recommendation would exceed the daily feed ceiling",
+			detail: {
+				autoAdjustRejected: true,
+				gramsProposed: newGrams,
+				gramsCurrent: device.gramsPerFeeding,
+				scheduledDailyG,
+				dailyCapG,
+			},
+		};
+	}
+
+	// The relay-time window (#430): a meal the feeder cannot finish is
+	// refused here too, so the auto-adjust can never push a dose the
+	// hardware cannot run in one relay window.
+	const maxDoseG = maxDosePerMealG({
+		gramsPerSecond: device.gramsPerSecond,
+		maxDispenseMs: feedingLimits.maxDispenseMs,
+	});
+	if (maxDoseG !== null && newGrams > maxDoseG + 0.05) {
+		return {
+			status: "rejected_out_of_range",
+			calculatedGrams: newGrams,
+			effectiveGrams: previousGrams,
+			reason: "recommendation would need more relay time than the feeder can run",
+			detail: {
+				autoAdjustRejected: true,
+				gramsProposed: newGrams,
+				gramsCurrent: device.gramsPerFeeding,
+				maxDoseG,
+			},
+		};
+	}
+
+	const currentGrams = device.gramsPerFeeding;
+	const currentValid = Number.isFinite(currentGrams) && currentGrams > 0;
+	const deviation = currentValid ? Math.abs(newGrams - currentGrams) / currentGrams : 0;
+
+	if (currentValid && deviation > DEVIATION_THRESHOLD) {
+		console.warn(
+			`[biomass] rejected auto-adjust: ${currentGrams}g → ${newGrams}g (${(deviation * 100).toFixed(1)}% deviation, threshold ${DEVIATION_THRESHOLD * 100}%)`,
+		);
+		return {
+			status: "rejected_deviation",
+			calculatedGrams: newGrams,
+			effectiveGrams: previousGrams,
+			reason: `a ${(deviation * 100).toFixed(1)}% change is above the ${DEVIATION_THRESHOLD * 100}% one-step limit`,
+			detail: {
+				autoAdjustRejected: true,
+				deviationPct: deviation,
+				gramsProposed: newGrams,
+				gramsCurrent: currentGrams,
+			},
+		};
+	}
+
+	const status: FeedScheduleStatus =
+		currentValid && newGrams === currentGrams ? "unchanged" : "updated";
+	return {
+		status,
+		calculatedGrams: newGrams,
+		effectiveGrams: newGrams,
+		reason:
+			status === "updated"
+				? `dose recalculated from the most recent validated sample: ${currentGrams}g → ${newGrams}g`
+				: `the most recent validated sample implies the dose already on the feeder (${newGrams}g)`,
+		detail: {},
+	};
+}
+
+/**
+ * Run the generic biomass formula for one validated sample and, when the gates
+ * allow it, move the device and record what happened.
+ *
+ * Every outcome writes a `DeviceStateEvent` with its reason — including the
+ * paths that used to only `console.log` — so the audit trail explains a dose
+ * that stayed put just as clearly as one that moved.
+ */
+async function runBiomassDose(params: {
+	tx: Prisma.TransactionClient;
+	pondId: string;
+	actorId: string;
+	pond: PondDoseSettings;
+	device: DoseDeviceRow | null;
+	liveCount: LiveCount;
+	avgWeightKg: number;
+	sampleCount: number;
+	/** The sample whose save/edit/delete triggered this recalculation. */
+	biomassLogId: string;
+	/** The newest validated sample the dose was actually derived from. */
+	doseSampleId: string;
+	trigger: SampleTrigger;
+}): Promise<{ decision: DoseDecision; previousGrams: number | null }> {
+	const previousGrams = params.device?.gramsPerFeeding ?? null;
+
+	const decision = await decideDoseFromValidatedSample({
+		pond: params.pond,
+		device: params.device,
+		previousGrams,
+		population: params.liveCount.live,
+		avgWeightKg: params.avgWeightKg,
+	});
+
+	if (
+		decision.status === "updated" &&
+		params.device !== null &&
+		decision.calculatedGrams !== null
+	) {
+		await params.tx.energyDevice.update({
+			where: { id: params.device.id },
+			data: { gramsPerFeeding: decision.calculatedGrams },
+		});
+		console.log(
+			`[biomass] gramsPerFeeding: ${previousGrams}g → ${decision.calculatedGrams}g (biomassLogId=${params.biomassLogId})`,
+		);
+	}
+
+	if (params.device !== null) {
+		await params.tx.deviceStateEvent.create({
+			data: {
+				deviceId: params.device.id,
+				eventType: params.trigger === "sample_saved" ? "biomass_logged" : "biomass_log_edited",
+				source: "user",
+				actorId: params.actorId,
+				metadata: {
+					biomassLogId: params.biomassLogId,
+					doseSampleId: params.doseSampleId,
+					trigger: params.trigger,
+					status: decision.status,
+					applied: decision.status === "updated",
+					reason: decision.reason,
+					avgWeightKg: params.avgWeightKg,
+					sampleCount: params.sampleCount,
+					population: params.liveCount.live,
+					populationSource: params.liveCount.source,
+					stocked: params.liveCount.stocked,
+					dead: params.liveCount.dead,
+					gramsPrevious: previousGrams,
+					gramsAdjusted: decision.status === "updated" ? decision.calculatedGrams : null,
+					...decision.detail,
+				},
+			},
+		});
+	}
+
+	return { decision, previousGrams };
+}
+
+/**
+ * Record a biomass outcome that is not tied to a formula run (a target-plan
+ * refusal, an edit to a non-validated row, a delete that leaves no validated
+ * sample). A pond with no feeder has nowhere to record the event, so the
+ * reason is logged instead of invented.
+ */
+async function recordBiomassEvent(params: {
+	pondId: string;
+	actorId: string;
+	eventType: BiomassEventType;
+	metadata: Record<string, unknown>;
+}): Promise<void> {
+	const device = await prisma.energyDevice.findFirst({
+		where: { pondId: params.pondId },
+		select: { id: true },
+	});
+	if (!device) {
+		console.warn(
+			`[biomass] ${params.eventType}: no linked EnergyDevice to record the outcome on (${String(params.metadata.reason ?? "")})`,
+		);
+		return;
+	}
+	await prisma.deviceStateEvent.create({
+		data: {
+			deviceId: device.id,
+			eventType: params.eventType,
+			source: "user",
+			actorId: params.actorId,
+			metadata: params.metadata as Prisma.InputJsonValue,
+		},
+	});
+}
+
+/**
+ * Recalculate the dose from the newest remaining validated sample.
+ *
+ * Used after a validated sample is edited or deleted (Objective 3). A
+ * target-weight cycle still owns the feeding adjustment, but the validated
+ * change re-opens the 15-day interval; every cap and gate still applies. When
+ * no validated sample remains the dose is left exactly as it was and the
+ * reason is recorded.
+ */
+async function recomputeDoseFromLatestValidatedSample(params: {
+	pondId: string;
+	ownerId: string;
+	actorId: string;
+	trigger: SampleTrigger;
+	/** The edited/deleted sample — audit reference only. */
+	biomassLogId: string;
+}): Promise<void> {
+	const { pondId, ownerId, actorId, trigger, biomassLogId } = params;
+	const eventType: BiomassEventType =
+		trigger === "sample_deleted" ? "biomass_log_deleted" : "biomass_log_edited";
+
+	// A target-weight cycle owns the feeding adjustment, exactly as it does for
+	// a newly saved sample, so hand it the recalculation.
+	const activeTargetCycle = await prisma.cropCycle.findFirst({
+		where: { pondId, status: "ACTIVE", targetHarvestWeightG: { not: null } },
+		select: { id: true },
+	});
+	if (activeTargetCycle) {
+		const planResult = await applyGrowthPlanForPond({
+			pondId,
+			ownerId,
+			actorId,
+			note: "Applied automatically after a validated sample changed.",
+			initializeIfFirst: true,
+			overrideAdjustmentWindow: true,
+		});
+		await recordBiomassEvent({
+			pondId,
+			actorId,
+			eventType,
+			metadata: {
+				biomassLogId,
+				trigger,
+				status: planResult.success ? "updated" : "skipped_target_plan",
+				applied: planResult.success === true,
+				reason:
+					planResult.success === true
+						? "the target plan recalculated the dose from the newest validated sample"
+						: (planResult.error ?? "the target plan refused the adjustment"),
+				gramsApplied: planResult.newGrams ?? null,
+				gramsPrevious: planResult.previousGrams ?? null,
+			},
+		});
+		return;
+	}
+
+	const latest = await prisma.biomassLog.findFirst({
+		where: { pondId, validatedAt: { not: null } },
+		orderBy: [{ recordedAt: "desc" }, { id: "desc" }],
+		select: { id: true, avgWeightKg: true, sampleCount: true },
+	});
+	if (!latest) {
+		await recordBiomassEvent({
+			pondId,
+			actorId,
+			eventType,
+			metadata: {
+				biomassLogId,
+				trigger,
+				status: "unchanged",
+				applied: false,
+				reason: "no staff-validated sample remains — the dose was left unchanged",
+			},
+		});
+		return;
+	}
+
+	await prisma.$transaction(async (tx) => {
+		const pond = await tx.pond.findUnique({
+			where: { id: pondId },
+			select: { ownerId: true, feedingRatePct: true, feedsPerDay: true, population: true },
+		});
+		if (!pond || pond.ownerId !== ownerId) return;
+
+		const device = await tx.energyDevice.findFirst({
+			where: { pondId },
+			select: DEVICE_DOSE_SELECT,
+		});
+		if (!device) {
+			console.warn("[biomass] skipped recompute: no linked EnergyDevice");
+			return;
+		}
+
+		const liveCount = await deriveLiveCountInTransaction(tx, pondId, pond.population);
+		await runBiomassDose({
+			tx,
+			pondId,
+			actorId,
+			pond,
+			device,
+			liveCount,
+			avgWeightKg: latest.avgWeightKg,
+			sampleCount: latest.sampleCount,
+			biomassLogId,
+			doseSampleId: latest.id,
+			trigger,
+		});
+	});
+}
 
 export async function saveBiomassLog(formData: FormData): Promise<SaveBiomassResult> {
 	await requireWriteAccess();
+	// Objective 3: only a sample staff explicitly confirmed may drive the
+	// feeder. The form sends `confirmed=true` from its confirmation step; any
+	// other value is refused before a row is written.
+	if (formData.get("confirmed") !== "true") {
+		return { success: false, error: "confirmationRequired" };
+	}
 	const ownerId = await getCurrentPondOwnerId();
 	const pondId = formData.get("pondId") as string;
 	const sampleWeightKg = Number.parseFloat(formData.get("sampleWeightKg") as string);
@@ -125,9 +582,16 @@ export async function saveBiomassLog(formData: FormData): Promise<SaveBiomassRes
 
 	const avgWeightKg = sampleWeightKg / sampleCount;
 
-	let txResult: FeedCalculationResult;
+	interface TxOutcome {
+		feed: FeedCalculationResult;
+		logId: string;
+		deviceId: string | null;
+		deferredToTargetPlan: boolean;
+	}
+
+	let txOutcome: TxOutcome;
 	try {
-		txResult = await prisma.$transaction(async (tx) => {
+		txOutcome = await prisma.$transaction(async (tx): Promise<TxOutcome> => {
 			const pond = await tx.pond.findUnique({
 				where: { id: pondId },
 				select: { ownerId: true, feedingRatePct: true, feedsPerDay: true, population: true },
@@ -148,6 +612,9 @@ export async function saveBiomassLog(formData: FormData): Promise<SaveBiomassRes
 					avgWeightKg,
 					batchLabel,
 					source: "form",
+					// The confirmation above is the staff validation stamp.
+					validatedAt: new Date(),
+					validatedBy: ownerId,
 				},
 			});
 
@@ -163,12 +630,45 @@ export async function saveBiomassLog(formData: FormData): Promise<SaveBiomassRes
 
 			const energyDevice = await tx.energyDevice.findFirst({
 				where: { pondId },
+				select: DEVICE_DOSE_SELECT,
 			});
 			const previousGrams = energyDevice?.gramsPerFeeding ?? null;
 			const deviceOffline = energyDevice
 				? isDeviceUnreachable(energyDevice.lastSeenAt, new Date(), await getDeviceStatusPolicy())
 				: false;
-			const population = pond.population ?? 0;
+
+			// The dose follows the most recent *validated* entry, not blindly the
+			// row just written: a backdated sample must not overwrite a newer
+			// measurement the staff already confirmed.
+			const newestValidated = await tx.biomassLog.findFirst({
+				where: { pondId, validatedAt: { not: null } },
+				orderBy: [{ recordedAt: "desc" }, { id: "desc" }],
+				select: { id: true, avgWeightKg: true, sampleCount: true },
+			});
+			const doseSample = newestValidated ?? {
+				id: log.id,
+				avgWeightKg,
+				sampleCount,
+			};
+
+			const liveCount = await deriveLiveCountInTransaction(tx, pondId, pond.population);
+
+			const finish = (decision: DoseDecision): FeedCalculationResult => ({
+				calculatedGrams: decision.calculatedGrams,
+				effectiveGrams: decision.effectiveGrams,
+				previousGrams,
+				dailyFeedG:
+					decision.calculatedGrams !== null && pond.feedsPerDay > 0
+						? Math.round(decision.calculatedGrams * pond.feedsPerDay * 100) / 100
+						: null,
+				feedsPerDay: pond.feedsPerDay,
+				feedingRatePct: pond.feedingRatePct,
+				population: liveCount.live ?? 0,
+				status: decision.status,
+				deviceOffline,
+				batchLabel,
+				reason: decision.reason,
+			});
 
 			// A target-weight cycle owns the feeding adjustment. The generic
 			// biomass formula must not also move the device, or a single sample
@@ -178,230 +678,41 @@ export async function saveBiomassLog(formData: FormData): Promise<SaveBiomassRes
 				select: { id: true },
 			});
 
-			const finish = (
-				status: FeedScheduleStatus,
-				calculatedGrams: number | null,
-				effectiveGrams: number | null,
-			): FeedCalculationResult => ({
-				calculatedGrams,
-				effectiveGrams,
-				previousGrams,
-				dailyFeedG:
-					calculatedGrams !== null && pond.feedsPerDay > 0
-						? Math.round(calculatedGrams * pond.feedsPerDay * 100) / 100
-						: null,
-				feedsPerDay: pond.feedsPerDay,
-				feedingRatePct: pond.feedingRatePct,
-				population,
-				status,
-				deviceOffline,
-				batchLabel,
-			});
-
 			if (activeTargetCycle) {
-				return finish("skipped_target_plan", null, previousGrams);
+				return {
+					feed: finish({
+						status: "skipped_target_plan",
+						calculatedGrams: null,
+						effectiveGrams: previousGrams,
+						reason: "a target-weight cycle owns this adjustment — the target plan decides the dose",
+						detail: {},
+					}),
+					logId: log.id,
+					deviceId: energyDevice?.id ?? null,
+					deferredToTargetPlan: true,
+				};
 			}
 
-			if (pond.feedingRatePct <= 0 || pond.feedsPerDay <= 0) {
-				console.log(
-					`[biomass] skipped device update: pond config incomplete (feedingRatePct=${pond?.feedingRatePct}, feedsPerDay=${pond?.feedsPerDay})`,
-				);
-				return finish("skipped_config", null, previousGrams);
-			}
-
-			if (!energyDevice) {
-				console.log("[biomass] skipped device update: no linked EnergyDevice");
-				return finish("skipped_no_device", null, null);
-			}
-
-			if (!pond.population || pond.population <= 0) {
-				await tx.deviceStateEvent.create({
-					data: {
-						deviceId: energyDevice.id,
-						eventType: "biomass_logged",
-						source: "user",
-						actorId: ownerId,
-						metadata: {
-							biomassLogId: log.id,
-							avgWeightKg,
-							sampleCount,
-							autoAdjustSkipped: true,
-							reason: "population not set — cannot compute biomass without a fish count",
-						},
-					},
-				});
-				return finish("skipped_no_population", null, previousGrams);
-			}
-
-			const newGrams = calculateNextFeeding(
-				avgWeightKg,
-				pond.feedingRatePct,
-				pond.feedsPerDay,
-				pond.population,
-			);
-
-			if (newGrams === null) {
-				await tx.deviceStateEvent.create({
-					data: {
-						deviceId: energyDevice.id,
-						eventType: "biomass_logged",
-						source: "user",
-						actorId: ownerId,
-						metadata: {
-							biomassLogId: log.id,
-							avgWeightKg,
-							sampleCount,
-							autoAdjustSkipped: true,
-							reason: "population or average weight invalid",
-						},
-					},
-				});
-				return finish("skipped_config", null, previousGrams);
-			}
-
-			const newGramsCheck = feedGramsSchema.safeParse(newGrams);
-			if (!newGramsCheck.success) {
-				await tx.deviceStateEvent.create({
-					data: {
-						deviceId: energyDevice.id,
-						eventType: "biomass_logged",
-						source: "user",
-						actorId: ownerId,
-						metadata: {
-							biomassLogId: log.id,
-							avgWeightKg,
-							sampleCount,
-							autoAdjustRejected: true,
-							reason: formatZodError(newGramsCheck.error),
-							gramsProposed: newGrams,
-							gramsCurrent: energyDevice.gramsPerFeeding,
-						},
-					},
-				});
-				return finish("rejected_out_of_range", newGrams, previousGrams);
-			}
-
-			// The daily ceiling is the only gram cap. feedGramsSchema is just the
-			// 5,000 g sanity bound, so a within-schema dose still has to fit the
-			// pond's daily allowance before it may move the device.
-			const feedingLimits = await getFeedingLimits();
-			const dailyCapG = resolveDailyCapG({
-				configuredCapG: energyDevice.dailyCapG,
-				hopperCapacityG: energyDevice.hopperCapacityG,
-				dailyCapFactor: feedingLimits.dailyCapFactor,
-			});
-			const scheduledDailyG = newGrams * pond.feedsPerDay;
-			if (scheduledDailyG > dailyCapG + 0.05) {
-				await tx.deviceStateEvent.create({
-					data: {
-						deviceId: energyDevice.id,
-						eventType: "biomass_logged",
-						source: "user",
-						actorId: ownerId,
-						metadata: {
-							biomassLogId: log.id,
-							avgWeightKg,
-							sampleCount,
-							autoAdjustRejected: true,
-							reason: "recommendation would exceed the daily feed ceiling",
-							gramsProposed: newGrams,
-							gramsCurrent: energyDevice.gramsPerFeeding,
-							scheduledDailyG,
-							dailyCapG,
-						},
-					},
-				});
-				return finish("rejected_out_of_range", newGrams, previousGrams);
-			}
-
-			// The relay-time window (#430): a meal the feeder cannot finish is
-			// refused here too, so the auto-adjust can never push a dose the
-			// hardware cannot run in one relay window.
-			const maxDoseG = maxDosePerMealG({
-				gramsPerSecond: energyDevice.gramsPerSecond,
-				maxDispenseMs: feedingLimits.maxDispenseMs,
-			});
-			if (maxDoseG !== null && newGrams > maxDoseG + 0.05) {
-				await tx.deviceStateEvent.create({
-					data: {
-						deviceId: energyDevice.id,
-						eventType: "biomass_logged",
-						source: "user",
-						actorId: ownerId,
-						metadata: {
-							biomassLogId: log.id,
-							avgWeightKg,
-							sampleCount,
-							autoAdjustRejected: true,
-							reason: "recommendation would need more relay time than the feeder can run",
-							gramsProposed: newGrams,
-							gramsCurrent: energyDevice.gramsPerFeeding,
-							maxDoseG,
-						},
-					},
-				});
-				return finish("rejected_out_of_range", newGrams, previousGrams);
-			}
-
-			const currentGrams = energyDevice.gramsPerFeeding;
-			const currentValid = Number.isFinite(currentGrams) && currentGrams > 0;
-			const deviation = currentValid ? Math.abs(newGrams - currentGrams) / currentGrams : 0;
-
-			if (currentValid && deviation > DEVIATION_THRESHOLD) {
-				console.warn(
-					`[biomass] rejected auto-adjust: ${currentGrams}g → ${newGrams}g (${(deviation * 100).toFixed(1)}% deviation, threshold ${DEVIATION_THRESHOLD * 100}%) — biomassLogId=${log.id}`,
-				);
-
-				await tx.deviceStateEvent.create({
-					data: {
-						deviceId: energyDevice.id,
-						eventType: "biomass_logged",
-						source: "user",
-						actorId: ownerId,
-						metadata: {
-							biomassLogId: log.id,
-							avgWeightKg,
-							sampleCount,
-							autoAdjustRejected: true,
-							deviationPct: deviation,
-							gramsProposed: newGrams,
-							gramsCurrent: currentGrams,
-						},
-					},
-				});
-
-				return finish("rejected_deviation", newGrams, previousGrams);
-			}
-
-			const status: FeedScheduleStatus =
-				currentValid && newGrams === currentGrams ? "unchanged" : "updated";
-
-			await tx.energyDevice.update({
-				where: { id: energyDevice.id },
-				data: { gramsPerFeeding: newGrams },
+			const { decision } = await runBiomassDose({
+				tx,
+				pondId,
+				actorId: ownerId,
+				pond,
+				device: energyDevice,
+				liveCount,
+				avgWeightKg: doseSample.avgWeightKg,
+				sampleCount: doseSample.sampleCount,
+				biomassLogId: log.id,
+				doseSampleId: doseSample.id,
+				trigger: "sample_saved",
 			});
 
-			console.log(
-				`[biomass] gramsPerFeeding: ${currentGrams}g → ${newGrams}g (biomassLogId=${log.id})`,
-			);
-
-			await tx.deviceStateEvent.create({
-				data: {
-					deviceId: energyDevice.id,
-					eventType: "biomass_logged",
-					source: "user",
-					actorId: ownerId,
-					metadata: {
-						biomassLogId: log.id,
-						avgWeightKg,
-						sampleCount,
-						gramsAdjusted: newGrams,
-						gramsPrevious: currentGrams,
-					},
-				},
-			});
-
-			return finish(status, newGrams, newGrams);
+			return {
+				feed: finish(decision),
+				logId: log.id,
+				deviceId: energyDevice?.id ?? null,
+				deferredToTargetPlan: false,
+			};
 		});
 	} catch (error) {
 		if (
@@ -412,6 +723,7 @@ export async function saveBiomassLog(formData: FormData): Promise<SaveBiomassRes
 		) {
 			return {
 				success: true,
+				applied: false,
 				feed: {
 					calculatedGrams: null,
 					effectiveGrams: null,
@@ -423,6 +735,7 @@ export async function saveBiomassLog(formData: FormData): Promise<SaveBiomassRes
 					status: "unchanged",
 					deviceOffline: false,
 					batchLabel: null,
+					reason: "this offline sample was already saved",
 				},
 			};
 		}
@@ -431,37 +744,72 @@ export async function saveBiomassLog(formData: FormData): Promise<SaveBiomassRes
 
 	revalidatePath("/[locale]/dashboard", "layout");
 
-	let feedResult = txResult;
-	if (txResult.status === "skipped_target_plan") {
+	let feedResult = txOutcome.feed;
+	if (txOutcome.deferredToTargetPlan) {
 		const planResult = await applyGrowthPlanForPond({
 			pondId,
 			ownerId,
 			actorId: ownerId,
 			note: "Applied automatically after a biomass sample.",
 			initializeIfFirst: true,
+			// A validated sample recalculates immediately; the plan keeps its caps.
+			overrideAdjustmentWindow: true,
 		});
 		if (planResult.success) {
 			feedResult = {
-				...txResult,
+				...txOutcome.feed,
 				status: "updated",
 				calculatedGrams: planResult.newGrams ?? null,
 				effectiveGrams: planResult.newGrams ?? null,
 				previousGrams: planResult.previousGrams ?? null,
 				dailyFeedG:
-					planResult.newGrams !== undefined && txResult.feedsPerDay > 0
-						? Math.round(planResult.newGrams * txResult.feedsPerDay * 100) / 100
+					planResult.newGrams !== undefined && txOutcome.feed.feedsPerDay > 0
+						? Math.round(planResult.newGrams * txOutcome.feed.feedsPerDay * 100) / 100
 						: null,
+				reason: "the target plan recalculated the dose from this validated sample",
 			};
 		} else {
 			feedResult = {
-				...txResult,
+				...txOutcome.feed,
 				calculatedGrams: null,
-				effectiveGrams: txResult.previousGrams,
+				effectiveGrams: txOutcome.feed.previousGrams,
+				reason: planResult.error ?? "the target plan refused the adjustment",
 			};
+		}
+
+		// The plan runs in its own transaction, so its outcome is recorded here
+		// rather than inside the sample write.
+		if (txOutcome.deviceId) {
+			await prisma.deviceStateEvent.create({
+				data: {
+					deviceId: txOutcome.deviceId,
+					eventType: "biomass_logged",
+					source: "user",
+					actorId: ownerId,
+					metadata: {
+						biomassLogId: txOutcome.logId,
+						trigger: "sample_saved",
+						status: feedResult.status,
+						applied: planResult.success === true,
+						reason: feedResult.reason,
+						adjustedBy: "target_plan",
+						gramsAdjusted: planResult.newGrams ?? null,
+						gramsPrevious: planResult.previousGrams ?? null,
+					},
+				},
+			});
 		}
 	}
 
-	return { success: true, feed: feedResult };
+	const applied = feedResult.status === "updated";
+	return {
+		success: true,
+		applied,
+		gramsPerFeeding: feedResult.effectiveGrams ?? undefined,
+		dailyFeedG: feedResult.dailyFeedG ?? undefined,
+		skippedReason: applied ? undefined : feedResult.reason,
+		feed: feedResult,
+	};
 }
 
 export type BiomassLogActionResult = { success: true } | { success: false; error: string };
@@ -469,7 +817,11 @@ export type BiomassLogActionResult = { success: true } | { success: false; error
 /**
  * Edit an existing sample. The aggregate fields are recalculated; individual
  * fish rows are left untouched because the original sample detail is still
- * useful history. The next target-plan calculation uses the edited aggregate.
+ * useful history.
+ *
+ * Objective 3: editing a staff-validated sample recalculates the dose from the
+ * newest remaining validated sample. Editing a row that was never validated
+ * records the change but never moves the feeder.
  */
 export async function updateBiomassLog(input: {
 	id: string;
@@ -495,11 +847,13 @@ export async function updateBiomassLog(input: {
 
 		const log = await prisma.biomassLog.findFirst({
 			where: { id: input.id, pond: { ownerId } },
-			select: { id: true, pondId: true },
+			select: { id: true, pondId: true, validatedAt: true },
 		});
 		if (!log) return { success: false, error: "Sample not found." };
 
+		const validated = Boolean(log.validatedAt);
 		const avgWeightKg = parsed.data.sampleWeightKg / parsed.data.sampleCount;
+
 		await prisma.$transaction(async (tx) => {
 			await tx.biomassLog.update({
 				where: { id: log.id },
@@ -529,11 +883,25 @@ export async function updateBiomassLog(input: {
 							sampleCount: parsed.data.sampleCount,
 							sampleWeightKg: parsed.data.sampleWeightKg,
 							avgWeightKg,
+							validated,
+							reason: validated
+								? "staff-validated sample edited — recalculating from the newest validated sample"
+								: "sample was not staff-validated — the dose was left unchanged",
 						},
 					},
 				});
 			}
 		});
+
+		if (validated) {
+			await recomputeDoseFromLatestValidatedSample({
+				pondId: log.pondId,
+				ownerId,
+				actorId: ownerId,
+				trigger: "sample_edited",
+				biomassLogId: log.id,
+			});
+		}
 
 		revalidatePath("/[locale]/dashboard", "layout");
 		return { success: true };
@@ -543,15 +911,22 @@ export async function updateBiomassLog(input: {
 	}
 }
 
+/**
+ * Delete a sample. Objective 3: deleting a staff-validated sample recalculates
+ * the dose from the newest sample that remains; when none remains the dose is
+ * left unchanged and the reason is recorded.
+ */
 export async function deleteBiomassLog(id: string): Promise<BiomassLogActionResult> {
 	try {
 		await requireWriteAccess();
 		const ownerId = await getCurrentPondOwnerId();
 		const log = await prisma.biomassLog.findFirst({
 			where: { id, pond: { ownerId } },
-			select: { id: true, pondId: true },
+			select: { id: true, pondId: true, validatedAt: true },
 		});
 		if (!log) return { success: false, error: "Sample not found." };
+
+		const validated = Boolean(log.validatedAt);
 
 		await prisma.$transaction(async (tx) => {
 			const device = await tx.energyDevice.findFirst({
@@ -566,11 +941,27 @@ export async function deleteBiomassLog(id: string): Promise<BiomassLogActionResu
 						eventType: "biomass_log_deleted",
 						source: "user",
 						actorId: ownerId,
-						metadata: { biomassLogId: log.id },
+						metadata: {
+							biomassLogId: log.id,
+							validated,
+							reason: validated
+								? "staff-validated sample deleted — recalculating from the newest remaining validated sample"
+								: "sample was not staff-validated — the dose was left unchanged",
+						},
 					},
 				});
 			}
 		});
+
+		if (validated) {
+			await recomputeDoseFromLatestValidatedSample({
+				pondId: log.pondId,
+				ownerId,
+				actorId: ownerId,
+				trigger: "sample_deleted",
+				biomassLogId: log.id,
+			});
+		}
 
 		revalidatePath("/[locale]/dashboard", "layout");
 		return { success: true };

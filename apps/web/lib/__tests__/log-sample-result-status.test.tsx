@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * dispense per feeding" headline, even when the server rejected or skipped the
  * calculation. It also queued any thrown save into the offline outbox, and a
  * rapid double-click while offline could enqueue the same sample twice.
+ *
+ * #3 objective — the action now reports `applied` plus a `skippedReason`, and
+ * the form refuses to save until a staff member confirms the measurements.
+ * These tests pin that only an applied dose reads as a success, and that the
+ * previous `feed`-shaped response is still normalised the same way.
  */
 
 vi.mock("next-intl", async () => {
@@ -48,7 +53,12 @@ function fillAverageSample() {
 	fireEvent.change(screen.getByLabelText(tLog("lengthLabel")), { target: { value: "24" } });
 }
 
+function confirmMeasurements() {
+	fireEvent.click(screen.getByLabelText(tLog("confirmCheckbox")));
+}
+
 function submit() {
+	confirmMeasurements();
 	fireEvent.click(screen.getByRole("button", { name: tBtn("saveSample") }));
 }
 
@@ -76,7 +86,58 @@ afterEach(() => {
 });
 
 describe("biomass result status (#751)", () => {
-	it("does not present a rejected calculation as an applied feed", async () => {
+	it("does not present a blocked dose as an applied feed", async () => {
+		saveBiomassLog.mockResolvedValue({
+			success: true,
+			applied: false,
+			skippedReason: "deviation",
+			gramsPerFeeding: 30,
+			dailyFeedG: 270,
+		});
+		renderForm();
+		fillAverageSample();
+		submit();
+
+		expect(await screen.findByText(tLog("resultSkippedTitle"))).toBeInTheDocument();
+		expect(screen.queryByText(tLog("feedPerFeeding"))).not.toBeInTheDocument();
+		expect(screen.getByText(tLog("skippedDeviation"))).toBeInTheDocument();
+	});
+
+	it("keeps the green success headline when the schedule was updated", async () => {
+		saveBiomassLog.mockResolvedValue({
+			success: true,
+			applied: true,
+			gramsPerFeeding: 30,
+			dailyFeedG: 270,
+		});
+		renderForm();
+		fillAverageSample();
+		submit();
+
+		expect(await screen.findByText(tLog("feedPerFeeding"))).toBeInTheDocument();
+		expect(
+			screen.getByText(tLog("resultApplied", { grams: "30.00", daily: "270.00" })),
+		).toBeInTheDocument();
+		expect(screen.queryByText(tLog("resultSkippedTitle"))).not.toBeInTheDocument();
+	});
+
+	it("labels a skipped calculation as no schedule update", async () => {
+		saveBiomassLog.mockResolvedValue({
+			success: true,
+			applied: false,
+			skippedReason: "no_device",
+			dailyFeedG: null,
+		});
+		renderForm();
+		fillAverageSample();
+		submit();
+
+		expect(await screen.findByText(tLog("resultSkippedTitle"))).toBeInTheDocument();
+		expect(screen.getByText(tLog("skippedNoDevice"))).toBeInTheDocument();
+		expect(screen.queryByText(tLog("feedPerFeeding"))).not.toBeInTheDocument();
+	});
+
+	it("still normalises the previous feed-shaped response", async () => {
 		saveBiomassLog.mockResolvedValue({
 			success: true,
 			feed: { ...baseFeed, status: "rejected_deviation" },
@@ -85,41 +146,8 @@ describe("biomass result status (#751)", () => {
 		fillAverageSample();
 		submit();
 
-		expect(await screen.findByText(tLog("resultRejectedTitle"))).toBeInTheDocument();
-		expect(screen.queryByText(tLog("feedPerFeeding"))).not.toBeInTheDocument();
-		expect(
-			screen.getByText(
-				tLog("statusRejectedDeviation", {
-					previous: 30,
-					calculated: 90,
-				}),
-			),
-		).toBeInTheDocument();
-	});
-
-	it("keeps the green success headline when the schedule was updated", async () => {
-		saveBiomassLog.mockResolvedValue({
-			success: true,
-			feed: { ...baseFeed, status: "updated" },
-		});
-		renderForm();
-		fillAverageSample();
-		submit();
-
-		expect(await screen.findByText(tLog("feedPerFeeding"))).toBeInTheDocument();
-		expect(screen.queryByText(tLog("resultRejectedTitle"))).not.toBeInTheDocument();
-	});
-
-	it("labels a skipped calculation as no schedule update", async () => {
-		saveBiomassLog.mockResolvedValue({
-			success: true,
-			feed: { ...baseFeed, status: "skipped_no_device", calculatedGrams: null },
-		});
-		renderForm();
-		fillAverageSample();
-		submit();
-
 		expect(await screen.findByText(tLog("resultSkippedTitle"))).toBeInTheDocument();
+		expect(screen.getByText(tLog("skippedDeviation"))).toBeInTheDocument();
 		expect(screen.queryByText(tLog("feedPerFeeding"))).not.toBeInTheDocument();
 	});
 
@@ -146,6 +174,7 @@ describe("biomass result status (#751)", () => {
 		vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
 		renderForm();
 		fillAverageSample();
+		confirmMeasurements();
 
 		const form = screen.getByRole("button", { name: tBtn("saveSample") }).closest("form");
 		if (!form) throw new Error("form not found");

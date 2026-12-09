@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.61.7] - 2026-12-09
+
+### Added
+
+- **A biomass entry now has to be confirmed by staff before it can move the feeder (#1003, #1006).** The Biomass Log form shows the resulting dose and requires an explicit acknowledgement; the sample records `validatedAt` and `validatedBy`, so history can distinguish a confirmed measurement from an unconfirmed one.
+- **A validated entry recalculates immediately, including inside the growth-plan window (#1006).** The 15-day adjustment interval no longer suppresses a staff-confirmed sample. The 10 % per-adjustment cap, the daily cap, the relay-time window, the 5 000 g sanity bound and the 50 % deviation gate all still apply, and each has a test.
+- **The dose uses the live count.** Stocked minus recorded mortality, falling back to the pond population only when no cycle exists — the same count the settings path already used.
+- **Editing or deleting a sample now recomputes the dose** from the newest remaining sample, and every skipped or rejected update is recorded instead of only logged.
+
+### Fixed
+
+- Offline replay carries the operator's confirmation, so a queued sample no longer fails on replay (#1009).
+- The assistant no longer auto-validates a biomass entry; it asks the staff member to confirm in the form (#1009).
+- The Growth page no longer shows a stale "next adjustment" note after a validated sample moved the dose (#1009).
 ## [1.61.6] - 2026-12-09
 
 ### Added

@@ -36,7 +36,10 @@ test("saving a sample shows the feed calculation result and a sampling batch car
 			/Feed to dispense per feeding|Calculated dose|Current schedule|No schedule update/,
 		),
 	).toBeVisible({ timeout: 20_000 });
-	await expect(page.getByText(/\d+\.\d{2} g/)).toBeVisible();
+	// The applied sentence renders the dose as `798.80g` (no space before the
+	// unit); accept either spacing so the assertion tracks the copy, not a
+	// formatting accident.
+	await expect(page.getByText(/\d+\.\d{2}\s?g/)).toBeVisible();
 	await expect(page.getByText("Saved to")).toBeVisible();
 	// Schedule status: applied, kept by safety guard, or skipped — any is valid here.
 	await expect(

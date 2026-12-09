@@ -1305,6 +1305,7 @@
 			"sampleLengthCol": "Haba",
 			"sgrTitle": "Specific Growth Rate",
 			"sgrOverall": "Kabuuan mula sa unang sampling",
+			"sgrLatest": "Huling pagitan",
 			"sgrAverageGain": "Karaniwang dagdag kada araw",
 			"sgrUnit": "%/araw",
 			"sgrExplain": "Gaano kabilis nadadagdagan ng timbang ang isda kada araw, bilang porsyento ng timbang ng katawan nito.",

@@ -2135,7 +2135,20 @@
 			"rejectSuccess": "Ginsikway ang feeder",
 			"approveDevice": "Aprobahan ang {label}",
 			"rejectDevice": "Sikwayon ang {label}",
-			"decisionError": "Indi mabag-o ang feeder. Tilawi liwat."
+			"decisionError": "Indi mabag-o ang feeder. Tilawi liwat.",
+			"remove": "Kuhaon",
+			"removeDevice": "Kuhaon ang {label}",
+			"removeTitle": "Kuhaon ang {label}?",
+			"removeBody": "Ginatangtang ang feeder sa {pond} kag ginabalik ang device token sini, gani indi na ini makapadala sang data. Ginatago gihapon ang kasaysayan sang pagpakaon.",
+			"removeWarning": "Indi na ini mabalik sa sini nga screen. Agud magamit ang unit liwat, kinahanglan ini marehistro utro.",
+			"removeOnlyDeviceTitle": "Ini lang ang feeder sa pond",
+			"removeOnlyDeviceWarning": "Mabilin nga wala sing feeder ang {pond}, gani wala sing magapadalagan sang iya schedule sang pagpakaon hasta makadugang ka sing iban nga unit.",
+			"removeOnlyDeviceConfirm": "Kuhaon gihapon",
+			"removeConfirm": "Kuhaon ang feeder",
+			"removeCancel": "Kanselahon",
+			"removeClose": "Sirad-an ang dialog",
+			"removed": "Ginkuha ang feeder {label}",
+			"removeError": "Indi makakuha sang feeder. Tilawi liwat."
 		},
 		"adminDeviceLabels": {
 			"title": "I-print ang mga label sang device",

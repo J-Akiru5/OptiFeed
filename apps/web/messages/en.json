@@ -2077,7 +2077,20 @@
 			"rejectSuccess": "Feeder rejected",
 			"approveDevice": "Approve {label}",
 			"rejectDevice": "Reject {label}",
-			"decisionError": "Could not update the feeder. Try again."
+			"decisionError": "Could not update the feeder. Try again.",
+			"remove": "Remove",
+			"removeDevice": "Remove {label}",
+			"removeTitle": "Remove {label}?",
+			"removeBody": "The feeder is unregistered from {pond} and its device token is revoked, so it can no longer send data. Feeding history is kept.",
+			"removeWarning": "This cannot be undone from this screen. To use the unit again, it has to be registered once more.",
+			"removeOnlyDeviceTitle": "This is the only feeder on the pond",
+			"removeOnlyDeviceWarning": "{pond} will be left with no feeder, so nothing will run its feeding schedule until you add another unit.",
+			"removeOnlyDeviceConfirm": "Remove anyway",
+			"removeConfirm": "Remove feeder",
+			"removeCancel": "Cancel",
+			"removeClose": "Close dialog",
+			"removed": "Feeder {label} removed",
+			"removeError": "Could not remove the feeder. Try again."
 		},
 		"adminDeviceLabels": {
 			"title": "Print device labels",

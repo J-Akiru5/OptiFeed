@@ -168,8 +168,17 @@ function revalidatePondPaths(pondId?: string): void {
  */
 function scopedDeviceWhere(orgId: string | null, pondIds: string[]): Prisma.EnergyDeviceWhereInput {
 	const assigned: Prisma.EnergyDeviceWhereInput = { pondId: { in: pondIds } };
-	if (!orgId) return assigned;
+	// A removed unit must never be offered as movable again. Removal writes
+	// `device_removed`, not `device_unassigned`, so the branch below cannot
+	// resurface it — but a unit that was unassigned first, re-attached and then
+	// removed carries both events, and that is exactly the case this clause
+	// closes.
+	const notRemoved: Prisma.EnergyDeviceWhereInput = {
+		stateEvents: { none: { eventType: "device_removed" } },
+	};
+	if (!orgId) return { ...assigned, ...notRemoved };
 	return {
+		...notRemoved,
 		OR: [
 			assigned,
 			{

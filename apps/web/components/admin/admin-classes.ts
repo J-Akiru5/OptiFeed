@@ -24,6 +24,17 @@ export const adminButtonPrimary =
 export const adminButtonSecondary =
 	"inline-flex items-center justify-center gap-2 rounded-xl border border-[#0A3D62]/20 bg-white px-3 py-2 text-xs font-black text-[#0A3D62] transition-colors hover:bg-[#F4F7F6] focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900 dark:text-[#8fc0ea] dark:hover:bg-gray-800 dark:focus-visible:outline-[#8fc0ea]";
 
+/**
+ * Destructive action: outline treatment so a remove control never competes with
+ * the row's primary actions. The fill is reserved for the confirmation panel.
+ */
+export const adminButtonDanger =
+	"inline-flex items-center justify-center gap-2 rounded-xl border border-[#C42B3A]/40 bg-white px-3 py-2 text-xs font-black text-[#C42B3A] transition-colors hover:bg-red-50 focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/40 dark:bg-gray-900 dark:text-red-300 dark:hover:bg-red-950/30 dark:focus-visible:outline-[#8fc0ea]";
+
+/** Filled destructive confirm, used only inside a confirmation panel. */
+export const adminButtonDangerSolid =
+	"inline-flex items-center justify-center gap-2 rounded-xl bg-[#C42B3A] px-4 py-2.5 text-sm font-black text-white transition-colors hover:bg-[#A8202D] focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:outline-[#8fc0ea]";
+
 /** Text input/select treatment shared by the console forms. */
 export const adminField =
 	"w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-bold text-[#0A3D62] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E85A2A] focus-visible:ring-offset-1 dark:border-gray-600 dark:bg-gray-800 dark:text-white dark:focus-visible:ring-offset-gray-900";

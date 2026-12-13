@@ -761,7 +761,20 @@
 			"rejectSuccess": "Tinanggihan ang feeder",
 			"approveDevice": "Aprubahan ang {label}",
 			"rejectDevice": "Tanggihan ang {label}",
-			"decisionError": "Hindi ma-update ang feeder. Subukan muli."
+			"decisionError": "Hindi ma-update ang feeder. Subukan muli.",
+			"remove": "Alisin",
+			"removeDevice": "Alisin ang {label}",
+			"removeTitle": "Alisin ang {label}?",
+			"removeBody": "I-unregister ang feeder mula sa {pond} at bawiin ang device token nito, kaya hindi na ito makakapagpadala ng data. Itatago pa rin ang kasaysayan ng pagpapakain.",
+			"removeWarning": "Hindi na ito maibabalik sa screen na ito. Para magamit muli ang unit, kailangan itong irehistro muli.",
+			"removeOnlyDeviceTitle": "Ito lamang ang feeder sa pond",
+			"removeOnlyDeviceWarning": "Maiiwan na walang feeder ang {pond}, kaya walang magpapatakbo ng schedule ng pagpapakain nito hangga't hindi ka nagdaragdag ng ibang unit.",
+			"removeOnlyDeviceConfirm": "Alisin pa rin",
+			"removeConfirm": "Alisin ang feeder",
+			"removeCancel": "Kanselahin",
+			"removeClose": "Isara ang dialog",
+			"removed": "Naalis ang feeder {label}",
+			"removeError": "Hindi maalis ang feeder. Subukan muli."
 		},
 		"pondSwitcher": {
 			"labelNamed": "Aktibong pond: {name}",

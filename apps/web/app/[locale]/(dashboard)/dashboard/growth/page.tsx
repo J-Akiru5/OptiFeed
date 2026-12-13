@@ -44,6 +44,12 @@ import { toPredictionCycleContext } from "@/lib/crop-cycle/prediction-context";
 import { formatFarmDateTime } from "@/lib/date-local";
 import { loadGrowthPlanForPond } from "@/lib/growth-plan-loader";
 import { fcrTrendDirection } from "@/lib/growth/fcr-trend";
+import {
+	fcrBarHeightPct,
+	fcrChartDomain,
+	fcrSeriesFromSamples,
+	type FcrSeriesPoint,
+} from "@/lib/growth/fcr-series";
 import { getLiveCountForPond, mortalityRatePct } from "@/lib/growth/live-count";
 import type { GrowthSnapshotData } from "@/lib/offline/snapshots";
 import { getHopperLevelSeries } from "@/lib/pond-charts";
@@ -60,14 +66,29 @@ export const revalidate = 0;
 
 const PREVIEW_ROWS = 5;
 const GROWTH_PREVIEW_ROWS = 6;
+/**
+ * FCR trend bars: one per sampling interval. Only the most recent intervals are
+ * drawn (and only those cost a feed query), so a long cycle cannot turn one
+ * page render into dozens of aggregates.
+ */
+const FCR_CHART_MAX_INTERVALS = 8;
+/**
+ * Pixel height of a bar that sits at the top of the normalised domain. Must
+ * stay equal to the bar row's `h-20` (80px): the axis labels span that row, so
+ * a mismatch would misplace the domain ends.
+ */
+const FCR_BAR_MAX_PX = 80;
+/** A bar never disappears entirely, even at the domain floor. */
+const FCR_BAR_MIN_PX = 4;
 
 export default async function GrowthPage() {
-	const [t, tSch, tHarvest, tDates, tCommon, pond] = await Promise.all([
+	const [t, tSch, tHarvest, tDates, tCommon, tProvenance, pond] = await Promise.all([
 		getTranslations("dashboard.growth"),
 		getTranslations("dashboard.schedule"),
 		getTranslations("dashboard.harvest.summary"),
 		getTranslations("dates"),
 		getTranslations("dashboard.common"),
+		getTranslations("dashboard.fcrProvenance"),
 		getActivePond(),
 	]);
 
@@ -167,6 +188,33 @@ export default async function GrowthPage() {
 	const fcrDisplay = resolveFcrDisplay(derivedFcr.fcr, storedFcrAssessments);
 	// Predictions and the PWA snapshot only consume a value the logs support.
 	const usableFcr = verifiedFcrValue(fcrDisplay);
+
+	// FCR trend: one point per sampling interval, derived from the same feed and
+	// biomass logs as the headline number. Stored FcrReport rows are a fallback
+	// only — the current flow never writes them, so plotting them left the card
+	// with whatever historical imports happened to exist.
+	const trendSampleWindow = fcrSamples.slice(-(FCR_CHART_MAX_INTERVALS + 1));
+	const derivedTrendPoints =
+		trendSampleWindow.length >= 2
+			? await fcrSeriesFromSamples(trendSampleWindow, livePopulation, (window) =>
+					feedGivenKgInWindow(pond.id, window),
+				)
+			: [];
+	const storedTrendPoints: FcrSeriesPoint[] = fcrReports.map((report) => ({
+		from: report.periodStart,
+		to: report.periodEnd,
+		fcr: Number.isFinite(report.fcrValue) ? report.fcrValue : null,
+		feedGivenKg: report.totalFeedKg,
+		biomassGainKg: report.biomassGainKg,
+	}));
+	// Fewer than two samples cannot produce an interval, so only then do stored
+	// rows stand in for the series (and they are labelled as stored).
+	const fcrTrendPoints = derivedTrendPoints.length > 0 ? derivedTrendPoints : storedTrendPoints;
+	const fcrTrendIsDerived = derivedTrendPoints.length > 0;
+	const fcrBarPoints = fcrTrendPoints.filter(
+		(point): point is FcrSeriesPoint & { fcr: number } => point.fcr !== null,
+	);
+	const fcrChartScale = fcrChartDomain(fcrBarPoints.map((point) => point.fcr));
 
 	// Newest first, with the period-over-period gains precomputed once. The
 	// compact card and the growth-history page share the same calculation.
@@ -603,48 +651,91 @@ export default async function GrowthPage() {
 						</div>
 					</div>
 
-					{/* FCR Bar Chart (Tailwind CSS) */}
-					{fcrReports.length === 0 ? (
+					{/* FCR trend: one bar per sampling interval on a zoomed axis. */}
+					{fcrChartScale === null ? (
 						<p className="mt-4 flex h-24 items-center text-sm text-gray-500 dark:text-gray-400">
 							{t("fcrChartEmpty")}
 						</p>
 					) : (
-						<div className="mt-4 flex items-end justify-between h-24 gap-2" aria-hidden="true">
-							{fcrReports.map((report) => {
-								const maxFcr = Math.max(...fcrReports.map((r) => r.fcrValue), 2.5);
-								const heightPct = (report.fcrValue / maxFcr) * 100;
-								return (
-									<div
-										key={report.id}
-										className="flex-1 flex flex-col justify-end items-center group"
-									>
-										<div className="text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">
-											{report.fcrValue.toFixed(2)}
-										</div>
-										<div
-											className="w-full bg-blue-100 rounded-t-lg group-hover:bg-blue-300 transition-colors relative dark:bg-blue-500/15 dark:group-hover:bg-blue-500/25"
-											style={{ height: `${heightPct}%` }}
-										>
-											<div
-												className="absolute bottom-0 w-full bg-blue-500 rounded-t-lg transition-all"
-												style={{ height: "4px" }}
-											/>
-										</div>
-										<div className="text-xs text-gray-500 dark:text-gray-400 mt-2 font-medium">
-											{formatDate(report.periodEnd)}
-										</div>
+						<figure className="mt-4">
+							<div className="flex gap-2" aria-hidden="true">
+								{/* Axis labels: the reader must be able to see the baseline. The
+								    column is exactly as tall as the bar area so the labels sit at
+								    the domain ends, not above the tallest bar. */}
+								<div className="flex w-8 shrink-0 flex-col text-right text-[10px] font-semibold tabular-nums text-gray-500 dark:text-gray-400">
+									<div className="h-4" />
+									<div className="flex h-20 flex-col justify-between">
+										<span>{fcrChartScale.max.toFixed(2)}</span>
+										<span>{fcrChartScale.min.toFixed(2)}</span>
 									</div>
-								);
-							})}
-						</div>
+									<div className="mt-1.5 h-4" />
+								</div>
+								<div className="min-w-0 flex-1">
+									<div className="flex gap-2">
+										{fcrBarPoints.map((point) => (
+											<div
+												key={`value-${point.to.toISOString()}-${point.fcr}`}
+												className="h-4 flex-1 truncate text-center text-[10px] font-bold leading-4 text-gray-600 dark:text-gray-300"
+											>
+												{point.fcr.toFixed(2)}
+											</div>
+										))}
+									</div>
+									<div className="flex h-20 items-end gap-2">
+										{fcrBarPoints.map((point) => {
+											const heightPx = Math.max(
+												FCR_BAR_MIN_PX,
+												Math.round(
+													(fcrBarHeightPct(point.fcr, fcrChartScale) / 100) * FCR_BAR_MAX_PX,
+												),
+											);
+											return (
+												<div
+													key={`bar-${point.to.toISOString()}-${point.fcr}`}
+													className="min-w-0 flex-1"
+												>
+													<div
+														className="group relative w-full rounded-t-lg bg-blue-100 transition-colors hover:bg-blue-300 dark:bg-blue-500/15 dark:hover:bg-blue-500/25"
+														style={{ height: `${heightPx}px` }}
+													>
+														<div className="absolute bottom-0 h-1 w-full rounded-t-lg bg-blue-500 transition-all" />
+													</div>
+												</div>
+											);
+										})}
+									</div>
+									<div className="mt-1.5 flex gap-2">
+										{fcrBarPoints.map((point) => (
+											<div
+												key={`date-${point.to.toISOString()}-${point.fcr}`}
+												className="h-4 flex-1 truncate text-center text-[10px] leading-4 font-medium text-gray-500 dark:text-gray-400"
+											>
+												{formatDate(point.to)}
+											</div>
+										))}
+									</div>
+								</div>
+							</div>
+							<figcaption className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-gray-500 dark:text-gray-400">
+								<span>{t("fcrChartScale")}</span>
+								{!fcrTrendIsDerived && (
+									<span className="rounded-full bg-gray-100 px-2 py-0.5 font-semibold text-gray-600 dark:bg-white/10 dark:text-gray-300">
+										{tProvenance("badge")}
+									</span>
+								)}
+							</figcaption>
+						</figure>
 					)}
-					<span className="sr-only">
-						{t("chartSummary", {
-							count: fcrReports.length,
-							latest: latestBiomass === null ? "—" : (latestBiomass * 1000).toFixed(1),
-							fcr: latestFcr === null ? "—" : latestFcr.toFixed(2),
-						})}
-					</span>
+					{fcrChartScale !== null && (
+						<span className="sr-only">
+							{t("fcrSeriesSummary", {
+								count: fcrBarPoints.length,
+								min: fcrChartScale.min.toFixed(2),
+								max: fcrChartScale.max.toFixed(2),
+								latest: (fcrBarPoints.at(-1)?.fcr ?? latestFcr ?? 0).toFixed(2),
+							})}
+						</span>
+					)}
 				</div>
 
 				{/* Specific Growth Rate (capstone objective) */}

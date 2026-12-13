@@ -168,11 +168,11 @@ export function FishSampleEditor({ logId, samples, canWrite, labels }: FishSampl
 									}}
 								>
 									<span className="font-bold text-gray-500">{label}</span>
-									<label className="sr-only" htmlFor={`fs-weight-${fish.id}`}>
+									<label className="sr-only" htmlFor={`fs-${logId}-weight-${fish.id}`}>
 										{labels.weight}
 									</label>
 									<input
-										id={`fs-weight-${fish.id}`}
+										id={`fs-${logId}-weight-${fish.id}`}
 										ref={weightRef}
 										type="number"
 										inputMode="decimal"
@@ -185,11 +185,11 @@ export function FishSampleEditor({ logId, samples, canWrite, labels }: FishSampl
 										className="w-16 rounded border border-gray-300 px-1.5 py-0.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ofd-base)] dark:border-gray-600 dark:bg-gray-800"
 									/>
 									<span className="text-gray-500">g</span>
-									<label className="sr-only" htmlFor={`fs-length-${fish.id}`}>
+									<label className="sr-only" htmlFor={`fs-${logId}-length-${fish.id}`}>
 										{labels.length}
 									</label>
 									<input
-										id={`fs-length-${fish.id}`}
+										id={`fs-${logId}-length-${fish.id}`}
 										type="number"
 										inputMode="decimal"
 										min="0"
@@ -259,26 +259,30 @@ export function FishSampleEditor({ logId, samples, canWrite, labels }: FishSampl
 										<span className="flex shrink-0 items-center gap-0.5">
 											<button
 												type="button"
+												disabled={pending}
 												onClick={() => beginEdit(fish.id, fish)}
 												aria-label={`${labels.edit} ${label}`}
 												title={labels.edit}
-												className="inline-flex h-7 w-7 items-center justify-center rounded text-gray-500 hover:bg-gray-100 hover:text-[#0A3D62] dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-[#8fc0ea]"
+												className="inline-flex h-7 w-7 items-center justify-center rounded text-gray-500 hover:bg-gray-100 hover:text-[#0A3D62] disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-[#8fc0ea]"
 											>
 												<Pencil aria-hidden="true" className="h-3.5 w-3.5" />
 											</button>
-											<button
-												type="button"
-												onClick={() => {
-													setError(null);
-													setEditingId(null);
-													setConfirmId(fish.id);
-												}}
-												aria-label={`${labels.delete} ${label}`}
-												title={labels.delete}
-												className="inline-flex h-7 w-7 items-center justify-center rounded text-gray-500 hover:bg-red-50 hover:text-red-600 dark:text-gray-400 dark:hover:bg-red-500/10 dark:hover:text-red-300"
-											>
-												<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-											</button>
+											{samples.length > 1 && (
+												<button
+													type="button"
+													disabled={pending}
+													onClick={() => {
+														setError(null);
+														setEditingId(null);
+														setConfirmId(fish.id);
+													}}
+													aria-label={`${labels.delete} ${label}`}
+													title={labels.delete}
+													className="inline-flex h-7 w-7 items-center justify-center rounded text-gray-500 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-red-500/10 dark:hover:text-red-300"
+												>
+													<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+												</button>
+											)}
 										</span>
 									)}
 								</div>
@@ -297,11 +301,11 @@ export function FishSampleEditor({ logId, samples, canWrite, labels }: FishSampl
 							}}
 						>
 							<span className="font-bold text-gray-500">+</span>
-							<label className="sr-only" htmlFor="fs-weight-new">
+							<label className="sr-only" htmlFor="fs-${logId}-weight-new">
 								{labels.weight}
 							</label>
 							<input
-								id="fs-weight-new"
+								id="fs-${logId}-weight-new"
 								ref={weightRef}
 								type="number"
 								inputMode="decimal"
@@ -315,11 +319,11 @@ export function FishSampleEditor({ logId, samples, canWrite, labels }: FishSampl
 								className="w-16 rounded border border-gray-300 px-1.5 py-0.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ofd-base)] dark:border-gray-600 dark:bg-gray-800"
 							/>
 							<span className="text-gray-500">g</span>
-							<label className="sr-only" htmlFor="fs-length-new">
+							<label className="sr-only" htmlFor="fs-${logId}-length-new">
 								{labels.length}
 							</label>
 							<input
-								id="fs-length-new"
+								id="fs-${logId}-length-new"
 								type="number"
 								inputMode="decimal"
 								min="0"
@@ -359,8 +363,9 @@ export function FishSampleEditor({ logId, samples, canWrite, labels }: FishSampl
 			{canWrite && !adding && (
 				<button
 					type="button"
+					disabled={pending}
 					onClick={beginAdd}
-					className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#0A3D62]/20 px-2.5 py-1 text-xs font-bold text-[#0A3D62] transition hover:bg-[#0A3D62]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ofd-base)] dark:border-[#8fc0ea]/30 dark:text-[#8fc0ea] dark:hover:bg-white/5"
+					className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#0A3D62]/20 px-2.5 py-1 text-xs font-bold text-[#0A3D62] transition hover:bg-[#0A3D62]/5 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ofd-base)] dark:border-[#8fc0ea]/30 dark:text-[#8fc0ea] dark:hover:bg-white/5"
 				>
 					<Plus aria-hidden="true" className="h-3.5 w-3.5" />
 					{labels.add}

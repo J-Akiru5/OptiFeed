@@ -19,7 +19,7 @@ import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 import { maxDosePerMealG } from "@/lib/settings/pond-conflicts";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 
 const DEVIATION_THRESHOLD = 0.5; // 50% — reject if new value differs this much from current
@@ -990,7 +990,64 @@ type FishSampleMutation = (
 
 type FishSampleBatchResult =
 	| { error: string }
-	| { ok: true; pondId: string; biomassLogId: string; validated: boolean };
+	| {
+			ok: true;
+			pondId: string;
+			biomassLogId: string;
+			validated: boolean;
+			/** False when the row edit left the batch aggregate unchanged. */
+			changed: boolean;
+	  };
+
+/**
+ * The stored batch aggregate and the aggregate derived from its rows.
+ *
+ * The manual batch dialog is allowed to correct the totals without touching
+ * the rows (that is deliberate history). Those two sources agree exactly for a
+ * batch the operator measured fish-by-fish, and disagree after a manual
+ * correction. A row edit must not silently overwrite the correction.
+ */
+function aggregatesClose(
+	stored: {
+		sampleCount: number;
+		sampleWeightKg: number;
+		avgWeightKg: number;
+		sampleLengthCm: number;
+	},
+	derived: {
+		sampleCount: number;
+		sampleWeightKg: number;
+		avgWeightKg: number;
+		sampleLengthCm: number;
+	},
+): boolean {
+	// 0.1 g and 0.05 cm absorb the import's rounding; a real correction is larger.
+	return (
+		stored.sampleCount === derived.sampleCount &&
+		Math.abs(stored.sampleWeightKg - derived.sampleWeightKg) <= 0.0001 &&
+		Math.abs(stored.avgWeightKg - derived.avgWeightKg) <= 0.0001 &&
+		Math.abs(stored.sampleLengthCm - derived.sampleLengthCm) <= 0.05
+	);
+}
+
+/** Prisma's serialization/deadlock failure; the transaction can be retried. */
+function isSerializationFailure(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		"code" in error &&
+		(error as { code?: string }).code === "P2034"
+	);
+}
+
+async function withSerializableRetry<T>(run: () => Promise<T>): Promise<T> {
+	try {
+		return await run();
+	} catch (error) {
+		if (!isSerializationFailure(error)) throw error;
+		return run();
+	}
+}
 
 /**
  * A batch is row-backed when its individual rows are its source of truth
@@ -1001,93 +1058,124 @@ type FishSampleBatchResult =
 const FISH_SAMPLE_AVERAGE_MODE_ERROR =
 	"This entry was logged in average mode, so its individual rows cannot be edited.";
 
+const FISH_SAMPLE_MANUAL_EDIT_ERROR =
+	"This batch's totals were adjusted manually. Re-save the batch header before editing individual rows.";
+
 /**
  * Shared write path for one individual row. Recomputes the batch aggregates
  * with the same rule the Log Sample form uses, records the change on the
  * device audit trail, and recalculates the dose when the batch is validated.
+ *
+ * Runs at Serializable isolation (with one retry) so two simultaneous row
+ * edits cannot each write a count based on the pre-commit row set. The row
+ * write is the result that matters: a later dose failure is logged, not
+ * reported as a failed edit the client would retry (which would duplicate an
+ * added fish).
  */
 async function mutateFishSampleRows(params: {
 	logId: string;
 	eventType: FishSampleEventType;
+	trigger: SampleTrigger;
 	metadata: Record<string, unknown>;
 	apply: FishSampleMutation;
 }): Promise<FishSampleActionResult> {
 	try {
 		const ownerId = await getCurrentPondOwnerId();
 
-		const result = await prisma.$transaction(async (tx): Promise<FishSampleBatchResult> => {
-			const log = await tx.biomassLog.findFirst({
-				where: { id: params.logId, pond: { ownerId } },
-				select: {
-					id: true,
-					pondId: true,
-					validatedAt: true,
-					sampleCount: true,
-					fishSamples: {
-						select: { id: true, weightGrams: true, lengthCm: true },
-						orderBy: { id: "asc" },
-					},
-				},
-			});
-			if (!log) return { error: "Batch not found." };
-			if (log.fishSamples.length !== log.sampleCount) {
-				return { error: FISH_SAMPLE_AVERAGE_MODE_ERROR };
-			}
-
-			const applied = await params.apply(tx, log.fishSamples);
-			if ("error" in applied) return { error: applied.error };
-
-			// Re-read after the write: a concurrent add or delete must not leave the
-			// batch aggregate one row behind.
-			const rowsAfter = await tx.fishSample.findMany({
-				where: { biomassLogId: log.id },
-				select: { weightGrams: true, lengthCm: true },
-			});
-			if (rowsAfter.length === 0) {
-				return { error: "This is the last individual row. Delete the whole batch instead." };
-			}
-			const aggregate = aggregateFishSamples(rowsAfter);
-			await tx.biomassLog.update({ where: { id: log.id }, data: aggregate });
-
-			const device = await tx.energyDevice.findFirst({
-				where: { pondId: log.pondId },
-				select: { id: true },
-			});
-			if (device) {
-				await tx.deviceStateEvent.create({
-					data: {
-						deviceId: device.id,
-						eventType: params.eventType,
-						source: "user",
-						actorId: ownerId,
-						metadata: {
-							biomassLogId: log.id,
-							...params.metadata,
-							aggregate: { ...aggregate },
-							validated: Boolean(log.validatedAt),
+		const result = await withSerializableRetry(() =>
+			prisma.$transaction(
+				async (tx): Promise<FishSampleBatchResult> => {
+					const log = await tx.biomassLog.findFirst({
+						where: { id: params.logId, pond: { ownerId } },
+						select: {
+							id: true,
+							pondId: true,
+							validatedAt: true,
+							sampleCount: true,
+							sampleWeightKg: true,
+							avgWeightKg: true,
+							sampleLengthCm: true,
+							fishSamples: {
+								select: { id: true, weightGrams: true, lengthCm: true },
+								orderBy: { id: "asc" },
+							},
 						},
-					},
-				});
-			}
+					});
+					if (!log) return { error: "Batch not found." };
+					if (log.sampleCount <= 0 || log.fishSamples.length !== log.sampleCount) {
+						return { error: FISH_SAMPLE_AVERAGE_MODE_ERROR };
+					}
+					const stored = {
+						sampleCount: log.sampleCount,
+						sampleWeightKg: log.sampleWeightKg,
+						avgWeightKg: log.avgWeightKg,
+						sampleLengthCm: log.sampleLengthCm,
+					};
+					if (!aggregatesClose(stored, aggregateFishSamples(log.fishSamples))) {
+						return { error: FISH_SAMPLE_MANUAL_EDIT_ERROR };
+					}
 
-			return {
-				ok: true as const,
-				pondId: log.pondId,
-				biomassLogId: log.id,
-				validated: Boolean(log.validatedAt),
-			};
-		});
+					const applied = await params.apply(tx, log.fishSamples);
+					if ("error" in applied) return { error: applied.error };
+
+					const rowsAfter = await tx.fishSample.findMany({
+						where: { biomassLogId: log.id },
+						select: { weightGrams: true, lengthCm: true },
+					});
+					if (rowsAfter.length === 0) {
+						return { error: "This is the last individual row. Delete the whole batch instead." };
+					}
+					const aggregate = aggregateFishSamples(rowsAfter);
+					await tx.biomassLog.update({ where: { id: log.id }, data: aggregate });
+
+					const device = await tx.energyDevice.findFirst({
+						where: { pondId: log.pondId },
+						select: { id: true },
+					});
+					if (device) {
+						await tx.deviceStateEvent.create({
+							data: {
+								deviceId: device.id,
+								eventType: params.eventType,
+								source: "user",
+								actorId: ownerId,
+								metadata: {
+									biomassLogId: log.id,
+									...params.metadata,
+									aggregate: { ...aggregate },
+									validated: Boolean(log.validatedAt),
+								},
+							},
+						});
+					}
+
+					return {
+						ok: true as const,
+						pondId: log.pondId,
+						biomassLogId: log.id,
+						validated: Boolean(log.validatedAt),
+						changed: !aggregatesClose(stored, aggregate),
+					};
+				},
+				{ isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+			),
+		);
 
 		if ("error" in result) return { success: false, error: result.error };
 
-		if (result.validated) {
-			await recomputeDoseFromLatestValidatedSample({
-				pondId: result.pondId,
-				ownerId,
-				actorId: ownerId,
-				trigger: "sample_edited",
-				biomassLogId: result.biomassLogId,
-			});
+		if (result.validated && result.changed) {
+			try {
+				await recomputeDoseFromLatestValidatedSample({
+					pondId: result.pondId,
+					ownerId,
+					actorId: ownerId,
+					trigger: params.trigger,
+					biomassLogId: result.biomassLogId,
+				});
+			} catch (error) {
+				// The row write is committed; the next validated mutation repairs the dose.
+				console.error("[biomass] dose recalculation after fish sample write failed:", error);
+			}
 		}
 
 		revalidatePath("/[locale]/dashboard", "layout");
@@ -1114,6 +1202,7 @@ export async function createFishSample(input: {
 	return mutateFishSampleRows({
 		logId: input.biomassLogId,
 		eventType: "fish_sample_created",
+		trigger: "sample_saved",
 		metadata: { after: parsed.data },
 		apply: async (tx) => {
 			await tx.fishSample.create({
@@ -1144,14 +1233,19 @@ export async function updateFishSample(input: {
 	const ownerId = await getCurrentPondOwnerId();
 	const sample = await prisma.fishSample.findFirst({
 		where: { id: input.id, biomassLog: { pond: { ownerId } } },
-		select: { id: true, biomassLogId: true },
+		select: { id: true, biomassLogId: true, weightGrams: true, lengthCm: true },
 	});
 	if (!sample) return { success: false, error: "Fish sample not found." };
 
 	return mutateFishSampleRows({
 		logId: sample.biomassLogId,
 		eventType: "fish_sample_updated",
-		metadata: { fishSampleId: sample.id, after: parsed.data },
+		trigger: "sample_edited",
+		metadata: {
+			fishSampleId: sample.id,
+			before: { weightGrams: sample.weightGrams, lengthCm: sample.lengthCm },
+			after: parsed.data,
+		},
 		apply: async (tx, rows) => {
 			const before = rows.find((row) => row.id === sample.id);
 			if (!before) return { error: "Fish sample not found." };
@@ -1170,19 +1264,24 @@ export async function deleteFishSample(id: string): Promise<FishSampleActionResu
 	const ownerId = await getCurrentPondOwnerId();
 	const sample = await prisma.fishSample.findFirst({
 		where: { id, biomassLog: { pond: { ownerId } } },
-		select: { id: true, biomassLogId: true },
+		select: { id: true, biomassLogId: true, weightGrams: true, lengthCm: true },
 	});
 	if (!sample) return { success: false, error: "Fish sample not found." };
 
 	return mutateFishSampleRows({
 		logId: sample.biomassLogId,
 		eventType: "fish_sample_deleted",
-		metadata: { fishSampleId: sample.id },
+		trigger: "sample_deleted",
+		metadata: {
+			fishSampleId: sample.id,
+			before: { weightGrams: sample.weightGrams, lengthCm: sample.lengthCm },
+		},
 		apply: async (tx, rows) => {
 			if (rows.length <= 1) {
 				return { error: "This is the last individual row. Delete the whole batch instead." };
 			}
-			await tx.fishSample.delete({ where: { id: sample.id } });
+			const deleted = await tx.fishSample.deleteMany({ where: { id: sample.id } });
+			if (deleted.count === 0) return { error: "Fish sample not found." };
 			return { ok: true as const };
 		},
 	});

@@ -22,6 +22,7 @@ import {
 	type PermissionOverride,
 	ROLE_DEFAULTS,
 	effectivePermissions,
+	hasPermission,
 	isPermission,
 	requirePermission,
 } from "@/lib/auth/permissions";
@@ -29,7 +30,11 @@ import { isPlatformAdminActive } from "@/lib/auth/platform-admin";
 import { buildPondEmail, getCurrentUser } from "@/lib/auth/session";
 import { invalidateFarm } from "@/lib/auth/session-cache";
 import { withStepUp } from "@/lib/auth/step-up";
-import { TENANT_ADMIN_ROLES, requireTenantAdmin } from "@/lib/auth/tenant-admin";
+import {
+	TENANT_ADMIN_ROLES,
+	getTenantAdminRole,
+	requireTenantAdmin,
+} from "@/lib/auth/tenant-admin";
 import { getSignedAvatarUrls } from "@/lib/avatars";
 import { contactEmailRuleError, setContactEmail } from "@/lib/contact-email-update";
 import { parseDeviceLabelIds } from "@/lib/device-label-selection";
@@ -1252,8 +1257,13 @@ const legacyScheduleSchema = z
  * This replaces the old "pick an existing user from a dropdown" flow: a farmer
  * with no pond has nothing to manage, so pond creation is the natural moment to
  * create the account. The new farmer is added to the calling admin's
- * organization as an OPERATOR, which is what puts them in scope for the admin's
+ * organization with the membership role the caller asked for (OPERATOR when
+ * they asked for none), which is what puts them in scope for the admin's
  * console and keeps them out of everyone else's.
+ *
+ * Choosing a role is a member-management act, so an explicit `role` also needs
+ * `manage_members`; it is then checked against the same grant rule invitations
+ * use (`inviteRoleError`), so nobody can mint a member above their own role.
  *
  * Mirrors createUser's Supabase-then-transaction shape, and rolls the auth
  * account back if the transaction fails so no orphaned login is left behind.
@@ -1265,6 +1275,11 @@ export async function createPondWithFarmer(data: {
 	/** Temporary password. The user must change it on first login. */
 	password: string;
 	pondName: string;
+	/**
+	 * Access level for the new farmer's membership. Omit for OPERATOR, which is
+	 * what every existing caller got before the role was configurable.
+	 */
+	role?: MemberRole;
 	/** Omit to use the organization's default rate (issue #190). */
 	feedingRatePct?: number;
 	feedsPerDay: number;
@@ -1306,6 +1321,25 @@ export async function createPondWithFarmer(data: {
 		return { error: "You must belong to an organization to add farmers." };
 	}
 	const orgId = scope.orgIds[0] as string;
+
+	let membershipRole: MemberRole = "OPERATOR";
+	if (data.role !== undefined) {
+		if (!isMemberRole(data.role)) return { error: "Choose a valid role." };
+		// The pond permission alone must not hand out an access level; the role
+		// select is only rendered for callers who may manage members.
+		if (!(await hasPermission("manage_members"))) {
+			return { error: "You need the Manage members permission to choose an access level." };
+		}
+		membershipRole = data.role;
+	}
+
+	// Hierarchy guard, before any Supabase account exists: the caller may only
+	// grant roles the invitation rule allows them (OWNER: any; otherwise no
+	// admin or owner). Same helper as inviteMember, not a second rule set.
+	const actorRole = await getTenantAdminRole(orgId);
+	if (!actorRole) return { error: "You do not administer that organization." };
+	const ruleError = inviteRoleError(actorRole, membershipRole);
+	if (ruleError) return { error: ruleError };
 
 	// New ponds inherit the org's default feeding rate unless the form sent an
 	// explicit value; the org row may not exist, in which case this is 3 %.
@@ -1375,7 +1409,7 @@ export async function createPondWithFarmer(data: {
 
 			// No unique constraint on invitedBy, so a plain create is fine here.
 			await tx.membership.create({
-				data: { orgId, userId: user.id, role: "OPERATOR", invitedBy: actor.id },
+				data: { orgId, userId: user.id, role: membershipRole, invitedBy: actor.id },
 			});
 
 			return { userId: user.id, pondId: pond.id };

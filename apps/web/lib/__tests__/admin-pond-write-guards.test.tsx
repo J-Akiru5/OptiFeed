@@ -75,6 +75,12 @@ vi.mock("@/lib/auth/org-scope", () => ({
 	})),
 }));
 
+vi.mock("@/lib/auth/tenant-admin", () => ({
+	getTenantAdminRole: vi.fn(async () => "OWNER"),
+	requireTenantAdmin: vi.fn(),
+	TENANT_ADMIN_ROLES: ["OWNER", "ADMIN"],
+}));
+
 vi.mock("@/lib/settings/org", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/lib/settings/org")>();
 	return { ...actual, getOrgSettings: vi.fn(async () => actual.ORG_SETTINGS_DEFAULTS) };
@@ -99,6 +105,34 @@ describe("admin pond write pages", () => {
 		const html = renderToStaticMarkup(await NewPondPage());
 		expect(html).toContain("New Pond");
 		expect(html).toContain("Create pond");
+	}, 20_000);
+
+	it("offers only the access levels the caller may grant", async () => {
+		const { getTenantAdminRole } = await import("@/lib/auth/tenant-admin");
+		vi.mocked(getTenantAdminRole).mockResolvedValueOnce("ADMIN");
+
+		const NewPondPage = (await import("@/app/[locale]/(admin)/admin/ponds/new/page")).default;
+		const html = renderToStaticMarkup(await NewPondPage());
+
+		expect(html).toContain("Access level");
+		expect(html).toContain('<option value="OPERATOR"');
+		expect(html).toContain('<option value="VIEWER"');
+		// An ADMIN cannot hand out owner or admin access, so those options are
+		// never rendered (the action refuses them as well).
+		expect(html).not.toContain('<option value="OWNER"');
+		expect(html).not.toContain('<option value="ADMIN"');
+	}, 20_000);
+
+	it("omits the access level select when manage_members was revoked", async () => {
+		vi.mocked(hasPermission).mockImplementation(
+			async (permission) => permission !== "manage_members",
+		);
+
+		const NewPondPage = (await import("@/app/[locale]/(admin)/admin/ponds/new/page")).default;
+		const html = renderToStaticMarkup(await NewPondPage());
+
+		expect(html).not.toContain("Access level");
+		expect(html).not.toContain('<select id="role"');
 	}, 20_000);
 
 	it("returns not-found for the create page when pond management is revoked", async () => {

@@ -21,12 +21,12 @@ vi.mock("@/i18n/routing", () => ({
 	useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
 }));
 
-vi.mock("@/lib/actions/admin", () => ({ removeTenantDevice: vi.fn() }));
+vi.mock("@/lib/actions/admin-devices", () => ({ removeTenantDevice: vi.fn() }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { DeleteDeviceButton } from "@/components/admin/delete-device-button";
-import { removeTenantDevice } from "@/lib/actions/admin";
+import { removeTenantDevice } from "@/lib/actions/admin-devices";
 
 const removeDevice = vi.mocked(removeTenantDevice);
 

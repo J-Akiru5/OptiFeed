@@ -62,7 +62,8 @@ vi.mock("next-intl/server", () => ({
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
-import { getDevices, getDevicesForLabels, removeTenantDevice } from "@/lib/actions/admin";
+import { removeTenantDevice } from "@/lib/actions/admin-devices";
+import { getDevices, getDevicesForLabels } from "@/lib/actions/admin";
 import { getCurrentUser } from "@/lib/auth/session";
 import { hashToken, verifyDeviceToken } from "@/lib/device-auth";
 import {

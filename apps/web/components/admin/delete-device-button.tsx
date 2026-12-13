@@ -7,7 +7,7 @@ import {
 } from "@/components/admin/admin-classes";
 import { useRouter } from "@/i18n/routing";
 import { useModalDialog } from "@/lib/a11y/use-modal-dialog";
-import { removeTenantDevice } from "@/lib/actions/admin";
+import { removeTenantDevice } from "@/lib/actions/admin-devices";
 import { Loader2, Trash2, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useId, useState, useTransition } from "react";

@@ -8,6 +8,7 @@ import { isStepUpRequiredError, withStepUp } from "@/lib/auth/step-up";
 import { requireTenantAdmin } from "@/lib/auth/tenant-admin";
 import { addDays, dateOnlyToUtcDate, daysBetween, todayDateOnly } from "@/lib/crop-cycle/dates";
 import { dateOnlySchema } from "@/lib/crop-cycle/schema";
+import { NOT_REMOVED } from "@/lib/devices/device-scope";
 import { syncDeviceGramsForPond } from "@/lib/feed-grams";
 import { resolveDeviceDose } from "@/lib/feeding/derive";
 import { SYSTEM_GROWTH_DEFAULTS } from "@/lib/growth/defaults";
@@ -169,16 +170,13 @@ function revalidatePondPaths(pondId?: string): void {
 function scopedDeviceWhere(orgId: string | null, pondIds: string[]): Prisma.EnergyDeviceWhereInput {
 	const assigned: Prisma.EnergyDeviceWhereInput = { pondId: { in: pondIds } };
 	// A removed unit must never be offered as movable again. Removal writes
-	// `device_removed`, not `device_unassigned`, so the branch below cannot
-	// resurface it — but a unit that was unassigned first, re-attached and then
-	// removed carries both events, and that is exactly the case this clause
-	// closes.
-	const notRemoved: Prisma.EnergyDeviceWhereInput = {
-		stateEvents: { none: { eventType: "device_removed" } },
-	};
-	if (!orgId) return { ...assigned, ...notRemoved };
+	// `device_removed` (see `lib/devices/device-scope.ts`), not
+	// `device_unassigned`, so the branch below cannot resurface it — but a unit
+	// that was unassigned first, re-attached and then removed carries both
+	// events, and that is exactly the case this shared filter closes.
+	if (!orgId) return { ...assigned, ...NOT_REMOVED };
 	return {
-		...notRemoved,
+		...NOT_REMOVED,
 		OR: [
 			assigned,
 			{

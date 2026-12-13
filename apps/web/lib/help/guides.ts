@@ -166,6 +166,7 @@ export const HELP_SECTIONS: HelpSection[] = [
 			{ text: "items.admin-devices-list", target: "admin-devices-list" },
 			{ text: "items.admin-devices-print", target: "print-label" },
 			{ text: "items.admin-devices-token", target: "device-token" },
+			{ text: "items.admin-devices-remove", target: "remove-device" },
 		],
 	},
 	{

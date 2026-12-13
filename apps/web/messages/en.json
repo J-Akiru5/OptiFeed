@@ -5515,6 +5515,7 @@
 			"admin-devices-list": "The list shows each feeder's pond, model, firmware, status and last contact.",
 			"admin-devices-print": "Print label opens the sticker for one feeder, with its QR code and pairing details.",
 			"admin-devices-token": "Reveal token shows the device token once so it can be entered on a replacement controller. Every reveal is audited.",
+			"admin-devices-remove": "Remove unregisters a feeder: it leaves the device list and its token stops working. The feeding history is kept.",
 			"admin-members-invite": "Invite member creates a one-time temporary password and, when email is configured, sends it to the person.",
 			"admin-members-list": "The member list shows role, status, last sign-in and how many permissions each person has.",
 			"admin-members-permissions": "Permissions opens a page of switches for one member, on top of what the role already allows.",

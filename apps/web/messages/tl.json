@@ -5523,6 +5523,7 @@
 			"admin-devices-list": "Ipinapakita ng listahan ang pond, model, firmware, status at huling contact ng bawat feeder.",
 			"admin-devices-print": "Ang I-print ang label ay nagbubukas ng sticker para sa isang feeder, kasama ang QR code at mga detalye ng pairing.",
 			"admin-devices-token": "Ipinapakita ng Reveal token ang token ng device nang isang beses para mailagay ito sa kapalit na controller. Naka-audit ang bawat pag-reveal.",
+			"admin-devices-remove": "Ang Remove ay nag-aalis ng feeder: mawawala ito sa listahan ng device at hindi na gagana ang token. Itatago pa rin ang kasaysayan ng pagpapakain.",
 			"admin-members-invite": "Ang Mag-imbita ng miyembro ay gumagawa ng isang beses na pansamantalang password at, kapag naka-configure ang email, ipinapadala ito sa tao.",
 			"admin-members-list": "Ipinapakita ng listahan ng miyembro ang role, status, huling pag-sign in at kung ilang pahintulot ang mayroon ang bawat tao.",
 			"admin-members-permissions": "Binubuksan ng Pahintulot ang isang pahina ng mga switch para sa isang miyembro, bukod pa sa pinapayagan na ng role.",

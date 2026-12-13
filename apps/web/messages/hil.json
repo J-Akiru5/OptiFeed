@@ -5515,6 +5515,7 @@
 			"admin-devices-list": "Ang listahan nagapakita sang punong, model, firmware, status kag katapusan nga contact sang kada feeder.",
 			"admin-devices-print": "Ang Print label nagabukas sang sticker para sa isa ka feeder, upod ang QR code kag pairing details.",
 			"admin-devices-token": "Ang Reveal token nagapakita sang device token sa isa ka bes para maipasok sa replacement controller. Ang kada reveal naka-audit.",
+			"admin-devices-remove": "Ang Remove nagatangtang sang feeder: mawala ini sa listahan sang device kag indi na magamit ang token. Ginatago gihapon ang kasaysayan sang pagpakaon.",
 			"admin-members-invite": "Ang Invite member nagahimo sang one-time temporary password kag, kon naka-setup ang email, ginapadala ini sa tawo.",
 			"admin-members-list": "Ang member list nagapakita sang role, status, katapusan nga sign-in kag pila ka permiso ang kada tawo.",
 			"admin-members-permissions": "Ang Permissions nagabukas sang pahina sang switches para sa isa ka miyembro, dugang sa ginatugot na sang role.",

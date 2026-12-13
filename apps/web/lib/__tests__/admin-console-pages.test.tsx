@@ -181,6 +181,38 @@ describe("admin users page", () => {
 		expect(html).not.toContain("<dialog");
 	});
 
+	it("offers Add farmer as the page action when pond management is allowed", async () => {
+		vi.mocked(getUsers).mockResolvedValue({
+			rows: [],
+			total: 0,
+			page: 1,
+			pageSize: 20,
+		} as unknown as Awaited<ReturnType<typeof getUsers>>);
+
+		const html = renderToStaticMarkup(await AdminUsersPage({ searchParams: Promise.resolve({}) }));
+
+		expect(html).toContain("Add farmer");
+		expect(html).toContain('href="/admin/ponds/new"');
+		expect(html).toContain("Add a farmer, their first pond and their access level in one step.");
+	});
+
+	it("hides Add farmer when pond management is revoked", async () => {
+		vi.mocked(hasPermission).mockImplementation(
+			async (permission) => permission !== "manage_farms_ponds",
+		);
+		vi.mocked(getUsers).mockResolvedValue({
+			rows: [],
+			total: 0,
+			page: 1,
+			pageSize: 20,
+		} as unknown as Awaited<ReturnType<typeof getUsers>>);
+
+		const html = renderToStaticMarkup(await AdminUsersPage({ searchParams: Promise.resolve({}) }));
+
+		expect(html).not.toContain("Add farmer");
+		expect(html).not.toContain('href="/admin/ponds/new"');
+	});
+
 	it("shows the empty state with a next step instead of an empty table", async () => {
 		vi.mocked(getUsers).mockResolvedValue({
 			rows: [],

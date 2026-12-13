@@ -7,6 +7,7 @@ import {
 	actionDenialResult,
 	rethrowIfNavigationError,
 } from "@/lib/auth/action-denial";
+import { resolveGrantedMemberRole } from "@/lib/auth/granted-role";
 import {
 	inviteRoleError,
 	isMemberRole,
@@ -22,7 +23,6 @@ import {
 	type PermissionOverride,
 	ROLE_DEFAULTS,
 	effectivePermissions,
-	hasPermission,
 	isPermission,
 	requirePermission,
 } from "@/lib/auth/permissions";
@@ -30,11 +30,7 @@ import { isPlatformAdminActive } from "@/lib/auth/platform-admin";
 import { buildPondEmail, getCurrentUser } from "@/lib/auth/session";
 import { invalidateFarm } from "@/lib/auth/session-cache";
 import { withStepUp } from "@/lib/auth/step-up";
-import {
-	TENANT_ADMIN_ROLES,
-	getTenantAdminRole,
-	requireTenantAdmin,
-} from "@/lib/auth/tenant-admin";
+import { TENANT_ADMIN_ROLES, requireTenantAdmin } from "@/lib/auth/tenant-admin";
 import { getSignedAvatarUrls } from "@/lib/avatars";
 import { contactEmailRuleError, setContactEmail } from "@/lib/contact-email-update";
 import { parseDeviceLabelIds } from "@/lib/device-label-selection";
@@ -1322,24 +1318,12 @@ export async function createPondWithFarmer(data: {
 	}
 	const orgId = scope.orgIds[0] as string;
 
-	let membershipRole: MemberRole = "OPERATOR";
-	if (data.role !== undefined) {
-		if (!isMemberRole(data.role)) return { error: "Choose a valid role." };
-		// The pond permission alone must not hand out an access level; the role
-		// select is only rendered for callers who may manage members.
-		if (!(await hasPermission("manage_members"))) {
-			return { error: "You need the Manage members permission to choose an access level." };
-		}
-		membershipRole = data.role;
-	}
-
 	// Hierarchy guard, before any Supabase account exists: the caller may only
 	// grant roles the invitation rule allows them (OWNER: any; otherwise no
 	// admin or owner). Same helper as inviteMember, not a second rule set.
-	const actorRole = await getTenantAdminRole(orgId);
-	if (!actorRole) return { error: "You do not administer that organization." };
-	const ruleError = inviteRoleError(actorRole, membershipRole);
-	if (ruleError) return { error: ruleError };
+	const granted = await resolveGrantedMemberRole({ orgId, requested: data.role });
+	if ("error" in granted) return { error: granted.error };
+	const membershipRole = granted.role;
 
 	// New ponds inherit the org's default feeding rate unless the form sent an
 	// explicit value; the org row may not exist, in which case this is 3 %.

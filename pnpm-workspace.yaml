@@ -23,6 +23,12 @@ overrides:
   proxy-addr: ^2.0.8
   source-map-js: ^1.2.2
   exceljs>uuid: 11.1.1
+  # Advisory 1252759: Zip Slip arbitrary file write in unzipper <=0.12.4 via a
+  # sibling-prefix validation bypass. exceljs 4.4.0 declares `unzipper:
+  # ^0.10.11`, so the patched 0.12.5 is outside its range and needs a scoped
+  # override. exceljs only calls `unzipper.Parse({forceStream: true})` and reads
+  # `entry.path` / `entry.pipe()` / `entry.autodrain()`, all unchanged in 0.12.5.
+  exceljs>unzipper: 0.12.5
   uuid@^8.3.0: 11.1.1
   minimatch@^3.0.4: 3.1.5
   minimatch@^3.1.0: 3.1.5

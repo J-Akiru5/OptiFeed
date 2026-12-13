@@ -7,6 +7,7 @@ import {
 	actionDenialResult,
 	rethrowIfNavigationError,
 } from "@/lib/auth/action-denial";
+import { resolveGrantedMemberRole } from "@/lib/auth/granted-role";
 import {
 	inviteRoleError,
 	isMemberRole,
@@ -34,6 +35,7 @@ import { getSignedAvatarUrls } from "@/lib/avatars";
 import { contactEmailRuleError, setContactEmail } from "@/lib/contact-email-update";
 import { parseDeviceLabelIds } from "@/lib/device-label-selection";
 import { deviceTokenRevealFailure, readAndAuditDeviceToken } from "@/lib/devices/device-token";
+import { NOT_REMOVED } from "@/lib/devices/device-scope";
 import {
 	dailyCapSchema,
 	feedingRatePctSchema,
@@ -1252,8 +1254,13 @@ const legacyScheduleSchema = z
  * This replaces the old "pick an existing user from a dropdown" flow: a farmer
  * with no pond has nothing to manage, so pond creation is the natural moment to
  * create the account. The new farmer is added to the calling admin's
- * organization as an OPERATOR, which is what puts them in scope for the admin's
+ * organization with the membership role the caller asked for (OPERATOR when
+ * they asked for none), which is what puts them in scope for the admin's
  * console and keeps them out of everyone else's.
+ *
+ * Choosing a role is a member-management act, so an explicit `role` also needs
+ * `manage_members`; it is then checked against the same grant rule invitations
+ * use (`inviteRoleError`), so nobody can mint a member above their own role.
  *
  * Mirrors createUser's Supabase-then-transaction shape, and rolls the auth
  * account back if the transaction fails so no orphaned login is left behind.
@@ -1265,6 +1272,11 @@ export async function createPondWithFarmer(data: {
 	/** Temporary password. The user must change it on first login. */
 	password: string;
 	pondName: string;
+	/**
+	 * Access level for the new farmer's membership. Omit for OPERATOR, which is
+	 * what every existing caller got before the role was configurable.
+	 */
+	role?: MemberRole;
 	/** Omit to use the organization's default rate (issue #190). */
 	feedingRatePct?: number;
 	feedsPerDay: number;
@@ -1306,6 +1318,13 @@ export async function createPondWithFarmer(data: {
 		return { error: "You must belong to an organization to add farmers." };
 	}
 	const orgId = scope.orgIds[0] as string;
+
+	// Hierarchy guard, before any Supabase account exists: the caller may only
+	// grant roles the invitation rule allows them (OWNER: any; otherwise no
+	// admin or owner). Same helper as inviteMember, not a second rule set.
+	const granted = await resolveGrantedMemberRole({ orgId, requested: data.role });
+	if ("error" in granted) return { error: granted.error };
+	const membershipRole = granted.role;
 
 	// New ponds inherit the org's default feeding rate unless the form sent an
 	// explicit value; the org row may not exist, in which case this is 3 %.
@@ -1375,7 +1394,7 @@ export async function createPondWithFarmer(data: {
 
 			// No unique constraint on invitedBy, so a plain create is fine here.
 			await tx.membership.create({
-				data: { orgId, userId: user.id, role: "OPERATOR", invitedBy: actor.id },
+				data: { orgId, userId: user.id, role: membershipRole, invitedBy: actor.id },
 			});
 
 			return { userId: user.id, pondId: pond.id };
@@ -1484,6 +1503,10 @@ export async function createPond(data: {
 
 // ─── Device Management ───────────────────────────────────────────────────────
 
+// `NOT_REMOVED` is the shared "this feeder is still registered" filter; removal
+// itself lives in `lib/actions/admin-devices.ts` because this file is at the
+// measured file-complexity budget (scripts/complexity-budget.json).
+
 export type AdminDeviceRow = Prisma.EnergyDeviceGetPayload<{
 	select: {
 		id: true;
@@ -1507,7 +1530,11 @@ export async function getDevices(
 	// Pending units are listed by `getPendingDevices` in their own approval queue.
 	// Leaving them in this paged query made the pager "Showing 1–20 of N" count
 	// rows the table deliberately hides, so later pages could even be empty.
-	const where = { pondId: { in: scope.pondIds }, approvalStatus: { not: "PENDING" as const } };
+	const where = {
+		pondId: { in: scope.pondIds },
+		approvalStatus: { not: "PENDING" as const },
+		...NOT_REMOVED,
+	};
 	const requestedPage = Math.max(1, Math.floor(input.page ?? 1) || 1);
 
 	const [total, firstFetch] = await Promise.all([
@@ -1573,7 +1600,7 @@ export async function getPendingDevices(): Promise<AdminDeviceRow[]> {
 	if (scope.pondIds.length === 0) return [];
 
 	return prisma.energyDevice.findMany({
-		where: { pondId: { in: scope.pondIds }, approvalStatus: "PENDING" },
+		where: { pondId: { in: scope.pondIds }, approvalStatus: "PENDING", ...NOT_REMOVED },
 		select: {
 			id: true,
 			label: true,
@@ -1743,7 +1770,7 @@ export async function getDevicesForLabels(deviceIds: string[]): Promise<DeviceLa
 
 	if (ids.length === 0) {
 		return prisma.energyDevice.findMany({
-			where: { pondId: { in: scope.pondIds } },
+			where: { pondId: { in: scope.pondIds }, ...NOT_REMOVED },
 			select: { id: true, label: true, mac: true },
 			orderBy: [{ createdAt: "desc" }, { id: "asc" }],
 			take: MAX_DEVICE_LABELS,
@@ -1751,7 +1778,7 @@ export async function getDevicesForLabels(deviceIds: string[]): Promise<DeviceLa
 	}
 
 	const devices = await prisma.energyDevice.findMany({
-		where: { id: { in: ids }, pondId: { in: scope.pondIds } },
+		where: { id: { in: ids }, pondId: { in: scope.pondIds }, ...NOT_REMOVED },
 		select: { id: true, label: true, mac: true },
 	});
 
@@ -1873,7 +1900,7 @@ export async function getAdminStats() {
 			},
 		}),
 		prisma.pond.count({ where: { id: { in: scope.pondIds } } }),
-		prisma.energyDevice.count({ where: { pondId: { in: scope.pondIds } } }),
+		prisma.energyDevice.count({ where: { pondId: { in: scope.pondIds }, ...NOT_REMOVED } }),
 		prisma.deviceStateEvent.findMany({
 			where: { device: { pondId: { in: scope.pondIds } } },
 			take: 20,
@@ -1900,7 +1927,14 @@ export async function getAuditLog(input: { page?: number; pageSize?: number } = 
 	const requestedPage = Math.max(1, Math.floor(input.page ?? 1) || 1);
 
 	const where: Prisma.DeviceStateEventWhereInput = {
-		device: { pondId: { in: scope.pondIds } },
+		OR: [
+			{ device: { pondId: { in: scope.pondIds } } },
+			// A removal detaches the device in the same transaction, so the
+			// pond-scoped branch above would hide the very row that records it.
+			// Removals performed by a member of this organization stay in its
+			// audit log regardless of which pond the unit used to sit on.
+			{ eventType: "device_removed", actorId: { in: scope.memberUserIds } },
+		],
 	};
 	const [total, firstFetch] = await Promise.all([
 		prisma.deviceStateEvent.count({ where }),

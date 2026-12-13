@@ -107,9 +107,11 @@ Every remaining `moderate`/`low` finding in the baseline belonged to the same
 
 ## 4. Overrides and the allowlist
 
-`pnpm.overrides` in the root `package.json` pins four transitive packages to a
-patched version. Every one of them is **inside the range its parent already
-declares**, so this is a floor pin, not a forced major:
+`pnpm.overrides` in `pnpm-workspace.yaml` pins transitive packages to a patched
+version (pnpm 10 ignores a `pnpm` field in `package.json`;
+`scripts/security/check-overrides.mjs` fails if one reappears). Most of them are
+**inside the range its parent already declares**, so they are floor pins, not a
+forced major:
 
 | Override | Was | Now | Declared by parent |
 | --- | --- | --- | --- |
@@ -118,8 +120,18 @@ declares**, so this is a floor pin, not a forced major:
 | `browserslist` | 4.28.4 | 4.29.5 | `@babel/helper-compilation-targets` requires `^4.28.x` |
 | `source-map-js` | 1.2.1 | 1.2.2 | `postcss` requires `^1.2.1` |
 | `baseline-browser-mapping` | 2.10.42 | 2.11.34 | `next` requires `^2.9.19` (also dedupes the copy `browserslist` uses) |
+| `exceljs>unzipper` | 0.10.14 | **0.12.5** | `exceljs` requires `^0.10.11` — **outside the declared range** |
 
 Direct dependency change: `apps/web` `zod` `^4.4.3` → `^4.6.6`.
+
+Two overrides are deliberately outside the parent's range and each needs its own
+justification: `exceljs>uuid` (8.x → 11.1.1) and `exceljs>unzipper` (0.10 →
+0.12.5, advisory 1252759, Zip Slip arbitrary file write). The `unzipper` case is
+safe because ExcelJS reaches it through one call site — `Parse({forceStream:
+true})` in `lib/stream/xlsx/workbook-reader.js`, reading `entry.path`,
+`entry.pipe()`, `entry.autodrain()` and `entry.buffer()` — and that surface is
+byte-for-byte unchanged in 0.12.5; both the streaming and the buffer reader were
+round-tripped against it before the override landed.
 
 ### The one allowlisted finding
 

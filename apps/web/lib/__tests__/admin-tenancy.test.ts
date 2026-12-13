@@ -88,6 +88,7 @@ import {
 	FARM_A_VIEWER,
 	FARM_B,
 	FARM_ROW_A,
+	FIXED_NOW,
 	MEMBERSHIP_FARMER_A,
 	ORG_A_ID,
 	ORG_A_SCOPE,
@@ -471,6 +472,131 @@ describe("tenant writes refuse an org B target and change nothing", () => {
 		expect(memberships.some((row) => row.orgId === ORG_B_ID)).toBe(false);
 		const pond = tenancy().tables.ponds.find((row) => row.id === result.pondId);
 		expect(pond?.ownerId).toBe("new-farmer-a");
+	});
+
+	describe("createPondWithFarmer access level", () => {
+		const NEW_POND = {
+			farmerName: "New Farmer",
+			loginId: "new-farmer-a",
+			password: "temp-pass-1",
+			pondName: "New Farmer Pond",
+			feedingRatePct: 3,
+			feedsPerDay: 2,
+			scheduleStart: "06:00",
+			scheduleEnd: "18:00",
+		} as const;
+
+		/**
+		 * Add an org A ADMIN (a tenant admin that is not an owner) and sign in
+		 * as them. `revokeManageMembers` strips manage_members through the same
+		 * revoked-override row the permission model reads.
+		 */
+		function signInAsOrgAdmin(options: { revokeManageMembers?: boolean } = {}) {
+			const tenant = tenancy();
+			tenant.tables.users.push({
+				id: "user-admin-a2",
+				supabaseId: "sb-admin-a2",
+				farmId: "farm-admin-a2",
+				email: "admin-a2@example.com",
+				displayName: "Second Admin",
+				role: "ADMIN",
+				mustChangePassword: false,
+				createdAt: FIXED_NOW,
+				updatedAt: FIXED_NOW,
+			});
+			tenant.tables.memberships.push({
+				id: "membership-admin-a2",
+				orgId: ORG_A_ID,
+				userId: "user-admin-a2",
+				role: "ADMIN",
+				invitedBy: ADMIN_A_ID,
+				createdAt: FIXED_NOW,
+				revokedAt: null,
+			});
+			if (options.revokeManageMembers) {
+				tenant.tables.membershipPermissions.push({
+					id: "permission-admin-a2-manage-members",
+					membershipId: "membership-admin-a2",
+					permission: "manage_members",
+					grantedAt: FIXED_NOW,
+					revokedAt: FIXED_NOW,
+				});
+			}
+			signInAs("user-admin-a2");
+		}
+
+		it("lets an OWNER create an ADMIN farmer and keeps User.role as the legacy flag", async () => {
+			const result = await createPondWithFarmer({ ...NEW_POND, role: "ADMIN" });
+
+			expect(result).toMatchObject({ success: true });
+			if (!("success" in result)) throw new Error("expected creation");
+			expect(membershipFor(tenancy(), result.userId)[0]).toMatchObject({
+				orgId: ORG_A_ID,
+				role: "ADMIN",
+			});
+			expect(tenancy().tables.users.find((row) => row.id === result.userId)?.role).toBe("OPERATOR");
+		});
+
+		it("refuses an ADMIN creating an OWNER and mints no account", async () => {
+			signInAsOrgAdmin();
+			const before = tenancy().tables.users.length;
+
+			const result = await createPondWithFarmer({ ...NEW_POND, role: "OWNER" });
+
+			expect(result).toEqual({ error: "Only an owner can invite another admin or owner." });
+			expect(auth.createUser).not.toHaveBeenCalled();
+			expect(tenancy().tables.users).toHaveLength(before);
+		});
+
+		it("refuses an ADMIN creating another ADMIN", async () => {
+			signInAsOrgAdmin();
+
+			const result = await createPondWithFarmer({ ...NEW_POND, role: "ADMIN" });
+
+			expect(result).toEqual({ error: "Only an owner can invite another admin or owner." });
+			expect(auth.createUser).not.toHaveBeenCalled();
+		});
+
+		it("lets an ADMIN create an OPERATOR", async () => {
+			signInAsOrgAdmin();
+
+			const result = await createPondWithFarmer({ ...NEW_POND, role: "OPERATOR" });
+
+			expect(result).toMatchObject({ success: true });
+			if (!("success" in result)) throw new Error("expected creation");
+			expect(membershipFor(tenancy(), result.userId)[0]).toMatchObject({ role: "OPERATOR" });
+		});
+
+		it("refuses an explicit role when manage_members was revoked", async () => {
+			signInAsOrgAdmin({ revokeManageMembers: true });
+
+			const result = await createPondWithFarmer({ ...NEW_POND, role: "VIEWER" });
+
+			expect(result).toEqual({
+				error: "You need the Manage members permission to choose an access level.",
+			});
+			expect(auth.createUser).not.toHaveBeenCalled();
+		});
+
+		it("still adds an OPERATOR farmer when manage_members was revoked and no role is sent", async () => {
+			signInAsOrgAdmin({ revokeManageMembers: true });
+
+			const result = await createPondWithFarmer(NEW_POND);
+
+			expect(result).toMatchObject({ success: true });
+			if (!("success" in result)) throw new Error("expected creation");
+			expect(membershipFor(tenancy(), result.userId)[0]).toMatchObject({ role: "OPERATOR" });
+		});
+
+		it("rejects a role string the membership model does not define", async () => {
+			const result = await createPondWithFarmer({
+				...NEW_POND,
+				role: "SUPERUSER" as never,
+			});
+
+			expect(result).toEqual({ error: "Choose a valid role." });
+			expect(auth.createUser).not.toHaveBeenCalled();
+		});
 	});
 
 	it("updatePondOwner refuses either end of a cross-org move", async () => {

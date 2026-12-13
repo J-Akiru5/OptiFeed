@@ -401,7 +401,14 @@ export async function updatePondSettings(
 export async function updateDeviceDailyCap(
 	deviceId: string,
 	dailyCapG: number,
-): Promise<{ success: boolean; error?: string; dailyCapG?: number; code?: ActionDenialReason }> {
+	humanOverrideBypassesScheduledCap?: boolean,
+): Promise<{
+	success: boolean;
+	error?: string;
+	dailyCapG?: number;
+	humanOverrideBypassesScheduledCap?: boolean;
+	code?: ActionDenialReason;
+}> {
 	try {
 		// The daily ceiling is a feeding control: an operator may set it unless
 		// the membership's `control_feeder` permission was revoked.
@@ -410,20 +417,34 @@ export async function updateDeviceDailyCap(
 		if (!parsed.success) {
 			return { success: false, error: formatZodError(parsed.error) };
 		}
+		if (
+			humanOverrideBypassesScheduledCap !== undefined &&
+			typeof humanOverrideBypassesScheduledCap !== "boolean"
+		) {
+			return { success: false, error: "The human-override setting must be true or false." };
+		}
 
 		const ownerId = await getCurrentPondOwnerId();
 		const device = await prisma.energyDevice.findFirst({
 			where: { id: deviceId, pond: { ownerId } },
-			select: { id: true, dailyCapG: true },
+			select: { id: true, dailyCapG: true, humanOverrideBypassesScheduledCap: true },
 		});
 		if (!device) {
 			return { success: false, error: "Device not found" };
 		}
 
+		const nextHumanOverride =
+			humanOverrideBypassesScheduledCap ?? device.humanOverrideBypassesScheduledCap;
+
 		await prisma.$transaction([
 			prisma.energyDevice.update({
 				where: { id: device.id },
-				data: { dailyCapG: parsed.data },
+				data: {
+					dailyCapG: parsed.data,
+					...(humanOverrideBypassesScheduledCap !== undefined
+						? { humanOverrideBypassesScheduledCap }
+						: {}),
+				},
 			}),
 			prisma.deviceStateEvent.create({
 				data: {
@@ -434,13 +455,19 @@ export async function updateDeviceDailyCap(
 					metadata: {
 						previousCapG: device.dailyCapG,
 						dailyCapG: parsed.data,
+						previousHumanOverrideBypassesScheduledCap: device.humanOverrideBypassesScheduledCap,
+						humanOverrideBypassesScheduledCap: nextHumanOverride,
 					},
 				},
 			}),
 		]);
 
 		revalidatePath("/[locale]/(dashboard)", "layout");
-		return { success: true, dailyCapG: parsed.data };
+		return {
+			success: true,
+			dailyCapG: parsed.data,
+			humanOverrideBypassesScheduledCap: nextHumanOverride,
+		};
 	} catch (error) {
 		rethrowIfNavigationError(error);
 		const denied = actionDenialResult(error);

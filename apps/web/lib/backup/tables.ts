@@ -464,6 +464,7 @@ export const BACKUP_TABLES: readonly BackupTable[] = [
 			"hopperPersistCycles",
 			"hopperStateHoldS",
 			"dailyCapG",
+			"humanOverrideBypassesScheduledCap",
 			"gramsPerSecond",
 			"tempOffsetC",
 			"minFeedTempC",

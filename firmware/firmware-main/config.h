@@ -45,6 +45,9 @@ namespace fw {
 /** Contract version of the `config` object. A server bump is ignored safely. */
 static const int kConfigContractVersion = 1;
 
+/** Compiled equipment safety ceiling. No remote config or source may raise it. */
+static const float kHardGramsPerDay = 5000.0f;
+
 /*
   Every operational field, its JSON key, its envelope (min/max) and whether it
   must be a whole number. Order defines the enum, the spec table and the patch
@@ -55,6 +58,8 @@ static const int kConfigContractVersion = 1;
   X(minDispenseGapS, "min_dispense_gap_s", 10.0f, 3600.0f, true, 10.0f)              \
   X(maxDispensesPerHour, "max_dispenses_per_hour", 1.0f, 6.0f, true, 6.0f)           \
   X(maxGramsPerDay, "max_grams_per_day", 0.0f, 5000.0f, false, 5000.0f)              \
+  X(humanOverrideBypassesScheduledCap, "human_override_bypasses_scheduled_cap", 0.0f, \
+    1.0f, true, 0.0f)                                                                 \
   X(maxDispenseMs, "max_dispense_ms", 5000.0f, 300000.0f, true, 300000.0f)           \
   X(calibrationMaxGrams, "calibration_max_grams", 100.0f, 5000.0f, false, 5000.0f)   \
   X(calibrationMaxDispenseMs, "calibration_max_dispense_ms", 10000.0f, 600000.0f,    \

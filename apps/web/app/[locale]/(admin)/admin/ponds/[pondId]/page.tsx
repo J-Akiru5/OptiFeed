@@ -391,6 +391,7 @@ export default async function PondDetailPage({ params }: { params: Promise<{ pon
 												<DeviceDailyCapForm
 													deviceId={device.id}
 													currentCapG={device.dailyCapG}
+													currentHumanOverride={device.humanOverrideBypassesScheduledCap}
 													saveAction={adminUpdateDeviceDailyCap}
 													canWrite={canManage}
 												/>

@@ -15,6 +15,38 @@
 namespace fw {
 
 // ---------------------------------------------------------------------------
+// Feeding source. The source is explicit at every dispense call so the gate
+// cannot mistake a dashboard request for a scheduled feed or vice versa. The
+// string names match the ingest contract and the dashboard's source labels.
+// ---------------------------------------------------------------------------
+enum class FeedSource : uint8_t {
+  SCHEDULED = 0,
+  BUTTON,
+  DASHBOARD,
+  CALIBRATION,
+  UNKNOWN,
+};
+
+inline FeedSource feedSourceFromString(const char *source) {
+  if (source == nullptr) return FeedSource::UNKNOWN;
+  if (strcmp(source, "scheduled") == 0) return FeedSource::SCHEDULED;
+  if (strcmp(source, "button") == 0) return FeedSource::BUTTON;
+  if (strcmp(source, "dashboard") == 0) return FeedSource::DASHBOARD;
+  if (strcmp(source, "calibration") == 0) return FeedSource::CALIBRATION;
+  return FeedSource::UNKNOWN;
+}
+
+inline const char *feedSourceName(FeedSource source) {
+  switch (source) {
+    case FeedSource::SCHEDULED: return "scheduled";
+    case FeedSource::BUTTON: return "button";
+    case FeedSource::DASHBOARD: return "dashboard";
+    case FeedSource::CALIBRATION: return "calibration";
+    default: return "unknown";
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Refusal reasons. The string values are the `reason` field of the existing
 // `feed_refused` ingest event (apps/web/app/api/ingest/route.ts), so every
 // refusal stays in the server-side audit trail without a server change.
@@ -30,6 +62,7 @@ enum class Refusal : uint8_t {
   DOSE_TOO_LONG,
   DOSE_TOO_SHORT,
   DAILY_CAP,
+  HARD_DAILY_CAP,
   TOO_SOON,
   HOURLY_LIMIT,
   RELAY_OVERRUN,
@@ -51,7 +84,11 @@ inline const char *refusalReason(Refusal reason) {
     // from safe_mode, so the server can tell "refused because too small" from
     // "refused because the unit is locked off".
     case Refusal::DOSE_TOO_SHORT: return "dose_below_min_pulse";
+    // Soft/scheduled policy ceiling.
     case Refusal::DAILY_CAP: return "daily_gram_cap_exceeded";
+    // Compiled equipment ceiling: no source, including a human override, may
+    // cross it.
+    case Refusal::HARD_DAILY_CAP: return "daily_hard_cap_exceeded";
     case Refusal::TOO_SOON: return "too_soon";
     case Refusal::HOURLY_LIMIT: return "hourly_limit";
     case Refusal::RELAY_OVERRUN: return "relay_overrun";
@@ -77,7 +114,12 @@ struct DispenseLimits {
   unsigned long minGapMs;      // between any two dispenses, any source
   uint8_t maxPerHour;          // rolling hour, any source
   float maxGramsPerDose;
+  // Scheduled soft ceiling (the configured `dailyCapG`). Manual feeds may
+  // exceed it only when the human-override flag is on.
   float maxGramsPerDay;
+  // Compiled equipment ceiling. No source may cross it, including a manual
+  // override and a calibration run.
+  float hardGramsPerDay;
   unsigned long maxDispenseMs;
   // #661: shortest relay on-time the auger reliably turns. A dose whose
   // computed on-time is shorter is refused (`dose_below_min_pulse`), because a
@@ -92,8 +134,9 @@ struct DispenseLimits {
   DispenseLimits()
       : minGapMs(10000UL),
         maxPerHour(6),
-        maxGramsPerDose(5000.0f),  // 1.7.0: the daily ceiling is the only gram cap
+        maxGramsPerDose(5000.0f),  // the daily ceiling is the only gram cap
         maxGramsPerDay(5000.0f),
+        hardGramsPerDay(5000.0f),
         maxDispenseMs(300000UL),
         minPulseMs(250UL) {}
 };
@@ -113,10 +156,16 @@ class DispenseGate {
     for (uint8_t i = 0; i < kSlots; i++) starts_[i] = 0;
   }
 
-  // Pure: no state change. Order matches the historical refusal reasons so an
-  // existing log line keeps its meaning.
+  /**
+   * Source-aware decision. `scheduledGrams` is actual scheduled consumption;
+   * `totalGrams` is actual consumption from every feeding source. The hard
+   * ceiling is checked first for every source, then the scheduled soft ceiling
+   * for scheduled feeds, then the soft ceiling for manual feeds unless the
+   * device's human-override policy is enabled.
+   */
   Refusal evaluate(unsigned long nowMs, float grams, unsigned long durationMs,
-                   float dailyGrams, const DispenseLimits &limits) const {
+                   float scheduledGrams, float totalGrams, const DispenseLimits &limits,
+                   FeedSource source, bool humanOverrideBypassesScheduledCap) const {
     if (!(grams > 0.0f) || grams > limits.maxGramsPerDose) return Refusal::GRAMS_OUT_OF_RANGE;
     if (durationMs > limits.maxDispenseMs) return Refusal::DOSE_TOO_LONG;
     // #661: the floor. `durationMs == minPulseMs` is accepted (the boundary is
@@ -125,13 +174,35 @@ class DispenseGate {
     // The config envelope stops the value reaching 0, so the floor cannot be
     // disabled from the dashboard.
     if (durationMs < limits.minPulseMs) return Refusal::DOSE_TOO_SHORT;
-    if (dailyGrams + grams > limits.maxGramsPerDay) return Refusal::DAILY_CAP;
+
+    const float totalAfter = totalGrams + grams;
+    if (totalAfter > limits.hardGramsPerDay) return Refusal::HARD_DAILY_CAP;
+
+    if (source == FeedSource::SCHEDULED) {
+      if (scheduledGrams + grams > limits.maxGramsPerDay) return Refusal::DAILY_CAP;
+    } else if (source != FeedSource::CALIBRATION && !humanOverrideBypassesScheduledCap) {
+      // Legacy behaviour for devices that have not opted into human overrides:
+      // manual sources share the scheduled soft ceiling via total consumption.
+      if (totalAfter > limits.maxGramsPerDay) return Refusal::DAILY_CAP;
+    }
+
     if (count_ > 0) {
       const unsigned long last = starts_[(next_ + kSlots - 1) % kSlots];
       if ((nowMs - last) < limits.minGapMs) return Refusal::TOO_SOON;
     }
     if (dispensesLastHour(nowMs) >= limits.maxPerHour) return Refusal::HOURLY_LIMIT;
     return Refusal::NONE;
+  }
+
+  // Backward-compatible overload for callers/tests written before the
+  // source-aware gate. It treats the dose as a manual feed without the
+  // override and keeps the old "soft cap is the hard cap" behaviour.
+  Refusal evaluate(unsigned long nowMs, float grams, unsigned long durationMs,
+                   float dailyGrams, const DispenseLimits &limits) const {
+    DispenseLimits legacy = limits;
+    legacy.hardGramsPerDay = limits.maxGramsPerDay;
+    return evaluate(nowMs, grams, durationMs, 0.0f, dailyGrams, legacy,
+                    FeedSource::DASHBOARD, false);
   }
 
   Refusal evaluate(unsigned long nowMs, float grams, unsigned long durationMs,

@@ -22,6 +22,9 @@ export type TestPrismaClient = TenancyClient & {
 	membership: TenancyClient["membership"] & {
 		groupBy: (args: QueryArgs & { by?: readonly string[] }) => Promise<Row[]>;
 	};
+	feedEvent: TenancyClient["feedEvent"] & {
+		groupBy: (args: QueryArgs & { by?: readonly string[] }) => Promise<Row[]>;
+	};
 };
 
 export function createTestPrisma(db: TenancyDb): TestPrismaClient {
@@ -53,13 +56,38 @@ export function createTestPrisma(db: TenancyDb): TestPrismaClient {
 		},
 	};
 
-	const client = { ...base, membership } as unknown as TestPrismaClient;
+	// Actual-dispense totals by source (the manual-feed budget path).
+	const feedEvent = {
+		...base.feedEvent,
+		async groupBy(args: QueryArgs & { by?: readonly string[] }) {
+			const field = args.by?.[0];
+			if (!field) return [];
+			const rows = await base.feedEvent.findMany({ where: args.where });
+			const groups = new Map<string, { grams: number; count: number }>();
+			for (const row of rows) {
+				const key = String(row[field]);
+				const group = groups.get(key) ?? { grams: 0, count: 0 };
+				group.grams += typeof row.grams === "number" ? row.grams : 0;
+				group.count += 1;
+				groups.set(key, group);
+			}
+			return [...groups].map(([key, group]) => ({
+				[field]: key,
+				_sum: { grams: group.grams },
+				_count: { _all: group.count },
+			}));
+		},
+	};
+
+	const client = { ...base, membership, feedEvent } as unknown as TestPrismaClient;
+	const augment = (tx: TenancyClient) =>
+		({ ...tx, membership, feedEvent }) as unknown as TestPrismaClient;
 	client.$transaction = (<T>(arg: unknown): Promise<T> => {
 		if (Array.isArray(arg)) return Promise.all(arg) as unknown as Promise<T>;
 		// Release the row lock the action took inside the callback, the way a
 		// committed or rolled-back Postgres transaction would.
 		return db.runTransaction(
-			(tx) => (arg as (client: TestPrismaClient) => Promise<T>)(tx as TestPrismaClient),
+			(tx) => (arg as (client: TestPrismaClient) => Promise<T>)(augment(tx)),
 			client,
 		);
 	}) as TestPrismaClient["$transaction"];

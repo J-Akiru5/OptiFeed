@@ -30,9 +30,13 @@ function fakeDb(healthMetadata: unknown | null) {
 				lastSeenAt: new Date(),
 				hopperCapacityG: null,
 				dailyCapG: null,
+				humanOverrideBypassesScheduledCap: false,
 				pond: { isFallow: false },
 			})),
 			update: vi.fn(async () => ({})),
+		},
+		feedEvent: {
+			groupBy: vi.fn(async () => []),
 		},
 		feedRequest: {
 			updateMany: vi.fn(async () => ({ count: 0 })),

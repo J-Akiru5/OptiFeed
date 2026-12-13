@@ -103,6 +103,18 @@ export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 		editable: false,
 	},
 	{
+		// Per-device policy flag: 1 = dashboard/button feeds may exceed the
+		// scheduled soft cap; the compiled hard ceiling still applies.
+		id: "human_override_bypasses_scheduled_cap",
+		key: "human_override_bypasses_scheduled_cap",
+		min: 0,
+		max: 1,
+		integer: true,
+		defaultValue: 0,
+		group: "device",
+		editable: false,
+	},
+	{
 		id: "max_dispense_ms",
 		key: "max_dispense_ms",
 		min: 5000,
@@ -757,6 +769,8 @@ export interface DeviceConfigInput {
 	hopperExpected?: boolean | null;
 	/** Resolved daily ceiling (`resolveDailyCapG`), already factor/hopper capped. */
 	dailyCapG: number;
+	/** Per-device policy: manual feeds may exceed the scheduled soft cap. */
+	humanOverrideBypassesScheduledCap?: boolean | null;
 	/** Platform relay-time cap (`feeding.limits.maxDispenseMs`). */
 	maxDispenseMs: number;
 	/**
@@ -812,6 +826,7 @@ export function buildFirmwareConfig(input: BuildFirmwareConfigInput): FirmwareCo
 	setFlag("water_temp_expected", input.device.waterTempExpected);
 	setFlag("hopper_expected", input.device.hopperExpected);
 	set("max_grams_per_day", input.device.dailyCapG);
+	setFlag("human_override_bypasses_scheduled_cap", input.device.humanOverrideBypassesScheduledCap);
 	set("max_dispense_ms", input.device.maxDispenseMs);
 	set("weak_after_min", input.deviceStatus?.weakAfterMin);
 	set("offline_after_min", input.deviceStatus?.offlineAfterMin);

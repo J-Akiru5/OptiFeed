@@ -42,6 +42,8 @@ type DeviceConfig = {
 	hopperExpected: boolean;
 	hopperCapacityG: number | null;
 	dailyCapG: number | null;
+	/** Policy layer: manual feeds may exceed the scheduled soft cap. */
+	humanOverrideBypassesScheduledCap: boolean;
 	// #659: per-device hopper filter tuning; null keeps the firmware default.
 	hopperRefillMarginPct: number | null;
 	hopperRejectBelowCm: number | null;
@@ -64,6 +66,7 @@ function deviceConfig(device: DeviceConfig) {
 		// firmware link it to UTC and reset the daily counter at farm midnight.
 		server_time_utc: new Date().toISOString(),
 		farm_offset_minutes: PH_UTC_OFFSET_MINUTES,
+		human_override_bypasses_scheduled_cap: device.humanOverrideBypassesScheduledCap ? 1 : 0,
 	};
 }
 
@@ -102,6 +105,7 @@ async function firmwareConfigFor(device: DeviceConfig) {
 			hopperFullCm: device.hopperFullCm,
 			hopperEmptyCm: device.hopperEmptyCm,
 			dailyCapG,
+			humanOverrideBypassesScheduledCap: device.humanOverrideBypassesScheduledCap,
 			maxDispenseMs: feedingLimits.maxDispenseMs,
 			// #659: only the keys this device has a value for are sent; the rest
 			// keep the firmware's compile-time default.

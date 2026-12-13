@@ -62,6 +62,7 @@ export default async function SchedulePage() {
 			gramsPerSecond: true,
 			dailyCapG: true,
 			hopperCapacityG: true,
+			humanOverrideBypassesScheduledCap: true,
 			wifiRssiDbm: true,
 			wifiRssiUpdatedAt: true,
 		},

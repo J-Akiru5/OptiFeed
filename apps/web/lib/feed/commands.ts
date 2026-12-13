@@ -3,6 +3,7 @@ import { DEVICE_HEALTH_EVENT, healthFromMetadata } from "@/lib/device-health-mod
 import { isDeviceUnreachable } from "@/lib/device-status";
 import { manilaDayRange } from "@/lib/feed/day";
 import {
+	HARD_DAILY_CAP_G,
 	MAX_ACCEPTED_FEED_GRAMS,
 	feedNowLimitMessage,
 	resolveDailyCapG,
@@ -245,6 +246,7 @@ async function queueManualFeedRequest(
 			lastSeenAt: true,
 			hopperCapacityG: true,
 			dailyCapG: true,
+			humanOverrideBypassesScheduledCap: true,
 			pond: { select: { isFallow: true } },
 		},
 	});
@@ -339,21 +341,50 @@ async function queueManualFeedRequest(
 		dailyCapFactor: limits.dailyCapFactor,
 	});
 	const day = manilaDayRange();
-	const today = await db.feedRequest.aggregate({
+
+	// Account from what the equipment actually dispensed, not from what a
+	// request asked for. A dose that stopped early must not consume a full
+	// request's allowance for the rest of the day. `hand_fed` is imported pond
+	// history, not a dispense from this device, so it never consumes the
+	// device's budget.
+	const actual = await db.feedEvent.groupBy({
+		by: ["source"],
 		where: {
 			deviceId: input.deviceId,
-			status: { in: ["pending", "dispatched", "completed"] },
+			eventType: "feed_dispensed",
+			receivedAt: { gte: day.start, lt: day.end },
+		},
+		_sum: { grams: true },
+	});
+	const actualFor = (sources: readonly string[]) =>
+		actual
+			.filter((row) => row.source !== null && sources.includes(row.source))
+			.reduce((sum, row) => sum + (row._sum.grams ?? 0), 0);
+	const scheduledUsedG = actualFor(["scheduled"]);
+	const machineUsedG = actualFor(["scheduled", "dashboard", "button"]);
+
+	// A queued but not-yet-dispensed manual request is committed allowance. It
+	// is counted until the device's actual feed event replaces it; a completed
+	// request is already represented by that event and is not counted twice.
+	const inFlight = await db.feedRequest.aggregate({
+		where: {
+			deviceId: input.deviceId,
+			kind: "feed",
+			status: { in: ["pending", "dispatched"] },
 			createdAt: { gte: day.start, lt: day.end },
 		},
 		_sum: { grams: true },
 	});
-	const usedTodayG = today._sum.grams ?? 0;
+	const totalUsedG = machineUsedG + (inFlight._sum.grams ?? 0);
 	const feedNowLimit = resolveFeedNowLimitG({
 		dailyCapG,
-		usedTodayG,
+		usedTodayG: totalUsedG,
+		scheduledUsedG,
+		hardCapG: HARD_DAILY_CAP_G,
+		humanOverrideBypassesScheduledCap: device.humanOverrideBypassesScheduledCap,
 	});
 
-	// Issue #387 / #398: the remaining daily ceiling is the only gram cap. An
+	// Issue #387 / #398: the source-aware allowance is the only gram cap. An
 	// explicit amount over it is refused with the numbers and where to change
 	// it; the default dose is clamped so the button still works for whatever
 	// allowance is left.
@@ -398,7 +429,18 @@ async function queueManualFeedRequest(
 			eventType: "manual_trigger",
 			source: "user",
 			actorId: input.actorId,
-			metadata: { grams: feedGrams, triggerSource: input.triggerSource },
+			metadata: {
+				grams: feedGrams,
+				triggerSource: input.triggerSource,
+				scheduledCapG: feedNowLimit.dailyCapG,
+				hardCapG: feedNowLimit.hardCapG,
+				scheduledUsedG,
+				totalUsedG,
+				humanOverrideBypassesScheduledCap: device.humanOverrideBypassesScheduledCap,
+				scheduledCapBypassed:
+					feedNowLimit.manualOverrideAllowed === true &&
+					feedGrams > (feedNowLimit.softCapRemainingG ?? 0) + 1e-9,
+			},
 		},
 	});
 

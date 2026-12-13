@@ -622,6 +622,7 @@ export async function getPondDetail(pondId: string) {
 					approvalStatus: true,
 					gramsPerFeeding: true,
 					dailyCapG: true,
+					humanOverrideBypassesScheduledCap: true,
 					wifiRssiDbm: true,
 					wifiRssiUpdatedAt: true,
 					createdAt: true,

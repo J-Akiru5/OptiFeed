@@ -65,6 +65,7 @@ import { toHopperSnapshot } from "@/lib/device-hopper";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
 import { dailyTotalFeedG, formatFeedGramsGrouped } from "@/lib/feed-calc";
 import { formatFeedAmountLabel } from "@/lib/feed-figures";
+import { HARD_DAILY_CAP_G } from "@/lib/limits";
 import { feedSourceKey } from "@/lib/feed-sources";
 import { IN_FLIGHT_FEED_STATUSES } from "@/lib/feed/commands";
 import { getFeedNowLimitForDevice } from "@/lib/feed/feed-now-limit";
@@ -73,6 +74,7 @@ import type { DashboardSnapshotData } from "@/lib/offline/snapshots";
 import {
 	countBackfilledWaterTemp,
 	getFeedPerDayBySource,
+	getFeedTotals,
 	getHopperLevelSeries,
 	getWaterTempSeries,
 	getWaterTempStart,
@@ -175,6 +177,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 					feedLevelUpdatedAt: true,
 					hopperCapacityG: true,
 					dailyCapG: true,
+					humanOverrideBypassesScheduledCap: true,
 					lastCalibratedAt: true,
 					recalibrationIntervalDays: true,
 					tempOffsetC: true,
@@ -246,6 +249,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		waterTempPoints,
 		waterTempBackfill,
 		feedChart,
+		feedTotals,
 		hopperPoints,
 		driftWindow,
 		feedNowLimit,
@@ -273,6 +277,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 			? countBackfilledWaterTemp([energyDevice.id], waterRange, now, waterStartAt)
 			: Promise.resolve(0),
 		getFeedPerDayBySource(deviceIds),
+		getFeedTotals(deviceIds),
 		getHopperLevelSeries(deviceIds, DEFAULT_HOPPER_RANGE),
 		// One loader for every surface (#6): device output only, seven days.
 		energyDevice
@@ -891,6 +896,42 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							feedNowLimit={feedNowLimit}
 							data-onboard="feed-now"
 						/>
+						{feedNowLimit && (
+							<div className="mt-3 border-t border-gray-100 pt-3 dark:border-gray-800">
+								<p className="text-[10px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400">
+									{t("dailyConsumptionTitle")}
+								</p>
+								<dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-[11px]">
+									<dt className="text-gray-500 dark:text-gray-400">{t("dailyScheduledLabel")}</dt>
+									<dd className="text-right font-mono font-bold text-gray-800 dark:text-gray-100">
+										{formatFeedAmountLabel(feedTotals.todayScheduledGrams)}
+									</dd>
+									<dt className="text-gray-500 dark:text-gray-400">{t("dailyManualLabel")}</dt>
+									<dd className="text-right font-mono font-bold text-gray-800 dark:text-gray-100">
+										{formatFeedAmountLabel(feedTotals.todayManualGrams)}
+									</dd>
+									<dt className="text-gray-500 dark:text-gray-400">
+										{t("dailyTotalDispensedLabel")}
+									</dt>
+									<dd className="text-right font-mono font-bold text-gray-800 dark:text-gray-100">
+										{formatFeedAmountLabel(feedTotals.todayGrams)}
+									</dd>
+									<dt className="text-gray-500 dark:text-gray-400">
+										{t("dailyScheduledAllowanceLabel")}
+									</dt>
+									<dd className="text-right font-mono font-bold text-gray-800 dark:text-gray-100">
+										{formatFeedAmountLabel(feedNowLimit.dailyCapG)}
+									</dd>
+									<dt className="text-gray-500 dark:text-gray-400">{t("dailyHardLimitLabel")}</dt>
+									<dd className="text-right font-mono font-bold text-gray-800 dark:text-gray-100">
+										{formatFeedAmountLabel(feedNowLimit.hardCapG ?? HARD_DAILY_CAP_G)}
+									</dd>
+								</dl>
+								<p className="mt-2 text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
+									{t("dailyConsumptionHint")}
+								</p>
+							</div>
+						)}
 					</div>
 
 					{energyDevice && (

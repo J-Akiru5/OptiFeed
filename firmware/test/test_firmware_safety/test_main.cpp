@@ -259,8 +259,51 @@ void test_dispense_gate_daily_cap_and_absolute_limits(void) {
   TEST_ASSERT_TRUE(gate.evaluate(1000, 0.0f, 0UL, 0.0f) == Refusal::GRAMS_OUT_OF_RANGE);
   TEST_ASSERT_TRUE(gate.evaluate(1000, 1001.0f, 1000UL, 0.0f) == Refusal::GRAMS_OUT_OF_RANGE);
   TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 300001UL, 0.0f) == Refusal::DOSE_TOO_LONG);
-  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 4950.0f) == Refusal::DAILY_CAP);
+  // The backward-compatible overload treats the old daily ceiling as both the
+  // soft and hard ceiling, so crossing it is now reported as the hard refusal.
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 4950.0f) == Refusal::HARD_DAILY_CAP);
   TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 4900.0f) == Refusal::NONE);
+}
+
+void test_dispense_gate_source_aware_policy(void) {
+  DispenseGate gate;
+  DispenseLimits limits;
+  limits.minGapMs = 0;
+  limits.maxPerHour = 100;
+  limits.maxGramsPerDose = 1000.0f;
+  limits.maxGramsPerDay = 2000.0f;   // scheduled soft ceiling
+  limits.hardGramsPerDay = 5000.0f;  // compiled equipment ceiling
+  limits.maxDispenseMs = 300000UL;
+  gate.configure(limits);
+
+  // Scheduled feed uses the scheduled soft ceiling.
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 1900.0f, 1900.0f, limits,
+                                 FeedSource::SCHEDULED, false) == Refusal::NONE);
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 1950.0f, 1950.0f, limits,
+                                 FeedSource::SCHEDULED, false) == Refusal::DAILY_CAP);
+
+  // Manual feed without the policy shares the soft ceiling via total usage.
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 0.0f, 1950.0f, limits,
+                                 FeedSource::DASHBOARD, false) == Refusal::DAILY_CAP);
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 0.0f, 1900.0f, limits,
+                                 FeedSource::DASHBOARD, false) == Refusal::NONE);
+
+  // Manual feed with the policy bypasses the scheduled soft cap...
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 0.0f, 1950.0f, limits,
+                                 FeedSource::DASHBOARD, true) == Refusal::NONE);
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 0.0f, 1950.0f, limits,
+                                 FeedSource::BUTTON, true) == Refusal::NONE);
+
+  // ...but never the hard equipment ceiling.
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 0.0f, 4950.0f, limits,
+                                 FeedSource::DASHBOARD, true) == Refusal::HARD_DAILY_CAP);
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 0.0f, 4950.0f, limits,
+                                 FeedSource::SCHEDULED, true) == Refusal::HARD_DAILY_CAP);
+
+  // A manual dose does not consume the scheduled allowance: scheduled total can
+  // still be under its own cap even when total usage is higher.
+  TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 1900.0f, 2400.0f, limits,
+                                 FeedSource::SCHEDULED, true) == Refusal::NONE);
 }
 
 void test_dispense_gate_calibration_exception(void) {
@@ -294,6 +337,7 @@ void test_refusal_reasons_match_the_server_contract(void) {
   TEST_ASSERT_EQUAL_STRING("safe_mode", refusalReason(Refusal::SAFE_MODE));
   TEST_ASSERT_EQUAL_STRING("relay_overrun", refusalReason(Refusal::RELAY_OVERRUN));
   TEST_ASSERT_EQUAL_STRING("daily_gram_cap_exceeded", refusalReason(Refusal::DAILY_CAP));
+  TEST_ASSERT_EQUAL_STRING("daily_hard_cap_exceeded", refusalReason(Refusal::HARD_DAILY_CAP));
   TEST_ASSERT_EQUAL_STRING("dose_time_exceeds_cap", refusalReason(Refusal::DOSE_TOO_LONG));
   // #661: the motor floor is its own reason, not the over-cap string.
   TEST_ASSERT_EQUAL_STRING("dose_below_min_pulse", refusalReason(Refusal::DOSE_TOO_SHORT));
@@ -698,6 +742,7 @@ int main(int, char **) {
   RUN_TEST(test_dispense_gate_gap_between_any_two_dispenses);
   RUN_TEST(test_dispense_gate_hourly_ceiling);
   RUN_TEST(test_dispense_gate_daily_cap_and_absolute_limits);
+  RUN_TEST(test_dispense_gate_source_aware_policy);
   RUN_TEST(test_dispense_gate_calibration_exception);
   RUN_TEST(test_refusal_reasons_match_the_server_contract);
 

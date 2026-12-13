@@ -20,12 +20,20 @@ import { toast } from "sonner";
 type SaveAction = (
 	deviceId: string,
 	dailyCapG: number,
-) => Promise<{ success: boolean; error?: string; dailyCapG?: number }>;
+	humanOverrideBypassesScheduledCap?: boolean,
+) => Promise<{
+	success: boolean;
+	error?: string;
+	dailyCapG?: number;
+	humanOverrideBypassesScheduledCap?: boolean;
+}>;
 
 interface DeviceDailyCapFormProps {
 	deviceId: string;
 	/** Stored ceiling; null means the 2,000 g default applies. */
 	currentCapG: number | null;
+	/** Per-device policy: may a human feed exceed the scheduled soft cap? */
+	currentHumanOverride?: boolean;
 	saveAction: SaveAction;
 	canWrite?: boolean;
 }
@@ -49,6 +57,7 @@ const DAILY_CAP_RULES = {
 export function DeviceDailyCapForm({
 	deviceId,
 	currentCapG,
+	currentHumanOverride = false,
 	saveAction,
 	canWrite = true,
 }: DeviceDailyCapFormProps) {
@@ -56,9 +65,14 @@ export function DeviceDailyCapForm({
 	// String, not number: a numeric state cannot be cleared while typing
 	// (`Number("")` is 0, which snaps the zero straight back). Issue #307.
 	const [capInput, setCapInput] = useState(() => String(currentCapG ?? DEFAULT_DAILY_CAP_G));
-	// The last saved value, so the settings page can tell an edit from a save (#403).
+	const [humanOverride, setHumanOverride] = useState(Boolean(currentHumanOverride));
+	// The last saved values, so the settings page can tell an edit from a save (#403).
 	const [savedInput, setSavedInput] = useState(capInput);
-	useReportUnsavedChanges(`daily-cap-${deviceId}`, capInput !== savedInput);
+	const [savedHumanOverride, setSavedHumanOverride] = useState(Boolean(currentHumanOverride));
+	useReportUnsavedChanges(
+		`daily-cap-${deviceId}`,
+		capInput !== savedInput || humanOverride !== savedHumanOverride,
+	);
 	const [error, setError] = useState<string | null>(null);
 	const [saved, setSaved] = useState(false);
 	const [isPending, startTransition] = useTransition();
@@ -74,9 +88,10 @@ export function DeviceDailyCapForm({
 		setError(null);
 		setSaved(false);
 		startTransition(async () => {
-			const result = await saveAction(deviceId, nextCapG);
+			const result = await saveAction(deviceId, nextCapG, humanOverride);
 			if (result.success) {
 				setSavedInput(capInput);
+				setSavedHumanOverride(result.humanOverrideBypassesScheduledCap ?? humanOverride);
 				setSaved(true);
 				toast.success(t("dailyCeilingSaved"));
 			} else {
@@ -101,6 +116,31 @@ export function DeviceDailyCapForm({
 					{...DAILY_CAP_RULES}
 				/>
 			</div>
+
+			<label
+				htmlFor={`humanOverride-${deviceId}`}
+				className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border border-gray-200 bg-[#F4F7F6] p-3 dark:border-gray-700 dark:bg-gray-900/60"
+			>
+				<input
+					id={`humanOverride-${deviceId}`}
+					type="checkbox"
+					checked={humanOverride}
+					onChange={(event) => {
+						setHumanOverride(event.target.checked);
+						setSaved(false);
+					}}
+					disabled={!canWrite || isPending}
+					className="mt-0.5 h-4 w-4 accent-[#C2410C]"
+				/>
+				<span>
+					<span className="block text-xs font-black text-[#0A3D62] dark:text-gray-100">
+						{t("humanOverrideLabel")}
+					</span>
+					<span className="mt-1 block text-[11px] leading-relaxed text-[#3D5568] dark:text-gray-400">
+						{t("humanOverrideHint")}
+					</span>
+				</span>
+			</label>
 
 			{error && (
 				<p role="alert" className="text-sm font-bold text-[#C42B3A] dark:text-red-300">

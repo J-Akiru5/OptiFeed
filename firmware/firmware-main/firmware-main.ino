@@ -142,7 +142,7 @@
 
 // Reported at boot and in the heartbeat body so the fleet and the OTA rollout
 // can tell builds apart. Bump on every firmware change.
-#define FW_VERSION "1.11.2"
+#define FW_VERSION "1.12.0"
 // Board string the signed manifest must carry. One value for every unit this
 // firmware runs on (ESP32-WROOM-32U); a manifest for another board is refused.
 #define FW_BOARD "wroom32u"
@@ -647,6 +647,10 @@ unsigned long feedStartTime = 0;
 unsigned long feedDurationMs = 0;
 float currentFeedGrams = 0;
 const char* currentFeedSource = "";
+fw::FeedSource currentFeedSourceKind = fw::FeedSource::UNKNOWN;
+float currentFeedRate = 4.0f;
+float currentFeedRequestedGrams = 0.0f;
+float currentFeedActualGrams = 0.0f;
 String currentFeedRequestId = "";
 
 float cachedScheduledGrams = DEFAULT_SCHEDULED_GRAMS;
@@ -656,6 +660,9 @@ float cachedButtonFeedGrams = DEFAULT_BUTTON_FEED_GRAMS;  // mutable — set fro
 // these two caches are only kept in step for the schedule/feeding paths.
 
 // ---- Daily dispense budget (RAM; reset at farm-local midnight from the RTC) ----
+// `scheduledDailyGrams` tracks the scheduled soft-cap consumption;
+// `dailyGramsDispensed` tracks every source (the hard-cap consumption).
+float scheduledDailyGrams = 0.0;
 float dailyGramsDispensed = 0.0;
 // Farm-local date key (YYYYMMDD) the counter and the firedToday flags belong to.
 // 0 means "not evaluated yet this boot"; restoreScheduleState() sets it before
@@ -690,6 +697,7 @@ void maybeResetDailyBudgetFor(uint32_t today) {
   if (today == 0) {
     if (millis() - lastDailyResetMs >= 24UL * 3600UL * 1000UL) {
       dailyGramsDispensed = 0.0;   // RTC unavailable: 24h window from boot
+      scheduledDailyGrams = 0.0;
       lastDailyResetMs = millis();
     }
     return;
@@ -706,6 +714,7 @@ void maybeResetDailyBudgetFor(uint32_t today) {
 
   lastFarmDateKey = today;
   dailyGramsDispensed = 0.0;
+  scheduledDailyGrams = 0.0;
   lastDailyResetMs = millis();
   for (int i = 0; i < feedTimesCount; i++) feedTimes[i].firedToday = false;
   Serial.printf("[CAP] farm-local day %lu - daily grams reset\n", (unsigned long)today);
@@ -1198,7 +1207,10 @@ void applyConfigToRuntime() {
   // E38: no per-dose gram cap. The daily ceiling bounds a dose, and the relay
   // time envelope bounds the rest (grams / gramsPerSecond <= maxDispenseMs).
   limits.maxGramsPerDose = fw::effectiveMaxGramsPerDose(deviceConfig);
-  limits.maxGramsPerDay = deviceConfig.maxGramsPerDay;
+  // The configured value is the scheduled soft ceiling. The hard ceiling is
+  // compiled and cannot be raised by the poll config.
+  limits.maxGramsPerDay = fminf(deviceConfig.maxGramsPerDay, fw::kHardGramsPerDay);
+  limits.hardGramsPerDay = fw::kHardGramsPerDay;
   limits.maxDispenseMs = (unsigned long)deviceConfig.maxDispenseMs;
   // #661: the motor floor. Same apply path as every other bound, so a unit
   // that never receives it keeps the compile-time default.
@@ -2692,7 +2704,8 @@ void serviceOtaHealthCheck() {
 #define SCHED_NVS_SCHEDULE_KEY "sch_sched"    // count + hour/minute pairs, one blob
 #define SCHED_NVS_GRAMS_KEY    "sch_grams"    // deviceConfig.gramsPerFeeding
 #define SCHED_NVS_BUTTON_KEY   "sch_button"   // deviceConfig.buttonFeedGrams
-#define SCHED_NVS_DAILY_KEY    "sch_daily"    // dailyGramsDispensed
+#define SCHED_NVS_DAILY_KEY    "sch_daily"    // dailyGramsDispensed (all sources)
+#define SCHED_NVS_SCHED_DAILY_KEY "sch_sched_daily" // scheduledDailyGrams
 #define SCHED_NVS_DAY_KEY      "sch_day"      // farm-local YYYYMMDD it belongs to
 #define SCHED_NVS_OFFSET_KEY   "sch_offset"   // farm_offset_minutes (signed)
 
@@ -2752,6 +2765,11 @@ void persistScheduleState() {
       if (!prefs.isKey(SCHED_NVS_DAILY_KEY) ||
           fabsf(prefs.getFloat(SCHED_NVS_DAILY_KEY, -1.0f) - dailyGramsDispensed) > 0.001f) {
         prefs.putFloat(SCHED_NVS_DAILY_KEY, dailyGramsDispensed);
+      }
+      if (!prefs.isKey(SCHED_NVS_SCHED_DAILY_KEY) ||
+          fabsf(prefs.getFloat(SCHED_NVS_SCHED_DAILY_KEY, -1.0f) - scheduledDailyGrams) >
+              0.001f) {
+        prefs.putFloat(SCHED_NVS_SCHED_DAILY_KEY, scheduledDailyGrams);
       }
       if (!prefs.isKey(SCHED_NVS_DAY_KEY) ||
           prefs.getUInt(SCHED_NVS_DAY_KEY, 0) != today) {
@@ -2844,17 +2862,30 @@ void restoreScheduleState() {
   const float grams = prefs.getFloat(SCHED_NVS_DAILY_KEY, 0.0f);
   if (!isfinite(grams) || grams < 0.0f) {
     Serial.println("[CAP] persisted daily grams invalid - starting at 0");
-  } else if (grams > deviceConfig.maxGramsPerDay) {
-    // Never restore more headroom than the cap allows: an over-cap copy means
-    // the day is already spent, not that it is free again.
-    dailyGramsDispensed = deviceConfig.maxGramsPerDay;
-    Serial.printf("[CAP] persisted daily grams %.0f over the cap - holding at %.0f g\n",
+  } else if (grams > fw::kHardGramsPerDay) {
+    // Never restore more headroom than the compiled hard ceiling allows: an
+    // over-cap copy means the day is already spent, not that it is free again.
+    dailyGramsDispensed = fw::kHardGramsPerDay;
+    Serial.printf("[CAP] persisted daily grams %.0f over the hard ceiling - holding at %.0f g\n",
                   grams, dailyGramsDispensed);
   } else {
     dailyGramsDispensed = grams;
     Serial.printf("[CAP] daily grams restored: %.0f g (day %lu)\n",
                   dailyGramsDispensed, (unsigned long)today);
   }
+
+  // Scheduled consumption is a separate counter. A firmware upgraded mid-day
+  // has no key yet; assume the old all-source total was scheduled, which is the
+  // conservative choice for the scheduled allowance.
+  const float storedScheduled = prefs.getFloat(SCHED_NVS_SCHED_DAILY_KEY, -1.0f);
+  if (!isfinite(storedScheduled) || storedScheduled < 0.0f) {
+    scheduledDailyGrams = fminf(dailyGramsDispensed, deviceConfig.maxGramsPerDay);
+  } else {
+    scheduledDailyGrams = fminf(storedScheduled, deviceConfig.maxGramsPerDay);
+  }
+  if (scheduledDailyGrams > dailyGramsDispensed) dailyGramsDispensed = scheduledDailyGrams;
+  Serial.printf("[CAP] scheduled grams restored: %.0f g (total %.0f g)\n",
+                scheduledDailyGrams, dailyGramsDispensed);
 }
 
 // Apply farm_offset_minutes from a poll response. A malformed or implausible
@@ -2887,6 +2918,7 @@ void applyFarmOffset(JsonVariantConst value, const char *source) {
 // New, additive keys in the existing "optifeed" namespace (15-char NVS limit).
 #define OTA_NVS_DAY_KEY        "ota_day"
 #define OTA_NVS_GRAMS_KEY      "ota_daily_grams"
+#define OTA_NVS_SCHED_GRAMS_KEY "ota_sched_grams"
 #define OTA_NVS_FIRED_KEY      "ota_fired_mask"
 #define OTA_NVS_FEED_COUNT_KEY "ota_feed_count"
 #define OTA_NVS_FEED_TIMES_KEY "ota_feed_times"
@@ -2918,12 +2950,14 @@ void persistFeedingStateForOta() {
 
   prefs.putUInt(OTA_NVS_DAY_KEY, dateKeyFromDateTime(now));
   prefs.putFloat(OTA_NVS_GRAMS_KEY, dailyGramsDispensed);
+  prefs.putFloat(OTA_NVS_SCHED_GRAMS_KEY, scheduledDailyGrams);
   prefs.putUInt(OTA_NVS_FIRED_KEY, firedMask);
   prefs.putUChar(OTA_NVS_FEED_COUNT_KEY, (uint8_t)count);
   prefs.putBytes(OTA_NVS_FEED_TIMES_KEY, times, sizeof(times));
 
-  Serial.printf("[OTA] state checkpointed: %.0f g, %d feed time(s), day %lu\n",
-                dailyGramsDispensed, count, (unsigned long)dateKeyFromDateTime(now));
+  Serial.printf("[OTA] state checkpointed: %.0f g total, %.0f g scheduled, %d feed time(s), day %lu\n",
+                dailyGramsDispensed, scheduledDailyGrams, count,
+                (unsigned long)dateKeyFromDateTime(now));
 }
 
 // Restores the schedule every boot (it is date-independent) and the daily
@@ -2955,15 +2989,24 @@ void restoreFeedingStateAfterOta() {
     // farm-local date, so accept either match: an older image's checkpoint is
     // still restored, and a local-day match across UTC midnight is not lost.
     if (utcDay == storedDay || localDay == storedDay) {
-      dailyGramsDispensed = prefs.getFloat(OTA_NVS_GRAMS_KEY, 0.0f);
+      const float storedTotal = prefs.getFloat(OTA_NVS_GRAMS_KEY, 0.0f);
+      dailyGramsDispensed = isfinite(storedTotal) && storedTotal > 0.0f
+                                ? fminf(storedTotal, fw::kHardGramsPerDay)
+                                : 0.0f;
+      const float storedScheduled = prefs.getFloat(OTA_NVS_SCHED_GRAMS_KEY, -1.0f);
+      scheduledDailyGrams =
+          isfinite(storedScheduled) && storedScheduled >= 0.0f
+              ? fminf(storedScheduled, deviceConfig.maxGramsPerDay)
+              : fminf(dailyGramsDispensed, deviceConfig.maxGramsPerDay);
+      if (scheduledDailyGrams > dailyGramsDispensed) dailyGramsDispensed = scheduledDailyGrams;
       lastFarmDateKey = localDay;
       lastDailyResetMs = millis();
       const uint32_t firedMask = prefs.getUInt(OTA_NVS_FIRED_KEY, 0);
       for (int i = 0; i < feedTimesCount && i < 32; i++) {
         feedTimes[i].firedToday = (firedMask & (1UL << i)) != 0;
       }
-      Serial.printf("[OTA] daily state restored: %.0f g dispensed today\n",
-                    dailyGramsDispensed);
+      Serial.printf("[OTA] daily state restored: %.0f g total, %.0f g scheduled\n",
+                    dailyGramsDispensed, scheduledDailyGrams);
     } else {
       Serial.println("[OTA] checkpoint is from another day - daily grams start at 0");
     }
@@ -2971,6 +3014,7 @@ void restoreFeedingStateAfterOta() {
 
   prefs.remove(OTA_NVS_DAY_KEY);
   prefs.remove(OTA_NVS_GRAMS_KEY);
+  prefs.remove(OTA_NVS_SCHED_GRAMS_KEY);
   prefs.remove(OTA_NVS_FIRED_KEY);
   prefs.remove(OTA_NVS_FEED_COUNT_KEY);
   prefs.remove(OTA_NVS_FEED_TIMES_KEY);
@@ -4116,6 +4160,12 @@ bool validateServerConfig(const JsonDocument &doc) {
 // ==================== Shared dispense logic ====================
 
 void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration) {
+  // The source is explicit and immutable for this dispense. Calibration is an
+  // equipment operation, not a pond feed; it still respects the hard ceiling.
+  const fw::FeedSource sourceKind =
+      calibration ? fw::FeedSource::CALIBRATION : fw::feedSourceFromString(source);
+  const char* sourceLabel = fw::feedSourceName(sourceKind);
+
   // The relay write itself is instant, but a refusal report below is a network
   // call: feed the watchdog around the whole dispense decision.
   kickWatchdog();
@@ -4125,7 +4175,7 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // physically happen (the server records the refusal reason).
   if (!hardwareVariantOk) {
     digitalWrite(RELAY_PIN, RELAY_OFF);
-    reportFeedError(fw::Refusal::HARDWARE_VARIANT, grams, source);
+    reportFeedError(fw::Refusal::HARDWARE_VARIANT, grams, sourceLabel);
     return;
   }
 
@@ -4133,19 +4183,19 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // not energize the relay for anything, including a schedule that was already
   // due. Both report a refusal so the server audit trail shows the skip.
   if (safeModeActive) {
-    reportFeedError(fw::Refusal::SAFE_MODE, grams, source);
+    reportFeedError(fw::Refusal::SAFE_MODE, grams, sourceLabel);
     return;
   }
   if (lastResetWasBrownout &&
       (millis() - bootTime) < (unsigned long)deviceConfig.brownoutHoldS * 1000UL) {
-    reportFeedError(fw::Refusal::BROWNOUT_HOLD, grams, source);
+    reportFeedError(fw::Refusal::BROWNOUT_HOLD, grams, sourceLabel);
     return;
   }
 
   // T-12a: never feed while a signed image is downloading. Dashboard requests
   // must be told why, so the refusal is reported as ota_in_progress.
   if (otaInProgress) {
-    reportFeedError(fw::Refusal::OTA_IN_PROGRESS, grams, source);
+    reportFeedError(fw::Refusal::OTA_IN_PROGRESS, grams, sourceLabel);
     return;
   }
 
@@ -4154,34 +4204,38 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // reports ota_state=pending_verify, so this does not report a refusal.
   if (otaHealthCheckActive) {
     refusalCounts[(uint8_t)fw::Refusal::OTA_PENDING_VERIFY]++;
-    Serial.printf("[FEED] refused - OTA image pending verification (%s)\n", source);
+    Serial.printf("[FEED] refused - OTA image pending verification (%s)\n", sourceLabel);
     return;
   }
 
   if (feederActive) {
     refusalCounts[(uint8_t)fw::Refusal::BUSY]++;
-    Serial.printf("[FEED] busy — ignoring %s trigger (mutex held)\n", source);
+    Serial.printf("[FEED] busy — ignoring %s trigger (mutex held)\n", sourceLabel);
     return;
   }
 
   maybeResetDailyBudget();
 
-  // One gate for every source: grams, dose time, daily cap, the configured gap
-  // and the configured hourly ceiling. E38: there is no per-dose gram cap - a
-  // single dose may use whatever the daily ceiling allows, bounded only by the
-  // relay-time envelope (grams / gramsPerSecond <= maxDispenseMs). Calibration
-  // is the one deliberate exception: it may run up to the configured
-  // calibration window (10 minutes / 5,000 g envelope) when the request carries
-  // the calibration flag from the server.
+  // Source-aware gate: the scheduled soft ceiling applies to scheduled feeds;
+  // manual feeds only cross it when the per-device policy allows it. The
+  // compiled hard ceiling applies to every source. E38: there is no per-dose
+  // gram cap - a single dose may use whatever the daily allowance allows,
+  // bounded only by the relay-time envelope (grams / gramsPerSecond <=
+  // maxDispenseMs). Calibration is the one deliberate exception: it may run up
+  // to the configured calibration window (10 minutes / 5,000 g envelope) when
+  // the request carries the calibration flag from the server.
   const float rate = (gramsPerSecond > 0.0f) ? gramsPerSecond : 4.0f;
   const unsigned long durationMs = (unsigned long)((grams / rate) * 1000.0);
   fw::DispenseLimits limits = dispenseGate.limits();
+  limits.maxGramsPerDay = fminf(deviceConfig.maxGramsPerDay, fw::kHardGramsPerDay);
+  limits.hardGramsPerDay = fw::kHardGramsPerDay;
   if (calibration) {
     limits.maxGramsPerDose = deviceConfig.calibrationMaxGrams;
     limits.maxDispenseMs = (unsigned long)deviceConfig.calibrationMaxDispenseMs;
   }
-  const fw::Refusal refusal =
-      dispenseGate.evaluate(millis(), grams, durationMs, dailyGramsDispensed, limits);
+  const fw::Refusal refusal = dispenseGate.evaluate(
+      millis(), grams, durationMs, scheduledDailyGrams, dailyGramsDispensed, limits,
+      sourceKind, deviceConfig.humanOverrideBypassesScheduledCap > 0.5f);
   if (refusal != fw::Refusal::NONE) {
     // #661: say why a dose is too short with the numbers the operator needs to
     // calibrate the floor: the computed on-time and the configured floor.
@@ -4189,13 +4243,14 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
       Serial.printf("[FEED] %.2fg needs %lums of relay, below the %lums motor floor\n", grams,
                     durationMs, limits.minPulseMs);
     }
-    reportFeedError(refusal, grams, source);
+    reportFeedError(refusal, grams, sourceLabel);
     return;
   }
 
   feedDurationMs = durationMs;
 
-  Serial.printf("[FEED] dispensing %.0fg (~%lums) — source: %s\n", grams, feedDurationMs, source);
+  Serial.printf("[FEED] dispensing %.0fg (~%lums) — source: %s\n", grams, feedDurationMs,
+                sourceLabel);
 
   dispenseGate.recordStart(millis());
   // The feed-button line is noisy enough that the motor can trigger its GPIO
@@ -4205,9 +4260,17 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   feederActive = true;
   feedStartTime = millis();
   currentFeedGrams = grams;
-  currentFeedSource = source;
+  currentFeedRequestedGrams = grams;
+  currentFeedActualGrams = grams;  // provisional; corrected when the relay stops
+  currentFeedRate = rate;
+  currentFeedSourceKind = sourceKind;
+  currentFeedSource = sourceLabel;
   currentFeedRequestId = requestId;
+  // Reserve the requested amount in the RAM budget at relay-on so a second
+  // source cannot slip past the gate; stopFeedCycle() replaces the reservation
+  // with the actual dispensed estimate.
   dailyGramsDispensed += grams;
+  if (sourceKind == fw::FeedSource::SCHEDULED) scheduledDailyGrams += grams;
   kickWatchdog();
 }
 
@@ -4221,11 +4284,28 @@ void stopFeedCycle() {
   // whatever started the dispense. The stamp is taken when the motor is
   // actually switched off, so the quiet window follows a long or short dose.
   dispenseQuietUntilMs = millis() + (unsigned long)deviceConfig.buttonQuietAfterDispenseMs;
-  Serial.printf("[FEED] complete — %.0fg via %s\n", currentFeedGrams, currentFeedSource);
-  enqueueEvent(currentFeedGrams, currentFeedSource, currentFeedRequestId);
+
+  // Best-estimated actual output: the relay was on for `elapsed`, at the
+  // calibrated rate captured when the dose started. Replace the requested
+  // reservation with that estimate so FCR and the daily budget reflect what
+  // the pond received, not what the operator asked for.
+  const unsigned long elapsed = millis() - feedStartTime;
+  const float actual = currentFeedRate > 0.0f
+                           ? (elapsed / 1000.0f) * currentFeedRate
+                           : currentFeedRequestedGrams;
+  currentFeedActualGrams = actual;
+  const float delta = actual - currentFeedRequestedGrams;
+  dailyGramsDispensed = fmaxf(0.0f, dailyGramsDispensed + delta);
+  if (currentFeedSourceKind == fw::FeedSource::SCHEDULED) {
+    scheduledDailyGrams = fmaxf(0.0f, scheduledDailyGrams + delta);
+  }
+
+  Serial.printf("[FEED] complete — requested %.0fg, actual %.1fg via %s\n",
+                currentFeedRequestedGrams, actual, currentFeedSource);
+  enqueueEvent(actual, currentFeedSource, currentFeedRequestId);
   currentFeedRequestId = "";
-  // The daily counter was incremented when the relay closed; persist the
-  // completed dose so a power cycle cannot give the day its headroom back.
+  // The daily counters were reserved when the relay closed; persist the
+  // corrected totals so a power cycle cannot give the day its headroom back.
   persistScheduleState();
   kickWatchdog();
 }
@@ -4246,6 +4326,9 @@ void serviceDispenseSafety() {
     Serial.printf("[SAFETY] relay overrun: %lums for a %lums dose (%s)\n", elapsed,
                   feedDurationMs, currentFeedSource);
     stopFeedCycle();
+    // The event already carries the actual estimate; the overrun fault report
+    // should use the same physical number, not the requested dose.
+    overrunGrams = currentFeedActualGrams;
     raiseFaultEvent(fw::Fault::RELAY_OVERRUN);
     return;
   }
@@ -5015,6 +5098,11 @@ void sendTelemetry() {
   diag["min_dispense_gap_s"] = (unsigned long)deviceConfig.minDispenseGapS;
   diag["max_dispenses_per_hour"] = (unsigned)deviceConfig.maxDispensesPerHour;
   diag["max_grams_per_day"] = deviceConfig.maxGramsPerDay;
+  diag["hard_grams_per_day"] = fw::kHardGramsPerDay;
+  diag["scheduled_daily_grams"] = scheduledDailyGrams;
+  diag["daily_grams"] = dailyGramsDispensed;
+  diag["human_override_bypasses_scheduled_cap"] =
+      deviceConfig.humanOverrideBypassesScheduledCap >= 0.5f;
   diag["max_grams_per_dose"] = fw::effectiveMaxGramsPerDose(deviceConfig);
   diag["config_rev"] = appliedConfigRev;
   diag["config_source"] = configFromServer ? "server" : (configLoadedFromNvs ? "nvs" : "default");

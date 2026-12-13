@@ -62,7 +62,7 @@ describe("DeviceDailyCapForm", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
 
-		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 2500));
+		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 2500, false));
 		expect(screen.getByText("Daily ceiling saved.")).toBeInTheDocument();
 	});
 
@@ -85,7 +85,7 @@ describe("DeviceDailyCapForm", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
 
-		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 1050));
+		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 1050, false));
 	});
 
 	it("enforces the 500-5,000 g window and links the message", () => {
@@ -131,7 +131,7 @@ describe("DeviceDailyCapForm", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
 
-		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 2000));
+		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 2000, false));
 	});
 
 	it("shows a failed save with role=alert and does not mark it saved", async () => {
@@ -142,15 +142,29 @@ describe("DeviceDailyCapForm", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
 
-		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 2000));
+		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 2000, false));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the daily ceiling.");
 		expect(screen.queryByText("Daily ceiling saved.")).not.toBeInTheDocument();
+	});
+
+	it("saves the human-override policy with the ceiling", async () => {
+		const { saveAction } = renderForm({ currentCapG: 2000 });
+
+		const toggle = screen.getByRole("checkbox");
+		expect(toggle).not.toBeChecked();
+		fireEvent.click(toggle);
+		expect(toggle).toBeChecked();
+
+		fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
+
+		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 2000, true));
 	});
 
 	it("disables the field and save action without write permission", () => {
 		renderForm({ currentCapG: 2000, canWrite: false });
 
 		expect(screen.getByLabelText("Ceiling (g/day)")).toBeDisabled();
+		expect(screen.getByRole("checkbox")).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Save ceiling" })).toBeDisabled();
 	});
 

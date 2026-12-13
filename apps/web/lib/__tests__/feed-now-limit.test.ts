@@ -10,12 +10,14 @@ describe("resolveFeedNowLimitG", () => {
 	it("uses the whole daily ceiling when nothing has been fed today", () => {
 		const limit = resolveFeedNowLimitG({ dailyCapG: 2000, usedTodayG: 0 });
 
-		expect(limit).toEqual({
+		expect(limit).toMatchObject({
 			effectiveG: 2000,
 			dailyCapG: 2000,
 			usedTodayG: 0,
 			remainingDailyG: 2000,
 		});
+		expect(limit.hardCapG).toBe(5000);
+		expect(limit.manualOverrideAllowed).toBe(false);
 	});
 
 	it("does not cap a large configured daily ceiling at 1,000 g", () => {
@@ -55,14 +57,53 @@ describe("resolveFeedNowLimitG", () => {
 });
 
 describe("feedNowLimitMessage", () => {
-	it("names the remaining grams, the daily ceiling and where to change it", () => {
+	it("names the remaining grams, the scheduled cap and where to change it", () => {
 		const message = feedNowLimitMessage(
 			resolveFeedNowLimitG({ dailyCapG: 2000, usedTodayG: 1150 }),
 		);
 
-		expect(message).toContain("Feed Now would exceed today's daily ceiling: 850 g left of 2000 g");
+		expect(message).toContain(
+			"Feed Now would exceed today's scheduled daily cap: 850 g left of 2000 g",
+		);
 		expect(message).toContain("Settings > Pond");
 		expect(message).toContain("device daily ceiling");
+	});
+
+	it("uses the hard ceiling only after the scheduled cap is bypassed", () => {
+		const limit = resolveFeedNowLimitG({
+			dailyCapG: 2000,
+			usedTodayG: 2000,
+			humanOverrideBypassesScheduledCap: true,
+		});
+
+		expect(limit.effectiveG).toBe(3000);
+		expect(limit.manualOverrideAllowed).toBe(true);
+		expect(limit.softCapRemainingG).toBe(0);
+	});
+
+	it("never lets a manual override cross the equipment ceiling", () => {
+		const limit = resolveFeedNowLimitG({
+			dailyCapG: 2000,
+			usedTodayG: 4800,
+			humanOverrideBypassesScheduledCap: true,
+		});
+
+		expect(limit.effectiveG).toBe(200);
+		expect(limit.remainingHardG).toBe(200);
+	});
+
+	it("keeps scheduled and total consumption separate", () => {
+		const limit = resolveFeedNowLimitG({
+			dailyCapG: 3000,
+			usedTodayG: 2500,
+			scheduledUsedG: 1500,
+			humanOverrideBypassesScheduledCap: false,
+		});
+
+		expect(limit.scheduledUsedG).toBe(1500);
+		expect(limit.remainingScheduledG).toBe(1500);
+		expect(limit.usedTodayG).toBe(2500);
+		expect(limit.effectiveG).toBe(500);
 	});
 
 	it("explains a fully used daily allowance", () => {

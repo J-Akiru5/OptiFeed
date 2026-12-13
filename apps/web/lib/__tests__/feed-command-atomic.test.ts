@@ -90,6 +90,18 @@ function manualAudits(db: TenancyDb) {
 	);
 }
 
+function seedDispense(db: TenancyDb, grams: number, source: string): void {
+	db.tables.feedEvents.push({
+		id: `dispense-${db.tables.feedEvents.length + 1}`,
+		deviceId: DEVICE_A_1,
+		eventType: "feed_dispensed",
+		receivedAt: new Date(),
+		grams,
+		source,
+		farmId: null,
+	});
+}
+
 describe("createManualFeedRequest atomicity", () => {
 	it("creates exactly one request and one audit row when two calls race", async () => {
 		const { db, client } = setup();
@@ -116,23 +128,27 @@ describe("createManualFeedRequest atomicity", () => {
 
 	it("refuses the concurrent dose that would cross the daily ceiling", async () => {
 		const { db, rawClient, client } = setup({ dailyCapG: 1000 });
-		seedRequest(db, { id: "already-fed", grams: 800, status: "completed" });
+		// Actual consumption, not a completed request: the new budget reads
+		// FeedEvent grams so a short dose cannot consume a full request forever.
+		seedDispense(db, 800, "scheduled");
 
 		// Simulate the device consuming the first dose before that transaction
-		// commits: the row becomes completed while the device lock is still held,
-		// so the second caller evaluates the cap against the real post-dose total
-		// rather than the same pre-insert aggregate.
+		// commits: the feed event lands while the device lock is still held, so
+		// the second caller evaluates the cap against the real post-dose total.
 		const firstClient = {
 			...rawClient,
 			$transaction: <T>(fn: (tx: TenancyClient) => Promise<T>) =>
-				db.runTransaction(async (tx) => {
+				rawClient.$transaction(async (tx) => {
 					const result = await fn(tx);
 					const outcome = result as unknown as { ok?: boolean; requestId?: string };
 					if (outcome.ok === true) {
 						const row = db.tables.feedRequests.find(
 							(candidate) => candidate.id === outcome.requestId,
 						);
-						if (row) row.status = "completed";
+						if (row) {
+							row.status = "completed";
+							seedDispense(db, row.grams, "dashboard");
+						}
 					}
 					return result;
 				}),
@@ -147,10 +163,49 @@ describe("createManualFeedRequest atomicity", () => {
 		const capRefusals = refused(outcomes).filter((outcome) => outcome.code === "daily_cap");
 		expect(capRefusals).toHaveLength(1);
 
-		const total = db.tables.feedRequests.reduce((sum, row) => sum + row.grams, 0);
+		const total = db.tables.feedEvents.reduce((sum, row) => sum + (row.grams ?? 0), 0);
 		expect(total).toBe(950);
 		expect(total).toBeLessThanOrEqual(1000);
 		expect(db.tables.feedRequests.filter((row) => row.status === "pending")).toHaveLength(0);
+	});
+
+	it("allows a manual dose over the scheduled cap when the device policy is on", async () => {
+		const { db, client } = setup({ dailyCapG: 1000 });
+		const device = db.tables.energyDevices.find((row) => row.id === DEVICE_A_1);
+		if (!device) throw new Error("fixture device missing");
+		(
+			device as unknown as { humanOverrideBypassesScheduledCap?: boolean }
+		).humanOverrideBypassesScheduledCap = true;
+		seedDispense(db, 1000, "scheduled");
+
+		const outcome = await createManualFeedRequest(client, INPUT);
+
+		expect(outcome).toMatchObject({ ok: true, alreadyPending: false });
+		const audits = manualAudits(db);
+		expect(audits).toHaveLength(1);
+		expect(audits[0].metadata).toMatchObject({
+			grams: 150,
+			scheduledCapG: 1000,
+			hardCapG: 5000,
+			humanOverrideBypassesScheduledCap: true,
+			scheduledCapBypassed: true,
+		});
+	});
+
+	it("refuses a manual dose that would cross the equipment ceiling even with the policy on", async () => {
+		const { db, client } = setup({ dailyCapG: 1000 });
+		const device = db.tables.energyDevices.find((row) => row.id === DEVICE_A_1);
+		if (!device) throw new Error("fixture device missing");
+		(
+			device as unknown as { humanOverrideBypassesScheduledCap?: boolean }
+		).humanOverrideBypassesScheduledCap = true;
+		seedDispense(db, 4900, "dashboard");
+
+		const outcome = await createManualFeedRequest(client, INPUT);
+
+		expect(outcome).toMatchObject({ ok: false, code: "daily_cap" });
+		if (!outcome.ok) expect(outcome.error).toContain("equipment safety ceiling");
+		expect(manualAudits(db)).toHaveLength(0);
 	});
 
 	it("returns the winning request when a non-locking writer beats the insert", async () => {

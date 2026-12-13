@@ -180,7 +180,7 @@ export async function getFeedTotals(
 	const todayStart = startOfFarmDay(now);
 	const week = resolveDayWindow(7, now);
 
-	const [last, today, last7Days] = await Promise.all([
+	const [last, today, todayBySource, last7Days] = await Promise.all([
 		prisma.feedEvent.findFirst({
 			where: {
 				deviceId: { in: [...deviceIds] },
@@ -201,6 +201,16 @@ export async function getFeedTotals(
 			_sum: { grams: true },
 			_count: { _all: true },
 		}),
+		prisma.feedEvent.groupBy({
+			by: ["source"],
+			where: {
+				deviceId: { in: [...deviceIds] },
+				eventType: "feed_dispensed",
+				receivedAt: { gte: todayStart },
+				grams: { gt: 0 },
+			},
+			_sum: { grams: true },
+		}),
 		prisma.feedEvent.aggregate({
 			where: {
 				deviceId: { in: [...deviceIds] },
@@ -214,12 +224,17 @@ export async function getFeedTotals(
 	]);
 
 	const last7DaysGrams = last7Days._sum.grams ?? 0;
+	const todayGrams = today._sum.grams ?? 0;
+	const todayScheduledGrams =
+		todayBySource.find((row) => row.source === "scheduled")?._sum.grams ?? 0;
 	return {
 		lastMachineFeed: last
 			? { grams: last.grams ?? 0, source: last.source ?? "unknown", receivedAt: last.receivedAt }
 			: null,
-		todayGrams: today._sum.grams ?? 0,
+		todayGrams,
 		todayCount: today._count._all,
+		todayScheduledGrams,
+		todayManualGrams: Math.max(0, todayGrams - todayScheduledGrams),
 		last7DaysGrams,
 		last7DaysCount: last7Days._count._all,
 		last7DaysDailyAverageG: last7DaysGrams / 7,

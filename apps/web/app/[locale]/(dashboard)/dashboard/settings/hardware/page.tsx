@@ -277,6 +277,7 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					gramsPerFeeding: true,
 					buttonFeedGrams: true,
 					dailyCapG: true,
+					humanOverrideBypassesScheduledCap: true,
 					lastCalibratedAt: true,
 					recalibrationIntervalDays: true,
 					tempOffsetC: true,
@@ -770,6 +771,7 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 									<DeviceDailyCapForm
 										deviceId={energyDevice.id}
 										currentCapG={energyDevice.dailyCapG}
+										currentHumanOverride={energyDevice.humanOverrideBypassesScheduledCap}
 										saveAction={updateDeviceDailyCap}
 										canWrite={can.canControlFeeder}
 									/>

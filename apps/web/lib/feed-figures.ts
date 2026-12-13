@@ -80,6 +80,10 @@ export interface FeedTotals {
 	/** Every source, current Asia/Manila day (feed given, not only machine). */
 	todayGrams: number;
 	todayCount: number;
+	/** Actual scheduled dispenses today (the soft-cap consumption). */
+	todayScheduledGrams: number;
+	/** Every other source today (dashboard, button, imported hand-fed). */
+	todayManualGrams: number;
 	/** Every source, the 7 farm days ending today. */
 	last7DaysGrams: number;
 	last7DaysCount: number;
@@ -90,6 +94,8 @@ export const EMPTY_FEED_TOTALS: FeedTotals = {
 	lastMachineFeed: null,
 	todayGrams: 0,
 	todayCount: 0,
+	todayScheduledGrams: 0,
+	todayManualGrams: 0,
 	last7DaysGrams: 0,
 	last7DaysCount: 0,
 	last7DaysDailyAverageG: 0,

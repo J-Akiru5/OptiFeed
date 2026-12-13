@@ -451,6 +451,9 @@ model EnergyDevice {
   hopperPersistCycles       Int? // consecutive samples before the state flips
   hopperStateHoldS          Int? // how long a hopper state is held before flipping
   dailyCapG                 Int? // pond's daily feed ceiling; null → DEFAULT_DAILY_CAP_G (2000)
+  // Policy layer: when true, dashboard/button feeds may exceed the scheduled
+  // daily cap while the firmware's compiled hard ceiling still applies.
+  humanOverrideBypassesScheduledCap Boolean @default(false)
   gramsPerSecond            Float     @default(4.0) // motor dispense rate — pushed via poll response
   tempOffsetC               Float     @default(0) // DS18B20 calibration offset in °C
   minFeedTempC              Float?    // warn-only: flag feeding below this calibrated water temp (°C)

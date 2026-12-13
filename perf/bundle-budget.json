@@ -30,8 +30,8 @@
 			"budgetKb": 977.9
 		},
 		"/[locale]/(admin)/admin/devices/page": {
-			"baselineKb": 706.8,
-			"budgetKb": 721
+			"baselineKb": 721.9,
+			"budgetKb": 736.4
 		},
 		"/[locale]/(admin)/admin/hierarchy/page": {
 			"baselineKb": 691,

@@ -35,6 +35,7 @@ import { getSignedAvatarUrls } from "@/lib/avatars";
 import { contactEmailRuleError, setContactEmail } from "@/lib/contact-email-update";
 import { parseDeviceLabelIds } from "@/lib/device-label-selection";
 import { deviceTokenRevealFailure, readAndAuditDeviceToken } from "@/lib/devices/device-token";
+import { NOT_REMOVED } from "@/lib/devices/device-scope";
 import {
 	dailyCapSchema,
 	feedingRatePctSchema,
@@ -1502,6 +1503,10 @@ export async function createPond(data: {
 
 // ─── Device Management ───────────────────────────────────────────────────────
 
+// `NOT_REMOVED` is the shared "this feeder is still registered" filter; removal
+// itself lives in `lib/actions/admin-devices.ts` because this file is at the
+// measured file-complexity budget (scripts/complexity-budget.json).
+
 export type AdminDeviceRow = Prisma.EnergyDeviceGetPayload<{
 	select: {
 		id: true;
@@ -1525,7 +1530,11 @@ export async function getDevices(
 	// Pending units are listed by `getPendingDevices` in their own approval queue.
 	// Leaving them in this paged query made the pager "Showing 1–20 of N" count
 	// rows the table deliberately hides, so later pages could even be empty.
-	const where = { pondId: { in: scope.pondIds }, approvalStatus: { not: "PENDING" as const } };
+	const where = {
+		pondId: { in: scope.pondIds },
+		approvalStatus: { not: "PENDING" as const },
+		...NOT_REMOVED,
+	};
 	const requestedPage = Math.max(1, Math.floor(input.page ?? 1) || 1);
 
 	const [total, firstFetch] = await Promise.all([
@@ -1591,7 +1600,7 @@ export async function getPendingDevices(): Promise<AdminDeviceRow[]> {
 	if (scope.pondIds.length === 0) return [];
 
 	return prisma.energyDevice.findMany({
-		where: { pondId: { in: scope.pondIds }, approvalStatus: "PENDING" },
+		where: { pondId: { in: scope.pondIds }, approvalStatus: "PENDING", ...NOT_REMOVED },
 		select: {
 			id: true,
 			label: true,
@@ -1761,7 +1770,7 @@ export async function getDevicesForLabels(deviceIds: string[]): Promise<DeviceLa
 
 	if (ids.length === 0) {
 		return prisma.energyDevice.findMany({
-			where: { pondId: { in: scope.pondIds } },
+			where: { pondId: { in: scope.pondIds }, ...NOT_REMOVED },
 			select: { id: true, label: true, mac: true },
 			orderBy: [{ createdAt: "desc" }, { id: "asc" }],
 			take: MAX_DEVICE_LABELS,
@@ -1769,7 +1778,7 @@ export async function getDevicesForLabels(deviceIds: string[]): Promise<DeviceLa
 	}
 
 	const devices = await prisma.energyDevice.findMany({
-		where: { id: { in: ids }, pondId: { in: scope.pondIds } },
+		where: { id: { in: ids }, pondId: { in: scope.pondIds }, ...NOT_REMOVED },
 		select: { id: true, label: true, mac: true },
 	});
 
@@ -1891,7 +1900,7 @@ export async function getAdminStats() {
 			},
 		}),
 		prisma.pond.count({ where: { id: { in: scope.pondIds } } }),
-		prisma.energyDevice.count({ where: { pondId: { in: scope.pondIds } } }),
+		prisma.energyDevice.count({ where: { pondId: { in: scope.pondIds }, ...NOT_REMOVED } }),
 		prisma.deviceStateEvent.findMany({
 			where: { device: { pondId: { in: scope.pondIds } } },
 			take: 20,
@@ -1918,7 +1927,14 @@ export async function getAuditLog(input: { page?: number; pageSize?: number } = 
 	const requestedPage = Math.max(1, Math.floor(input.page ?? 1) || 1);
 
 	const where: Prisma.DeviceStateEventWhereInput = {
-		device: { pondId: { in: scope.pondIds } },
+		OR: [
+			{ device: { pondId: { in: scope.pondIds } } },
+			// A removal detaches the device in the same transaction, so the
+			// pond-scoped branch above would hide the very row that records it.
+			// Removals performed by a member of this organization stay in its
+			// audit log regardless of which pond the unit used to sit on.
+			{ eventType: "device_removed", actorId: { in: scope.memberUserIds } },
+		],
 	};
 	const [total, firstFetch] = await Promise.all([
 		prisma.deviceStateEvent.count({ where }),

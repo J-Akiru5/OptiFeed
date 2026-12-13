@@ -3,6 +3,7 @@ import { adminButtonSecondary } from "@/components/admin/admin-classes";
 import { AdminEmptyState } from "@/components/admin/admin-empty-state";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminTHead, AdminTable, AdminTd, AdminTh, AdminTr } from "@/components/admin/admin-table";
+import { DeleteDeviceButton } from "@/components/admin/delete-device-button";
 import { DeviceTokenReveal } from "@/components/admin/device-token-reveal";
 import { PendingDeviceApprovals } from "@/components/admin/pending-device-approvals";
 import { DeviceSignalReading } from "@/components/device-signal";
@@ -48,17 +49,30 @@ export default async function AdminDevicesPage({
 	const status = parseDeviceStatusFilter(params.status);
 	const order = parseListOrder(params.order);
 	const attention = parseAttention(params.attention);
-	const [devicesPage, canClaim, t, tCommon, tMobile, tDates, locale, statusPolicy] =
-		await Promise.all([
-			getDevices({ page }),
-			hasPermission("claim_feeder"),
-			getTranslations("dashboard.adminDevices"),
-			getTranslations("dashboard.adminCommon"),
-			getTranslations("dashboard.mobile"),
-			getTranslations("dates"),
-			getLocale(),
-			getDeviceStatusPolicy(),
-		]);
+	const [
+		devicesPage,
+		canClaim,
+		canRemoveDevice,
+		t,
+		tCommon,
+		tMobile,
+		tDates,
+		locale,
+		statusPolicy,
+	] = await Promise.all([
+		getDevices({ page }),
+		hasPermission("claim_feeder"),
+		// Removing a feeder is the same permission class as detaching one
+		// (`unassignDevice`); the action re-checks it, this only hides a control
+		// the caller could not use (#336 pattern).
+		hasPermission("manage_farms_ponds"),
+		getTranslations("dashboard.adminDevices"),
+		getTranslations("dashboard.adminCommon"),
+		getTranslations("dashboard.mobile"),
+		getTranslations("dates"),
+		getLocale(),
+		getDeviceStatusPolicy(),
+	]);
 	const devices = devicesPage.rows;
 	const pageCount = Math.max(1, Math.ceil(devicesPage.total / devicesPage.pageSize));
 	const firstRow = devicesPage.total === 0 ? 0 : (devicesPage.page - 1) * devicesPage.pageSize + 1;
@@ -355,6 +369,13 @@ export default async function AdminDevicesPage({
 													<Eye aria-hidden="true" className="h-3.5 w-3.5" />
 													{t("view3d")}
 												</Link>
+												{canRemoveDevice && (
+													<DeleteDeviceButton
+														deviceId={device.id}
+														deviceLabel={device.label}
+														pondName={device.pond?.name ?? null}
+													/>
+												)}
 											</div>
 										</AdminTd>
 									</AdminTr>
@@ -437,6 +458,13 @@ export default async function AdminDevicesPage({
 										<Eye aria-hidden="true" className="h-3.5 w-3.5" />
 										{t("view3d")}
 									</Link>
+									{canRemoveDevice && (
+										<DeleteDeviceButton
+											deviceId={device.id}
+											deviceLabel={device.label}
+											pondName={device.pond?.name ?? null}
+										/>
+									)}
 								</EntityCard>
 							);
 						})}

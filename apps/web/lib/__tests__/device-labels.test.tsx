@@ -74,6 +74,7 @@ import { DeviceSticker, type DeviceStickerStrings } from "@/components/admin/dev
 import { getDevicesForLabels } from "@/lib/actions/admin";
 import { resolveOrgScope } from "@/lib/auth/org-scope";
 import { requireTenantAdmin } from "@/lib/auth/tenant-admin";
+import { NOT_REMOVED } from "@/lib/devices/device-scope";
 import { provisioningApSsid, wifiSetupPayload } from "@/lib/provisioning-ap";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -170,7 +171,10 @@ describe("getDevicesForLabels access", () => {
 	it("bounds the print-all query to MAX_DEVICE_LABELS", async () => {
 		await getDevicesForLabels([]);
 		const args = findMany.mock.calls[0][0];
-		expect(args.where).toEqual({ pondId: { in: orgAScope.pondIds } });
+		// Tenant scope, plus the shared "not removed" exclusion every device
+		// list carries (soft removal detaches the unit; the filter is the guard
+		// that a removed feeder can never be picked for a sticker).
+		expect(args.where).toEqual({ pondId: { in: orgAScope.pondIds }, ...NOT_REMOVED });
 		expect(args.take).toBe(40);
 		expect(Object.keys(args.select).sort()).toEqual(["id", "label", "mac"]);
 	});

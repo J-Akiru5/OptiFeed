@@ -4,8 +4,10 @@ import { CreatePondForm } from "@/components/admin/create-pond-form";
 import { PondForm } from "@/components/admin/pond-form";
 import { Link } from "@/i18n/routing";
 import { getPondOwnerOptions } from "@/lib/actions/ponds";
+import { grantableMemberRoles } from "@/lib/auth/member-rules";
 import { resolveOrgScope } from "@/lib/auth/org-scope";
 import { hasPermission } from "@/lib/auth/permissions";
+import { getTenantAdminRole } from "@/lib/auth/tenant-admin";
 import { ORG_SETTINGS_DEFAULTS, getOrgSettings } from "@/lib/settings/org";
 import { ArrowLeft, Droplets } from "lucide-react";
 import { getTranslations } from "next-intl/server";
@@ -24,15 +26,22 @@ export default async function NewPondPage() {
 	// URL should be a 404, not the admin error boundary.
 	if (!canManagePonds) notFound();
 
-	const [t, tCreate, owners, scope] = await Promise.all([
+	const [t, tCreate, owners, scope, canManageMembers] = await Promise.all([
 		getTranslations("dashboard.adminPondForm"),
 		getTranslations("dashboard.adminCreatePond"),
 		getPondOwnerOptions(),
 		resolveOrgScope(),
+		hasPermission("manage_members"),
 	]);
 
 	const orgId = scope.orgIds[0];
 	const settings = orgId ? await getOrgSettings(orgId) : ORG_SETTINGS_DEFAULTS;
+
+	// Access-level choices come from the caller's own membership role, resolved
+	// on the server. Without `manage_members` the form shows no select and the
+	// action applies its OPERATOR default, exactly as before.
+	const actorRole = orgId && canManageMembers ? await getTenantAdminRole(orgId) : null;
+	const grantableRoles = actorRole ? grantableMemberRoles(actorRole) : [];
 
 	return (
 		<div className="space-y-6">
@@ -72,7 +81,10 @@ export default async function NewPondPage() {
 					{tCreate("title")}
 				</summary>
 				<p className="mt-1 mb-4 text-xs text-[#3D5568] dark:text-gray-400">{tCreate("desc")}</p>
-				<CreatePondForm defaultFeedingRatePct={settings.defaultFeedingRatePct} />
+				<CreatePondForm
+					defaultFeedingRatePct={settings.defaultFeedingRatePct}
+					grantableRoles={grantableRoles}
+				/>
 			</details>
 		</div>
 	);

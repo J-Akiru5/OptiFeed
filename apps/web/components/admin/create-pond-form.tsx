@@ -13,6 +13,7 @@ import {
 	passwordErrorMessage,
 	validatePassword,
 } from "@/lib/auth/password";
+import type { MemberRole } from "@prisma/client";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -22,15 +23,34 @@ import { useState } from "react";
  * The old version picked an existing user from a dropdown and called createPond;
  * there was no way for a farmer to get an account and a pond in one place, so
  * this is now the single onboarding path. The farmer lands in the calling
- * admin's organization as an OPERATOR.
+ * admin's organization with the access level chosen here.
+ *
+ * `grantableRoles` is computed on the server from the caller's own membership
+ * role (see `grantableMemberRoles`), never from anything the browser sends: the
+ * select only offers roles the action will accept, and the action re-checks.
+ * An empty list means the caller may add farmers but may not choose their role;
+ * the select is then omitted and the action applies its OPERATOR default.
  */
-export function CreatePondForm({ defaultFeedingRatePct }: { defaultFeedingRatePct: number }) {
+export function CreatePondForm({
+	defaultFeedingRatePct,
+	grantableRoles,
+}: {
+	defaultFeedingRatePct: number;
+	grantableRoles: MemberRole[];
+}) {
 	const t = useTranslations("dashboard.adminCreatePond");
+	const tCommon = useTranslations("dashboard.adminCommon");
 	const router = useRouter();
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [password, setPassword] = useState("");
 	const [confirmPassword, setConfirmPassword] = useState("");
+
+	// OPERATOR is the historical default, so keep it preselected rather than
+	// whatever role happens to sort first (OWNER).
+	const defaultRole: MemberRole = grantableRoles.includes("OPERATOR")
+		? "OPERATOR"
+		: (grantableRoles[0] ?? "VIEWER");
 
 	/** Translate a password rule failure, falling back to the shared English copy. */
 	function passwordMessage(code: PasswordErrorCode): string {
@@ -59,11 +79,15 @@ export function CreatePondForm({ defaultFeedingRatePct }: { defaultFeedingRatePc
 		setLoading(true);
 
 		try {
+			const selectedRole = grantableRoles.length > 0 ? formData.get("role") : null;
 			const result = await createPondWithFarmer({
 				farmerName: formData.get("farmerName") as string,
 				loginId: formData.get("loginId") as string,
 				password,
 				pondName: formData.get("pondName") as string,
+				// Omitted when the caller may not pick a role: the action then uses
+				// its OPERATOR default instead of trusting a client-supplied value.
+				...(selectedRole ? { role: selectedRole as MemberRole } : {}),
 				feedingRatePct: Number.parseFloat(formData.get("feedingRatePct") as string),
 				feedsPerDay: Number.parseInt(formData.get("feedsPerDay") as string, 10),
 				population: formData.get("population")
@@ -142,6 +166,31 @@ export function CreatePondForm({ defaultFeedingRatePct }: { defaultFeedingRatePc
 						</p>
 					</div>
 				</div>
+
+				{grantableRoles.length > 0 && (
+					<div className="sm:max-w-xs">
+						<label htmlFor="role" className={adminLabel}>
+							{t("roleLabel")}
+						</label>
+						<select
+							id="role"
+							name="role"
+							defaultValue={defaultRole}
+							disabled={loading}
+							aria-describedby="role-hint"
+							className={adminField}
+						>
+							{grantableRoles.map((role) => (
+								<option key={role} value={role}>
+									{tCommon(`roleName.${role}`)}
+								</option>
+							))}
+						</select>
+						<p id="role-hint" className={adminHint}>
+							{t("roleHint")}
+						</p>
+					</div>
+				)}
 
 				<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					<div>

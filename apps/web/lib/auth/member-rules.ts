@@ -92,6 +92,20 @@ export function inviteRoleError(actorRole: MemberRole, role: MemberRole): string
 }
 
 /**
+ * Roles `actorRole` may assign when a member is created, or [] for an unknown role.
+ *
+ * Derived from `inviteRoleError` instead of a second ranking table: whatever the
+ * grant rule refuses is absent from this list, so the roles a form offers and
+ * the roles the action accepts cannot drift apart. An OWNER may grant any role;
+ * anyone else may grant only the roles below admin, which is the same boundary
+ * `inviteMember` applies to invitations.
+ */
+export function grantableMemberRoles(actorRole: MemberRole): MemberRole[] {
+	if (!isMemberRole(actorRole)) return [];
+	return MEMBER_ROLES.filter((role) => inviteRoleError(actorRole, role) === null);
+}
+
+/**
  * Why a tenant caller may not change this member's contact email, or null when
  * they may (#449).
  *

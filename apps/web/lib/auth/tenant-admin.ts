@@ -1,5 +1,6 @@
 import { redirect } from "@/i18n/routing";
 import prisma from "@/lib/prisma";
+import type { MemberRole } from "@prisma/client";
 import { getLocale } from "next-intl/server";
 import { type ActionDenialReason, ActionDeniedError } from "./action-denial";
 import { assertPasswordChanged, getCurrentUser } from "./session";
@@ -66,6 +67,31 @@ export async function getTenantAdminState(): Promise<TenantAdminState> {
 /** True when the caller may open the tenant /admin console. */
 export async function isCurrentTenantAdmin(): Promise<boolean> {
 	return (await getTenantAdminState()).isAdmin;
+}
+
+/**
+ * The caller's OWNER/ADMIN membership role in one organization, or null.
+ *
+ * Membership roles are per organization, so the hierarchy rules use the
+ * caller's role in the organization they are acting in, never their strongest
+ * role anywhere (same reasoning as `resolveManagedMember`). Callers that only
+ * need "is this an admin" use `isCurrentTenantAdmin`; this exists for the
+ * flows that have to show or enforce role grants.
+ */
+export async function getTenantAdminRole(orgId: string): Promise<MemberRole | null> {
+	const user = await getCurrentUser();
+	if (!user) return null;
+
+	const membership = await prisma.membership.findFirst({
+		where: {
+			userId: user.id,
+			orgId,
+			revokedAt: null,
+			role: { in: [...TENANT_ADMIN_ROLES] },
+		},
+		select: { role: true },
+	});
+	return membership?.role ?? null;
 }
 
 /**

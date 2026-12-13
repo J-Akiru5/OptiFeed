@@ -19,7 +19,7 @@ import { getUsers } from "@/lib/actions/admin";
 import { hasPermission } from "@/lib/auth/permissions";
 import { formatDateTimeLocal } from "@/lib/date-local";
 import { parsePage } from "@/lib/pagination";
-import { Eye, KeyRound, Shield, User, Users } from "lucide-react";
+import { Eye, KeyRound, Plus, Shield, User, Users } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 
 const roleBadge: Record<string, { bg: string; text: string; icon: typeof Shield }> = {
@@ -66,17 +66,18 @@ export default async function AdminUsersPage({
 				icon={Users}
 				title={t("title")}
 				description={t("desc", { count: usersPage.total })}
+				actions={
+					canManagePonds ? (
+						<Link href="/admin/ponds/new" className={adminButtonPrimary}>
+							<Plus aria-hidden="true" className="h-4 w-4" />
+							{t("addFarmer")}
+						</Link>
+					) : undefined
+				}
 			>
 				{canManagePonds && (
 					<p className="mt-2 max-w-2xl text-[11px] text-[#3D5568] dark:text-gray-400">
-						{t("farmersBefore")}{" "}
-						<Link
-							href="/admin/ponds/new"
-							className="font-bold text-[#C2410C] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea]"
-						>
-							{t("farmersLink")}
-						</Link>
-						{t("farmersAfter")}
+						{t("addFarmerHint")}
 					</p>
 				)}
 			</AdminPageHeader>

@@ -45,6 +45,7 @@ const EXPECTED_OVERRIDES = new Map([
 	["proxy-addr", "^2.0.8"],
 	["source-map-js", "^1.2.2"],
 	["exceljs>uuid", "11.1.1"],
+	["exceljs>unzipper", "0.12.5"],
 	["uuid@^8.3.0", "11.1.1"],
 	["minimatch@^3.0.4", "3.1.5"],
 	["minimatch@^3.1.0", "3.1.5"],
@@ -65,6 +66,7 @@ const TARGETS = [
 	{ name: "proxy-addr", floor: "2.0.8" },
 	{ name: "source-map-js", floor: "1.2.2" },
 	{ name: "baseline-browser-mapping", floor: "2.11.0" },
+	{ name: "unzipper", floor: "0.12.5" },
 ];
 
 function fail(message) {

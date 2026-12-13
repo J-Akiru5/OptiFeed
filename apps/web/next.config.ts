@@ -59,7 +59,13 @@ const nextConfig: NextConfig = {
 	turbopack: {
 		root: path.resolve(import.meta.dirname ?? process.cwd(), "../.."),
 	},
-	serverExternalPackages: ["@prisma/client"],
+	// `exceljs` is server-only XLSX parsing. Keep it and its `unzipper`
+	// dependency external so Turbopack stops tracing into the package:
+	// `unzipper@0.12.5`'s S3 backend does a top-level
+	// `require('@aws-sdk/client-s3')` for a code path this app never calls
+	// (uploads are parsed with the buffer reader), and the AWS SDK is not a
+	// dependency. Externalising preserves the native runtime require.
+	serverExternalPackages: ["@prisma/client", "exceljs", "unzipper"],
 	experimental: {
 		serverActions: {
 			// Avatar uploads accept up to 2 MB; multipart framing needs headroom

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`unzipper` moves to 0.12.5, closing the Zip Slip advisory (advisory 1252759).** The transitive path `apps/web -> exceljs@4.4.0 -> unzipper@0.10.14` carried an arbitrary-file-write advisory fixed in 0.12.5 ("Zip Slip Arbitrary File Write via Sibling-Prefix Path Validation Bypass", vulnerable `<=0.12.4`). ExcelJS declares `unzipper: ^0.10.11`, so the patched line is outside its range and the fix is the scoped override `exceljs>unzipper: 0.12.5` in `pnpm-workspace.yaml` (pnpm 10 ignores `pnpm.overrides` in `package.json`). ExcelJS reaches unzipper only through `lib/stream/xlsx/workbook-reader.js`, which calls `unzip.Parse({forceStream: true})` and reads `entry.path`, `entry.pipe()`, `entry.autodrain()` and `entry.buffer()`; that surface is unchanged in 0.12.5, and the streaming and buffer readers both round-trip a workbook against it. The stale allowlist entry for advisory 1252168 is removed — the upgrade is the fix, so `security/audit-allowlist.json` gained no new entry. `scripts/security/check-overrides.mjs` now pins the new override and its `>= 0.12.5` floor.
+
 ## [1.62.1] - 2026-12-09
 
 ### Fixed

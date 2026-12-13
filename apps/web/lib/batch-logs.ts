@@ -156,6 +156,7 @@ export async function getBatchLogPage(params: {
 				source: true,
 				fishSamples: {
 					select: { id: true, weightGrams: true, lengthCm: true },
+					orderBy: { id: "asc" },
 				},
 			},
 		}),

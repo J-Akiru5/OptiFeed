@@ -14,6 +14,10 @@ import {
 	DashboardPageShell,
 } from "@/components/dashboard/dashboard-ui";
 import { BiomassLogActions } from "@/components/growth/BiomassLogActions";
+import {
+	FishSampleEditor,
+	type FishSampleEditorLabels,
+} from "@/components/growth/FishSampleEditor";
 import { ItemCardGrid } from "@/components/ui/item-card";
 import { Pagination } from "@/components/ui/pagination";
 import { ListView } from "@/components/ui/view-toggle";
@@ -127,6 +131,19 @@ export default async function BatchLogsPage({ searchParams }: BatchLogsPageProps
 	// comes from the same resolver the calendar and reminder scheduler use, so
 	// the card cannot drift from the schedule it describes.
 	const samplingIntervalDays = resolveSampleIntervalDays(pond.sampleIntervalDays);
+	const fishSampleLabels: FishSampleEditorLabels = {
+		add: t("fishSampleAdd"),
+		edit: t("fishSampleEdit"),
+		delete: t("fishSampleDelete"),
+		save: t("fishSampleSave"),
+		cancel: t("fishSampleCancel"),
+		weight: t("fishSampleWeight"),
+		length: t("fishSampleLength"),
+		deleteConfirm: t("fishSampleDeleteConfirm"),
+		deleteYes: t("fishSampleDeleteYes"),
+		deleteNo: t("fishSampleDeleteNo"),
+		error: t("fishSampleError"),
+	};
 
 	return (
 		<DashboardPageShell className="min-w-0 space-y-6 pb-20 animate-in fade-in duration-150 [contain:inline-size]">
@@ -271,25 +288,14 @@ export default async function BatchLogsPage({ searchParams }: BatchLogsPageProps
 																	count: entry.fishSamples.length,
 																})}
 															</summary>
-															<ul className="mt-1 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-																{entry.fishSamples.map((fish, index) => (
-																	<li
-																		key={fish.id}
-																		className="rounded-lg border border-gray-100 bg-white px-2.5 py-1.5 text-xs text-gray-600 dark:border-gray-700/50 dark:bg-gray-900 dark:text-gray-300"
-																	>
-																		<span className="font-bold text-gray-500">#{index + 1}</span>{" "}
-																		<span className="font-semibold">
-																			{fish.weightGrams.toFixed(1)} g
-																		</span>
-																		{fish.lengthCm > 0 && (
-																			<span className="text-gray-600 dark:text-gray-400">
-																				{" "}
-																				· {fish.lengthCm.toFixed(1)} cm
-																			</span>
-																		)}
-																	</li>
-																))}
-															</ul>
+															<FishSampleEditor
+																logId={entry.id}
+																samples={entry.fishSamples}
+																canWrite={
+																	writeAccess && entry.fishSamples.length === entry.sampleCount
+																}
+																labels={fishSampleLabels}
+															/>
 														</details>
 													</td>
 												</tr>
@@ -345,18 +351,12 @@ export default async function BatchLogsPage({ searchParams }: BatchLogsPageProps
 													<ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
 													{t("batchIndividualSamples", { count: entry.fishSamples.length })}
 												</summary>
-												<ul className="mt-1 grid gap-1.5">
-													{entry.fishSamples.map((fish, index) => (
-														<li
-															key={fish.id}
-															className="rounded-lg border border-gray-100 px-2.5 py-1.5 text-xs text-gray-600 dark:border-gray-700/50 dark:text-gray-300"
-														>
-															<span className="font-bold text-gray-500">#{index + 1}</span> ·{" "}
-															<span className="font-semibold">{fish.weightGrams.toFixed(1)} g</span>
-															{fish.lengthCm > 0 && <span> · {fish.lengthCm.toFixed(1)} cm</span>}
-														</li>
-													))}
-												</ul>
+												<FishSampleEditor
+													logId={entry.id}
+													samples={entry.fishSamples}
+													canWrite={writeAccess && entry.fishSamples.length === entry.sampleCount}
+													labels={fishSampleLabels}
+												/>
 											</details>
 										)}
 									</DashboardCard>

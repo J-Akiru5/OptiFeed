@@ -74,11 +74,11 @@
 		"zod": "^4.6.6"
 	},
 	"devDependencies": {
-		"@playwright/test": "^1.65.2",
+		"@playwright/test": "^1.66.0",
 		"@tailwindcss/postcss": "^4",
 		"@testing-library/jest-dom": "^7.0.1",
 		"@testing-library/react": "^16.3.3",
-		"@testing-library/user-event": "^14.6.14",
+		"@testing-library/user-event": "^14.6.15",
 		"@types/node": "^22",
 		"@types/papaparse": "^5.5.2",
 		"@types/react": "^19",
@@ -86,7 +86,7 @@
 		"@types/three": "^0.187.0",
 		"@vitest/coverage-v8": "4.1.12",
 		"axe-core": "^4.14.1",
-		"jsdom": "^31.0.1",
+		"jsdom": "^31.1.0",
 		"prisma": "^6.6.0",
 		"shadcn": "^4.24.1",
 		"tailwindcss": "^4",

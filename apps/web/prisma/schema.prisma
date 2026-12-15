@@ -87,6 +87,7 @@ model Farm {
 
   owner User   @relation(fields: [ownerId], references: [farmId], onDelete: Cascade)
   ponds Pond[]
+  feedProfiles FeedProfile[]
 
   @@index([ownerId])
 }
@@ -121,6 +122,7 @@ model Pond {
   settingsDrafts   PondSettingsDraft[]
   mortalityLogs    MortalityLog[]
   growthOverride   PondGrowthOverride?
+  feedingSchedules FeedingSchedule[]
 
   @@index([ownerId])
   @@index([farmId])
@@ -386,6 +388,27 @@ model Notification {
   @@index([pondId, supersededById])
 }
 
+model FeedProfile {
+	id              String    @id @default(cuid())
+	farmId          String
+	name            String
+	classification  String
+	pelletSizeMm    Float?
+	description     String?
+	archivedAt      DateTime?
+	createdAt       DateTime  @default(now())
+	updatedAt       DateTime  @updatedAt
+
+	farm             Farm              @relation(fields: [farmId], references: [id], onDelete: Cascade)
+	calibrations     CalibrationRun[]
+	feedingSchedules FeedingSchedule[]
+	feedEvents       FeedEvent[]
+	feedRequests     FeedRequest[]
+
+	@@unique([farmId, name])
+	@@index([farmId, archivedAt])
+}
+
 model EnergyDevice {
   id              String    @id @default(cuid())
   mac             String    @unique
@@ -426,6 +449,9 @@ model EnergyDevice {
   // only — never an authority for dosing, which stays on the dose path's own
   // verified inputs.
   diag Json?
+
+  feedingSchedules FeedingSchedule[]
+  configVersions   DeviceConfigVersion[]
 
   // Per-device calibration
   hopperEmptyCm             Float? // sensor distance when hopper is empty (~30cm for 10L bottle)
@@ -494,10 +520,32 @@ model FeedEvent {
   dataSource    String   @default("device") // "device" for real events; anything else marks rows written or adjusted by hand
   farmId        String? // immutable ownership stamp — no FK by design (survives farm lifecycle)
 
-  device EnergyDevice @relation(fields: [deviceId], references: [id])
+  // Configured-feeding provenance. Nullable so existing device rows and history
+  // keep working without a backfill. `feedProfileSnapshot` preserves the exact
+  // profile + calibration used at execution time even if the profile is edited.
+  feedProfileId        String?
+  feedingScheduleId    String?
+  calibrationRunId     String?
+  classification       String   @default("legacy") // legacy | scheduled | manual | adjusted | calibration
+  targetGrams          Float?
+  targetDurationMs     Int?
+  actualDurationMs     Int?
+  actualGrams          Float? // independently measured only; never inferred from motor time
+  initiatedById        String?
+  executionKey         String?
+  deviceResponse       String?
+  feedProfileSnapshot  Json?
+
+  device          EnergyDevice     @relation(fields: [deviceId], references: [id])
+  feedProfile     FeedProfile?     @relation(fields: [feedProfileId], references: [id], onDelete: SetNull)
+  feedingSchedule FeedingSchedule? @relation(fields: [feedingScheduleId], references: [id], onDelete: SetNull)
+  calibrationRun  CalibrationRun?  @relation(fields: [calibrationRunId], references: [id], onDelete: SetNull)
 
   @@unique([deviceId, eventId])
+  @@unique([deviceId, executionKey])
   @@index([deviceId, receivedAt])
+  @@index([deviceId, classification])
+  @@index([feedingScheduleId, receivedAt])
   @@index([eventType, receivedAt])
   @@index([farmId])
 }
@@ -511,6 +559,9 @@ model FeedRequest {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   farmId    String? // immutable ownership stamp — no FK by design (survives farm lifecycle)
+  feedProfileId String?
+  feedProfile FeedProfile? @relation(fields: [feedProfileId], references: [id], onDelete: SetNull)
+  calibrationRuns CalibrationRun[]
 
   device EnergyDevice @relation(fields: [deviceId], references: [id])
 
@@ -589,17 +640,82 @@ model ScheduleCommand {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   farmId          String? // immutable ownership stamp — no FK by design (survives farm lifecycle)
+  configVersionId String?
 
-  device EnergyDevice @relation(fields: [deviceId], references: [id])
-  pond   Pond         @relation(fields: [pondId], references: [id])
+  device        EnergyDevice         @relation(fields: [deviceId], references: [id])
+  pond          Pond                 @relation(fields: [pondId], references: [id])
+  configVersion DeviceConfigVersion? @relation(fields: [configVersionId], references: [id], onDelete: SetNull)
 
   @@index([deviceId, status])
   @@index([deviceId, appliedAt])
   @@index([farmId])
 }
 
+model FeedingSchedule {
+	id              String    @id @default(cuid())
+	deviceId        String
+	pondId          String
+	feedProfileId   String
+	calibrationRunId String?
+	farmId          String?
+	name            String
+	enabled         Boolean   @default(true)
+	allocationMode  String    @default("equal") // equal | custom
+	feedingRatePct  Float
+	daysOfWeek      Int       @default(127) // bitmask: Mon..Sun, 127 = every day
+	createdBy       String?
+	createdAt       DateTime  @default(now())
+	updatedAt       DateTime  @updatedAt
+
+	device          EnergyDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+	pond            Pond             @relation(fields: [pondId], references: [id], onDelete: Cascade)
+	feedProfile     FeedProfile      @relation(fields: [feedProfileId], references: [id])
+	calibrationRun  CalibrationRun?  @relation(fields: [calibrationRunId], references: [id], onDelete: SetNull)
+	allocations     FeedingAllocation[]
+	feedEvents      FeedEvent[]
+
+	@@index([deviceId, enabled])
+	@@index([pondId])
+	@@index([farmId])
+}
+
+model FeedingAllocation {
+	id         String   @id @default(cuid())
+	scheduleId String
+	timeLocal  String // HH:mm in the schedule's Asia/Manila timezone
+	grams      Float
+	sortOrder  Int      @default(0)
+	createdAt  DateTime @default(now())
+	updatedAt  DateTime @updatedAt
+
+	schedule FeedingSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+	@@unique([scheduleId, timeLocal, sortOrder])
+	@@index([scheduleId, sortOrder])
+}
+
+model DeviceConfigVersion {
+	id              String    @id @default(cuid())
+	deviceId        String
+	version         Int
+	payload         Json
+	checksum        String
+	status          String    @default("pending") // pending | sent | acked | failed
+	createdBy       String?
+	createdAt       DateTime  @default(now())
+	acknowledgedAt  DateTime?
+	deviceTime      String?
+	error           String?
+
+	device           EnergyDevice      @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+	scheduleCommands ScheduleCommand[]
+
+	@@unique([deviceId, version])
+	@@index([deviceId, status, createdAt])
+}
+
 // Immutable pond ownership history (EMS emu_installations analog).
-// Rows are written by DB triggers on Pond insert / farmId change — never by
+// Rows are written by DB triggers on Pond insert / farmId change - never by
 // app code. farmId is an immutable stamp with no FK (survives farm lifecycle).
 model PondOwnershipHistory {
   id             String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -1087,10 +1203,17 @@ model CalibrationRun {
   accepted             Boolean         @default(false)
   createdById          String?
   createdAt            DateTime        @default(now())
+  feedProfileId        String?
+  feedRequestId        String?
   device               EnergyDevice    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  feedProfile          FeedProfile?    @relation(fields: [feedProfileId], references: [id], onDelete: SetNull)
+  feedRequest          FeedRequest?    @relation(fields: [feedRequestId], references: [id], onDelete: SetNull)
+  feedingSchedules     FeedingSchedule[]
+  feedEvents           FeedEvent[]
 
   @@index([deviceId, createdAt])
   @@index([sessionId])
+  @@index([feedProfileId, accepted, createdAt])
 }
 
 /// Water temperature history for the dashboard trend (issue #188), one row per

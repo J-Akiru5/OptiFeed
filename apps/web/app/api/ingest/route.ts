@@ -6,6 +6,7 @@ import {
 } from "@/lib/constants";
 import { isDeviceApproved, verifyDeviceToken } from "@/lib/device-auth";
 import { sanitizeDiag } from "@/lib/device-diag";
+import { buildFeedEventMetadata } from "@/lib/feeding/feed-event-metadata";
 import { FIRMWARE_REPORTED_EVENT, getDeviceFirmwareVersion } from "@/lib/device-firmware";
 import {
 	DEVICE_HEALTH_EVENT,
@@ -140,12 +141,25 @@ const heartbeatSchema = baseSchema.extend({
 
 const feedDispensedSchema = baseSchema.extend({
 	grams: z.number().positive(),
-	source: z.enum(["scheduled", "dashboard", "button"]),
+	source: z.enum(["scheduled", "dashboard", "button", "calibration"]),
 	feed_request_id: z.string().min(1).nullable().optional(),
+	feed_profile_id: z.string().min(1).optional(),
+	feeding_schedule_id: z.string().min(1).optional(),
+	calibration_run_id: z.string().min(1).optional(),
+	execution_key: z.string().min(8).max(180).optional(),
+	target_duration_ms: z.number().int().nonnegative().optional(),
+	actual_duration_ms: z.number().int().nonnegative().optional(),
+	actual_grams: z.number().positive().optional(),
+	device_response: z.string().max(500).optional(),
+	initiated_by_id: z.string().min(1).optional(),
 });
 
 const scheduleAckedSchema = baseSchema.extend({
 	command_id: z.string().min(1),
+	accepted: z.boolean().optional(),
+	schema_version: z.number().int().positive().optional(),
+	config_rev: z.number().int().nonnegative().optional(),
+	config_checksum: z.string().max(128).optional(),
 });
 
 const feedRefusedSchema = baseSchema.extend({
@@ -890,9 +904,12 @@ export const POST = withApi(
 			}
 
 			const isManualSource = parsed.data.source === "dashboard" || parsed.data.source === "button";
-			const sourceLabel = { scheduled: "Scheduled", dashboard: "Dashboard", button: "Button" }[
-				parsed.data.source
-			];
+			const sourceLabel = {
+				scheduled: "Scheduled",
+				dashboard: "Dashboard",
+				button: "Button",
+				calibration: "Calibration",
+			}[parsed.data.source];
 
 			// Gap #2: a retry of the same feed (same requestId + source) must not
 			// double-count, even when the firmware regenerated its event_id.
@@ -903,6 +920,7 @@ export const POST = withApi(
 			if (parsed.data.feed_request_id) {
 				const existing = await prisma.feedEvent.findFirst({
 					where: {
+						deviceId: device.id,
 						feedRequestId: parsed.data.feed_request_id,
 						source: parsed.data.source,
 						eventType: "feed_dispensed",
@@ -929,6 +947,21 @@ export const POST = withApi(
 							grams: parsed.data.grams,
 							source: parsed.data.source,
 							feedRequestId: parsed.data.feed_request_id ?? null,
+							...(await buildFeedEventMetadata(prisma, {
+								deviceId: device.id,
+								source: parsed.data.source,
+								grams: parsed.data.grams,
+								feedRequestId: parsed.data.feed_request_id ?? null,
+								feedProfileId: parsed.data.feed_profile_id ?? null,
+								feedingScheduleId: parsed.data.feeding_schedule_id ?? null,
+								calibrationRunId: parsed.data.calibration_run_id ?? null,
+								executionKey: parsed.data.execution_key ?? null,
+								targetDurationMs: parsed.data.target_duration_ms ?? null,
+								actualDurationMs: parsed.data.actual_duration_ms ?? null,
+								actualGrams: parsed.data.actual_grams ?? null,
+								deviceResponse: parsed.data.device_response ?? null,
+								initiatedById: parsed.data.initiated_by_id ?? null,
+							})),
 						},
 					}),
 					prisma.deviceStateEvent.create({
@@ -1029,10 +1062,82 @@ export const POST = withApi(
 			try {
 				const scheduleCommand = await prisma.scheduleCommand.findFirst({
 					where: { id: parsed.data.command_id, deviceId: device.id },
+					include: { configVersion: true },
 				});
 
+				// A late/replayed ACK for a terminal command must not rewrite its
+				// status or make an old command look like the latest applied one.
+				if (
+					scheduleCommand &&
+					(scheduleCommand.status === "applied" || scheduleCommand.status === "failed")
+				) {
+					return new Response(null, { status: 204 });
+				}
+				const configVersion = scheduleCommand?.configVersion;
+				if (configVersion?.status === "failed") {
+					return new Response(null, { status: 204 });
+				}
+				let configPayloadVersion = 1;
+				let configPaused = false;
+				if (configVersion) {
+					const payload = configVersion.payload as { version?: number; paused?: boolean };
+					configPayloadVersion = payload.version ?? 1;
+					configPaused = payload.paused === true;
+					const payloadVersion = configPayloadVersion;
+					const isV2 = payloadVersion === 2;
+					const accepted = parsed.data.accepted ?? true;
+					const supportsSchema = !isV2 || parsed.data.schema_version === 2;
+					const revProvided = parsed.data.config_rev !== undefined;
+					const checksumProvided = parsed.data.config_checksum !== undefined;
+					const revMatches = isV2
+						? revProvided && parsed.data.config_rev === configVersion.version
+						: !revProvided || parsed.data.config_rev === configVersion.version;
+					const checksumMatches = isV2
+						? checksumProvided && parsed.data.config_checksum === configVersion.checksum
+						: !checksumProvided || parsed.data.config_checksum === configVersion.checksum;
+					if (!accepted || !supportsSchema || !revMatches || !checksumMatches) {
+						await prisma.deviceConfigVersion.update({
+							where: { id: configVersion.id },
+							data: {
+								status: "failed",
+								error: !accepted
+									? "Device rejected the configuration"
+									: "Unsupported configuration schema, revision or checksum",
+							},
+						});
+						if (scheduleCommand) {
+							await prisma.scheduleCommand.update({
+								where: { id: scheduleCommand.id },
+								data: { status: "failed" },
+							});
+						}
+						await prisma.deviceStateEvent.create({
+							data: {
+								deviceId: device.id,
+								eventType: "config_rejected",
+								source: "system",
+								metadata: {
+									commandId: scheduleCommand?.id,
+									version: configVersion.version,
+									accepted,
+									schemaVersion: parsed.data.schema_version ?? null,
+									payloadVersion,
+									revMatches,
+									checksumMatches,
+								},
+							},
+						});
+						return new Response(null, { status: 204 });
+					}
+					await prisma.deviceConfigVersion.update({
+						where: { id: configVersion.id },
+						data: { status: "acked", acknowledgedAt: now(), deviceTime: parsed.data.timestamp },
+					});
+				}
+
 				if (scheduleCommand && device.pondId) {
-					await prisma.$transaction([
+					const applyLegacyProjection = configPayloadVersion === 1 && !configPaused;
+					const operations: Prisma.PrismaPromise<unknown>[] = [
 						prisma.energyDevice.update({
 							where: { id: device.id },
 							data: { lastSeenAt: new Date() },
@@ -1084,16 +1189,24 @@ export const POST = withApi(
 								},
 							},
 						}),
-						prisma.pond.update({
-							where: { id: device.pondId },
-							data: {
-								feedingRatePct: scheduleCommand.feedingRatePct,
-								feedsPerDay: scheduleCommand.feedsPerDay,
-								scheduleStart: scheduleCommand.scheduleStart,
-								scheduleEnd: scheduleCommand.scheduleEnd,
-							},
-						}),
-					]);
+					];
+					if (applyLegacyProjection) {
+						// Only a legacy single equal schedule is a full projection of
+						// Pond fields. A v2/paused configuration is authoritative in its
+						// versioned payload and must never write a partial legacy view.
+						operations.push(
+							prisma.pond.update({
+								where: { id: device.pondId },
+								data: {
+									feedingRatePct: scheduleCommand.feedingRatePct,
+									feedsPerDay: scheduleCommand.feedsPerDay,
+									scheduleStart: scheduleCommand.scheduleStart,
+									scheduleEnd: scheduleCommand.scheduleEnd,
+								},
+							}),
+						);
+					}
+					await prisma.$transaction(operations);
 				}
 			} catch (error) {
 				if (isUniqueConstraintError(error)) {

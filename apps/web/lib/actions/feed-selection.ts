@@ -216,20 +216,13 @@ export interface FeedRequestStateResult extends ActionResult {
 	grams?: number;
 }
 
-const TERMINAL_STATES = new Set([
-	"completed",
-	"expired",
-	"refused",
-	"fulfilled_by_other_trigger",
-]);
+const TERMINAL_STATES = new Set(["completed", "expired", "refused", "fulfilled_by_other_trigger"]);
 
 /**
  * Poll one request's progress: queued → dispensing → finished/stopped/failed.
  * Scoped to the caller's farm, so a guessed id reads nothing.
  */
-export async function getFeedRequestState(
-	requestId: string,
-): Promise<FeedRequestStateResult> {
+export async function getFeedRequestState(requestId: string): Promise<FeedRequestStateResult> {
 	await requireWriteAccess();
 	await requirePermission("control_feeder");
 

@@ -66,7 +66,7 @@ export function computeDispenseAllGrams(input: DispenseAllInput): DispenseAllRes
 		input.hopperCapacityG > 0 &&
 		typeof input.hopperLevelPercent === "number" &&
 		Number.isFinite(input.hopperLevelPercent)
-			? input.hopperCapacityG * Math.min(100, Math.max(0, input.hopperLevelPercent)) / 100
+			? (input.hopperCapacityG * Math.min(100, Math.max(0, input.hopperLevelPercent))) / 100
 			: Number.POSITIVE_INFINITY;
 
 	const rateG =
@@ -85,7 +85,8 @@ export function computeDispenseAllGrams(input: DispenseAllInput): DispenseAllRes
 			return {
 				ok: false,
 				code: "no_allowance",
-				error: "Today's feeding allowance is already used up. Try again after midnight (Asia/Manila).",
+				error:
+					"Today's feeding allowance is already used up. Try again after midnight (Asia/Manila).",
 			};
 		}
 		return {

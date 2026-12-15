@@ -27,7 +27,15 @@ import { toast } from "sonner";
  * device index on the server.
  */
 
-type Phase = "idle" | "confirming" | "submitting" | "pending" | "dispatching" | "completed" | "stopped" | "error";
+type Phase =
+	| "idle"
+	| "confirming"
+	| "submitting"
+	| "pending"
+	| "dispatching"
+	| "completed"
+	| "stopped"
+	| "error";
 
 const POLL_INTERVAL_MS = 3_000;
 const POLL_LIMIT = 200; // ~10 minutes; beyond that the banner takes over.
@@ -60,9 +68,7 @@ export function DispenseAllButton({
 	const [isPolling, setIsPolling] = useState(false);
 	const pollCount = useRef(0);
 	const titleId = useId();
-	const panelRef = useModalDialog<HTMLDivElement>(phase === "confirming", () =>
-		setPhase("idle"),
-	);
+	const panelRef = useModalDialog<HTMLDivElement>(phase === "confirming", () => setPhase("idle"));
 
 	const hopperEmpty = isHopperEmpty(hopperLevelPercent);
 	const busy = phase === "submitting" || phase === "pending" || phase === "dispatching";
@@ -238,7 +244,10 @@ export function DispenseAllButton({
 				</p>
 			)}
 			{phase === "error" && message && (
-				<p role="alert" className="flex items-start gap-1.5 text-[11px] font-medium text-red-600 dark:text-red-400">
+				<p
+					role="alert"
+					className="flex items-start gap-1.5 text-[11px] font-medium text-red-600 dark:text-red-400"
+				>
 					<AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
 					{message}
 				</p>

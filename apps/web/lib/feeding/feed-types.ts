@@ -50,7 +50,9 @@ export function getStandardFeedType(key: StandardFeedTypeKey): StandardFeedType 
  * Returns null when the weight is missing or not usable, so callers can fall
  * back to the schedule instead of guessing.
  */
-export function recommendFeedType(avgWeightG: number | null | undefined): StandardFeedTypeKey | null {
+export function recommendFeedType(
+	avgWeightG: number | null | undefined,
+): StandardFeedTypeKey | null {
 	if (typeof avgWeightG !== "number" || !Number.isFinite(avgWeightG) || avgWeightG < 0) {
 		return null;
 	}

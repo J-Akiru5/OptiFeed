@@ -1,14 +1,11 @@
 "use client";
 
-import {
-	setFeedSelectionMode,
-	setManualFeedProfile,
-} from "@/lib/actions/feed-selection";
+import { setFeedSelectionMode, setManualFeedProfile } from "@/lib/actions/feed-selection";
 import type { ActiveFeedType, FeedSelectionMode } from "@/lib/feeding/feed-selection";
 import { cn } from "@/lib/utils";
 import { AlertTriangle, Bot, Loader2, Sparkles, User } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useId, useState, useTransition } from "react";
+import { useId, useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 
 /**
@@ -58,6 +55,12 @@ export function FeedSelectionCard({
 	const [localProfileId, setLocalProfileId] = useState<string | null>(feedProfileId);
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const statusId = useId();
+
+	// The server is the source of truth: when a revalidation brings a newer
+	// mode or pick (another tab, another device), follow it instead of keeping
+	// a stale local copy on screen.
+	useEffect(() => setLocalMode(mode), [mode]);
+	useEffect(() => setLocalProfileId(feedProfileId), [feedProfileId]);
 
 	function switchMode(next: FeedSelectionMode) {
 		if (!canWrite || isPending || next === localMode) return;
@@ -152,28 +155,35 @@ export function FeedSelectionCard({
 					{t("modeLabel")}
 				</legend>
 				<div className="grid grid-cols-2 gap-2">
-					{MODES.map((candidate) => (
-						<button
-							key={candidate}
-							type="button"
-							role="radio"
-							aria-checked={localMode === candidate}
-							onClick={() => switchMode(candidate)}
-							className={cn(
-								"flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A3D62]",
-								localMode === candidate
-									? "bg-[var(--ofd-base)] text-white shadow-sm"
-									: "border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800",
-							)}
-						>
-							{candidate === "automatic" ? (
-								<Bot className="h-3.5 w-3.5" aria-hidden="true" />
-							) : (
-								<User className="h-3.5 w-3.5" aria-hidden="true" />
-							)}
-							{candidate === "automatic" ? t("automatic") : t("manual")}
-						</button>
-					))}
+					{MODES.map((candidate) => {
+						const checked = localMode === candidate;
+						return (
+							<label
+								key={candidate}
+								className={cn(
+									"flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors focus-within:ring-2 focus-within:ring-[#0A3D62]",
+									checked
+										? "bg-[var(--ofd-base)] text-white shadow-sm"
+										: "border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800",
+								)}
+							>
+								<input
+									type="radio"
+									name={`feed-mode-${statusId}`}
+									value={candidate}
+									checked={checked}
+									onChange={() => switchMode(candidate)}
+									className="sr-only"
+								/>
+								{candidate === "automatic" ? (
+									<Bot className="h-3.5 w-3.5" aria-hidden="true" />
+								) : (
+									<User className="h-3.5 w-3.5" aria-hidden="true" />
+								)}
+								{candidate === "automatic" ? t("automatic") : t("manual")}
+							</label>
+						);
+					})}
 				</div>
 				<p className="mt-1.5 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
 					{localMode === "automatic" ? t("automaticDesc") : t("manualDesc")}

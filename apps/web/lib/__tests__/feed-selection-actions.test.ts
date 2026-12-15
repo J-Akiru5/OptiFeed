@@ -201,6 +201,14 @@ describe("setManualFeedProfile", () => {
 	it("switches to manual mode with the chosen profile", async () => {
 		const result = await setManualFeedProfile("dev-1", "profile-1");
 		expect(result).toEqual({ success: true });
+		expect(db.feedProfile.findFirst).toHaveBeenCalledWith({
+			where: {
+				id: "profile-1",
+				archivedAt: null,
+				farm: { ownerId: "farm-1" },
+			},
+			select: { id: true },
+		});
 		expect(db.deviceStateEvent.create).toHaveBeenCalledWith({
 			data: expect.objectContaining({
 				eventType: "feed_mode_changed",

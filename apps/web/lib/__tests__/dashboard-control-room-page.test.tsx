@@ -102,7 +102,8 @@ vi.mock("@/lib/pond-selection", () => ({
 	getActivePond: vi.fn(async () => ({
 		id: "pond-1",
 		name: "Demo Pond",
-		ownerId: "farm-1",
+		ownerId: "farmer-slug",
+		farmId: "farm-row-1",
 		population: 1200,
 		feedsPerDay: 3,
 		feedingRatePct: 3,
@@ -258,9 +259,56 @@ describe("dashboard control room page", () => {
 		expect(html).toContain('data-help="dashboard-water-temp"');
 		expect(html).toContain('data-help="ai-advisor"');
 
+		// The feed-type selector is on the farmer dashboard, directly below
+		// Feed Now (same control as the schedule page).
+		expect(html).toContain('data-help="feed-selection"');
+		expect(html).toContain("Feed selection");
+		expect(html.indexOf('data-help="feed-selection"')).toBeGreaterThan(
+			html.indexOf('data-help="feed-now"'),
+		);
+		expect(html.indexOf('data-help="feed-selection"')).toBeLessThan(
+			html.indexOf('data-help="dashboard-hopper"'),
+		);
+
 		// Two "Feed now" surfaces are not duplicated: the header renders one,
 		// the rail's block is the same component.
 		expect(html.match(/data-help="feed-now"/g)).toHaveLength(1);
+	});
+
+	it("renders the manual feed-type selector on the dashboard with the farm's active types", async () => {
+		vi.mocked(prisma.feedProfile.findMany).mockResolvedValueOnce([
+			{
+				id: "profile-grower",
+				name: "Grower",
+				classification: "grower",
+				minAvgWeightG: 100,
+				maxAvgWeightG: 500,
+			},
+			{
+				id: "profile-finisher",
+				name: "Finisher",
+				classification: "finisher",
+				minAvgWeightG: 500,
+				maxAvgWeightG: null,
+			},
+		] as never);
+		vi.mocked(prisma.deviceStateEvent.findFirst).mockResolvedValueOnce({
+			metadata: { mode: "manual", feedProfileId: "profile-grower" },
+		} as never);
+
+		const html = renderToStaticMarkup(
+			await DashboardHomePage({ searchParams: Promise.resolve({}) }),
+		);
+
+		expect(prisma.feedProfile.findMany).toHaveBeenCalledWith(
+			expect.objectContaining({ where: { farmId: "farm-row-1", archivedAt: null } }),
+		);
+		expect(html).toContain('data-help="feed-selection"');
+		expect(html).toContain("Your manual selection");
+		expect(html).toContain("<select");
+		expect(html).toContain("Grower");
+		expect(html).toContain('value="profile-grower"');
+		expect(html).toContain("Finisher");
 	});
 
 	it("keeps the Time Calibration controls inside the rail without sideways overflow", async () => {

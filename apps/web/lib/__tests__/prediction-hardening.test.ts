@@ -71,8 +71,10 @@ describe("normalisePredictionInputs", () => {
 				population: 9_999_999,
 				avgWeightKg: 500,
 				latestFcr: 99,
-				currentGrams: 9_999,
+				currentGrams: 99_999,
 				hopperCapacityG: -10,
+				// #1049: 0 is the unlimited sentinel and must survive normalisation.
+				dailyCapG: 0,
 			}),
 		);
 		expect(result.feedingRatePct).toBe(10);
@@ -80,8 +82,9 @@ describe("normalisePredictionInputs", () => {
 		expect(result.population).toBe(1_000_000);
 		expect(result.avgWeightKg).toBe(50);
 		expect(result.latestFcr).toBe(10);
-		expect(result.currentGrams).toBe(5_000);
+		expect(result.currentGrams).toBe(50_000);
 		expect(result.hopperCapacityG).toBeNull();
+		expect(result.dailyCapG).toBe(0);
 	});
 
 	it("rejects an invalid sample date", () => {

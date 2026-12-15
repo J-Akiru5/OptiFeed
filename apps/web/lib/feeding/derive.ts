@@ -1,7 +1,8 @@
 import { deriveLiveCount, getLiveCountForPond } from "@/lib/growth/live-count";
-import { resolveDailyCapG } from "@/lib/limits-core";
 import prisma from "@/lib/prisma";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { detectDoseViolation, maxDosePerMealG } from "@/lib/settings/pond-conflicts";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
 
@@ -83,19 +84,29 @@ export async function resolveDeviceDose(
 
 	const device = await prisma.energyDevice.findFirst({
 		where: { pondId },
-		select: { id: true, gramsPerSecond: true, dailyCapG: true, hopperCapacityG: true },
+		select: {
+			id: true,
+			gramsPerSecond: true,
+			dailyCapG: true,
+			hopperCapacityG: true,
+			maxDispensesPerHour: true,
+			minDispenseGapS: true,
+			maxDispenseMs: true,
+			motorMinPulseMs: true,
+		},
 	});
 	if (!device) return { status: "no_device", ...EMPTY };
 
-	const limits = await getFeedingLimits();
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor: limits.dailyCapFactor,
+	const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: limits,
+		gates: firmwareGates,
 	});
+	const dailyCapG = resolved.dailyCapG;
 	const maxDoseG = maxDosePerMealG({
 		gramsPerSecond: device.gramsPerSecond,
-		maxDispenseMs: limits.maxDispenseMs,
+		maxDispenseMs: resolved.maxDispenseMs,
 	});
 
 	const latestBiomass = await prisma.biomassLog.findFirst({
@@ -149,7 +160,7 @@ export async function resolveDeviceDose(
 		feedsPerDay,
 		constraints: {
 			gramsPerSecond: device.gramsPerSecond,
-			maxDispenseMs: limits.maxDispenseMs,
+			maxDispenseMs: resolved.maxDispenseMs,
 			effectiveDailyCapG: dailyCapG,
 		},
 	});

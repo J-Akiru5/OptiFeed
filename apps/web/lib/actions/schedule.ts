@@ -9,10 +9,12 @@ import { syncDeviceGramsForPond } from "@/lib/feed-grams";
 import { setSchedulePause } from "@/lib/feed/commands";
 import { resolveDeviceDose } from "@/lib/feeding/derive";
 import { MAX_CSV_IMPORT_BYTES } from "@/lib/jobs/import-data";
-import { formatZodError, resolveDailyCapG, scheduleInputSchema } from "@/lib/limits";
+import { formatZodError, scheduleInputSchema } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { resolveCurrentSchedule } from "@/lib/schedule/resolve-current";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { detectDoseViolation } from "@/lib/settings/pond-conflicts";
 import { prepareImport } from "@/lib/xlsx/prepare";
 import { revalidatePath } from "next/cache";
@@ -109,12 +111,14 @@ export async function updateScheduleCommand(
 			};
 		}
 
-		const limits = await getFeedingLimits();
-		const dailyCapG = resolveDailyCapG({
-			configuredCapG: device.dailyCapG,
-			hopperCapacityG: device.hopperCapacityG,
-			dailyCapFactor: limits.dailyCapFactor,
+		const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
+		const resolved = resolveDispensingLimits({
+			device,
+			feedingCaps: limits,
+			gates: firmwareGates,
 		});
+		const dailyCapG = resolved.dailyCapG;
+		const maxDispenseMs = resolved.maxDispenseMs;
 
 		// The dose the feeder will run after this change (#430): the derived one
 		// when the pond has a sample, otherwise the dose it runs today. Checking
@@ -133,14 +137,14 @@ export async function updateScheduleCommand(
 			feedsPerDay: input.feedsPerDay,
 			constraints: {
 				gramsPerSecond: device.gramsPerSecond,
-				maxDispenseMs: limits.maxDispenseMs,
+				maxDispenseMs,
 				effectiveDailyCapG: dailyCapG,
 			},
 		});
 		if (violation === "relay-time") {
 			return {
 				success: false,
-				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${limits.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
+				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
 			};
 		}
 		if (violation === "daily-ceiling") {

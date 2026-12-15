@@ -10,6 +10,9 @@ import {
 } from "@/lib/prediction";
 import prisma from "@/lib/prisma";
 import { resolveCurrentSchedule } from "@/lib/schedule/resolve-current";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
+import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { revalidatePath } from "next/cache";
 
 export interface ApplyPredictionContext {
@@ -53,9 +56,10 @@ function sanitiseContext(context?: ApplyPredictionContext) {
  * Safety layers (defence in depth — the client is never trusted):
  *  1. ADMIN/OPERATOR write access.
  *  2. The device must belong to the currently selected pond and the caller.
- *  3. feedGramsSchema range (1 g to the 5,000 g sanity bound).
+ *  3. feedGramsSchema range (1 g to the 50,000 g sanity bound).
  *  4. The daily ceiling is the only gram cap: per-meal grams cannot exceed
- *     dailyCap ÷ feedsPerDay.
+ *     dailyCap ÷ feedsPerDay (0 = unlimited), and the resolved per-device
+ *     maxDispenseMs relay window still applies at the motor rate.
  *  5. ±50% deviation veto against the value on the device.
  *  6. Compare-and-swap update so a concurrent schedule change cannot be
  *     overwritten by a stale prediction.
@@ -84,8 +88,13 @@ export async function applyPredictedGrams(
 				id: true,
 				pondId: true,
 				gramsPerFeeding: true,
+				gramsPerSecond: true,
 				hopperCapacityG: true,
 				dailyCapG: true,
+				maxDispensesPerHour: true,
+				minDispenseGapS: true,
+				maxDispenseMs: true,
+				motorMinPulseMs: true,
 			},
 		});
 
@@ -103,11 +112,37 @@ export async function applyPredictedGrams(
 
 		const currentConfig = await resolveCurrentSchedule(device.pondId, device.id);
 		const feedsPerDay = currentConfig?.feedsPerDay ?? 0;
-		const upperBound = predictionUpperBound(feedsPerDay, device.hopperCapacityG, device.dailyCapG);
+		const [feedingLimits, firmwareGates] = await Promise.all([
+			getFeedingLimits(),
+			getFirmwareGates(),
+		]);
+		const resolved = resolveDispensingLimits({
+			device,
+			feedingCaps: feedingLimits,
+			gates: firmwareGates,
+		});
+		const upperBound = predictionUpperBound(
+			feedsPerDay,
+			device.hopperCapacityG,
+			device.dailyCapG,
+			feedingLimits.dailyCapFactor,
+		);
 		if (safeGrams > upperBound + 0.05) {
 			return {
 				success: false,
-				error: `That amount exceeds today's daily ceiling divided over ${feedsPerDay || "the"} meals (${upperBound.toFixed(1)} g per meal).`,
+				error:
+					resolved.dailyCapG === 0
+						? `That amount exceeds the ${MAX_ACCEPTED_FEED_GRAMS} g per-meal sanity bound.`
+						: `That amount exceeds today's daily ceiling divided over ${feedsPerDay || "the"} meals (${upperBound.toFixed(1)} g per meal).`,
+			};
+		}
+		if (
+			device.gramsPerSecond > 0 &&
+			safeGrams / device.gramsPerSecond > resolved.maxDispenseMs / 1000
+		) {
+			return {
+				success: false,
+				error: `That amount would need more than ${resolved.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Enter a smaller amount or use a faster feeder.`,
 			};
 		}
 

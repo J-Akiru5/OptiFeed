@@ -11,6 +11,8 @@ import {
 	loadFeedSelection,
 } from "@/lib/feeding/feed-selection";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
@@ -49,6 +51,10 @@ async function findOwnedDevice(deviceId: string, ownerId: string) {
 			hopperCapacityG: true,
 			gramsPerSecond: true,
 			feedLevelPercent: true,
+			maxDispensesPerHour: true,
+			minDispenseGapS: true,
+			maxDispenseMs: true,
+			motorMinPulseMs: true,
 		},
 	});
 }
@@ -148,17 +154,23 @@ export async function dispenseAllFeed(deviceId: string): Promise<DispenseAllResu
 	const device = await findOwnedDevice(deviceId, ownerId);
 	if (!device) return invalid("Device not found or access denied");
 
-	const [feedNowLimit, limits] = await Promise.all([
+	const [feedNowLimit, limits, firmwareGates] = await Promise.all([
 		getFeedNowLimitForDevice(device),
 		getFeedingLimits(),
+		getFirmwareGates(),
 	]);
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: limits,
+		gates: firmwareGates,
+	});
 
 	const computed = computeDispenseAllGrams({
 		remainingAllowanceG: feedNowLimit.effectiveG,
 		hopperLevelPercent: device.feedLevelPercent,
 		hopperCapacityG: device.hopperCapacityG,
 		gramsPerSecond: device.gramsPerSecond,
-		maxDispenseMs: limits.maxDispenseMs,
+		maxDispenseMs: resolved.maxDispenseMs,
 	});
 	if (!computed.ok) return invalid(computed.error);
 
@@ -265,16 +277,22 @@ export async function getDispenseAllPreview(
 	const device = await findOwnedDevice(deviceId, ownerId);
 	if (!device) return invalid("Device not found or access denied");
 
-	const [feedNowLimit, limits] = await Promise.all([
+	const [feedNowLimit, limits, firmwareGates] = await Promise.all([
 		getFeedNowLimitForDevice(device),
 		getFeedingLimits(),
+		getFirmwareGates(),
 	]);
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: limits,
+		gates: firmwareGates,
+	});
 	const computed = computeDispenseAllGrams({
 		remainingAllowanceG: feedNowLimit.effectiveG,
 		hopperLevelPercent: device.feedLevelPercent,
 		hopperCapacityG: device.hopperCapacityG,
 		gramsPerSecond: device.gramsPerSecond,
-		maxDispenseMs: limits.maxDispenseMs,
+		maxDispenseMs: resolved.maxDispenseMs,
 	});
 
 	return {

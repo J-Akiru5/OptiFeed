@@ -55,6 +55,7 @@ const baseProps = {
 };
 
 const limit = {
+	unlimited: false,
 	effectiveG: 1300.5,
 	dailyCapG: 2000,
 	usedTodayG: 699.5,
@@ -117,5 +118,36 @@ describe("EnergyControllerCard Feed Now input", () => {
 		});
 
 		expect(screen.getByRole("button", { name: /Feed Now/ })).toBeDisabled();
+	});
+
+	it("uses the request sanity bound when the daily limit is explicitly unlimited", async () => {
+		actionMocks.requestFeed.mockResolvedValue({ success: true });
+
+		render(
+			<EnergyControllerCard
+				{...baseProps}
+				feedNowLimit={{
+					...limit,
+					unlimited: true,
+					effectiveG: 50_000,
+					dailyCapG: 0,
+					remainingDailyG: 50_000,
+				}}
+			/>,
+		);
+
+		const input = screen.getByLabelText("Feed Amount (grams)");
+		expect(input).toHaveAttribute("max", "50000");
+		expect(screen.getByTestId("feed-now-limit-hint")).toHaveTextContent(
+			"Enter the dose to dispense - no daily ceiling is configured.",
+		);
+
+		fireEvent.change(input, { target: { value: "12000" } });
+		fireEvent.click(screen.getByRole("button", { name: /Feed Now/ }));
+		fireEvent.click(screen.getByRole("button", { name: "Send 12000g" }));
+
+		await waitFor(() => {
+			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 12000);
+		});
 	});
 });

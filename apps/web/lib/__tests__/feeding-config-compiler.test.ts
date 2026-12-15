@@ -263,6 +263,34 @@ describe("device payload compilation", () => {
 		).toThrow("positive dispensing rate");
 	});
 
+	it("removes the old 5,000 g portal wall and treats dailyCapG 0 as unlimited (#1049)", () => {
+		const payload = compileDevicePayload(
+			{
+				schedules: [{ input: equalInput, dailyFeedG: 6000, rateGPerSecond: 4 }],
+				dailyCapG: 0,
+				maxDispenseMs: 3_600_000,
+			},
+			4,
+		);
+		expect(payload.schedules[0]?.dailyFeedG).toBe(6000);
+		expect(payload.schedules[0]?.allocations.map((allocation) => allocation.grams)).toEqual([
+			3000, 3000,
+		]);
+	});
+
+	it("still enforces a positive finite daily ceiling", () => {
+		expect(() =>
+			compileDevicePayload(
+				{
+					schedules: [{ input: equalInput, dailyFeedG: 6000, rateGPerSecond: 4 }],
+					dailyCapG: 5000,
+					maxDispenseMs: 3_600_000,
+				},
+				5,
+			),
+		).toThrow("6000 g/day");
+	});
+
 	it("produces a deterministic checksum and execution key", () => {
 		const payload = compileDevicePayload(
 			{

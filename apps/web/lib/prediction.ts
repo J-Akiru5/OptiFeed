@@ -223,7 +223,9 @@ export function normalisePredictionInputs(inputs: PredictionInputs): PredictionI
 		latestFcr,
 		currentGrams,
 		hopperCapacityG,
-		dailyCapG: isFiniteNumber(inputs.dailyCapG) && inputs.dailyCapG > 0 ? inputs.dailyCapG : null,
+		// #1049: 0 is the unlimited sentinel and must stay distinct from
+		// null/undefined (which means "use the 2,000 g default").
+		dailyCapG: isFiniteNumber(inputs.dailyCapG) && inputs.dailyCapG >= 0 ? inputs.dailyCapG : null,
 		dailyCapFactor: isFiniteNumber(inputs.dailyCapFactor) ? inputs.dailyCapFactor : 1,
 		lastSampleAt,
 		isFallow: Boolean(inputs.isFallow),
@@ -233,10 +235,10 @@ export function normalisePredictionInputs(inputs: PredictionInputs): PredictionI
 
 /**
  * Upper bound for per-meal grams: the daily ceiling spread across feedsPerDay.
- * The only gram cap is the daily ceiling; 5,000 g is a schema sanity bound, not
- * a per-dose cap. The ceiling is the pond's configured value (default 2,000 g),
- * optionally tightened by the platform factor, and never above the 5,000 g
- * daily guard.
+ * The only gram cap is the daily ceiling; 50,000 g is the schema sanity bound,
+ * not a per-dose cap. The ceiling is the pond's configured value (default
+ * 2,000 g), optionally tightened by the platform factor; a configured 0 is the
+ * unlimited sentinel and falls back to the sanity bound, never to 0 g allowed.
  */
 export function predictionUpperBound(
 	feedsPerDay: number,
@@ -248,14 +250,16 @@ export function predictionUpperBound(
 		isFiniteNumber(feedsPerDay) && feedsPerDay > 0
 			? clamp(feedsPerDay, FEEDS_PER_DAY_MIN, FEEDS_PER_DAY_MAX)
 			: 0;
-	const dailyCapPerMeal =
-		safeFeeds > 0
-			? resolveDailyCapG({
+	const dailyCap =
+		dailyCapG === 0
+			? 0
+			: resolveDailyCapG({
 					configuredCapG: dailyCapG,
 					hopperCapacityG,
 					dailyCapFactor,
-				}) / safeFeeds
-			: MAX_ACCEPTED_FEED_GRAMS;
+				});
+	const dailyCapPerMeal =
+		safeFeeds > 0 && dailyCap > 0 ? dailyCap / safeFeeds : MAX_ACCEPTED_FEED_GRAMS;
 	return Math.min(MAX_ACCEPTED_FEED_GRAMS, Math.max(1, dailyCapPerMeal));
 }
 
@@ -295,8 +299,9 @@ function safetyEnvelope(
 
 /**
  * Clamps a candidate per-meal grams value into the safe envelope:
- * [1, min(5,000, dailyCap/feedsPerDay)] ∩ [current × (1±50%)] when current is
- * valid. The only gram cap is the daily ceiling; 5,000 g is a sanity bound.
+ * [1, min(50,000, dailyCap/feedsPerDay)] ∩ [current × (1±50%)] when current is
+ * valid. The only gram cap is the daily ceiling (0 = unlimited); 50,000 g is
+ * the request sanity bound.
  * Returns the clamped value plus whether/how it was clamped.
  */
 export function clampPredictionGrams(

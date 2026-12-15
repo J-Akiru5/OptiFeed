@@ -32,6 +32,7 @@ import { FeedNowButton } from "@/components/FeedNowButton";
 import { toast } from "sonner";
 
 const limit: FeedNowLimit = {
+	unlimited: false,
 	effectiveG: 2000,
 	dailyCapG: 2000,
 	usedTodayG: 0,
@@ -110,6 +111,35 @@ describe("FeedNowButton", () => {
 
 		await waitFor(() => {
 			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 1500);
+		});
+	});
+
+	it("does not clamp a dose when the daily limit is explicitly unlimited", async () => {
+		actionMocks.requestFeed.mockResolvedValue({ success: true });
+
+		render(
+			<FeedNowButton
+				deviceId="device-1"
+				nextFeedingVolume="12000g"
+				label="Feed Now"
+				feedNowLimit={{
+					...limit,
+					unlimited: true,
+					effectiveG: 50_000,
+					dailyCapG: 0,
+					remainingDailyG: 50_000,
+				}}
+			/>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Feed Now" }));
+		expect(screen.getByTestId("feed-now-limit-hint")).toHaveTextContent(
+			"Feed Now has no daily gram ceiling (unlimited).",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Yes, Dispense Now" }));
+
+		await waitFor(() => {
+			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 12000);
 		});
 	});
 });

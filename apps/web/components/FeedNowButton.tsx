@@ -69,16 +69,21 @@ export function FeedNowButton({
 	const feedGrams = Number.parseFloat(nextFeedingVolume.replace("g", ""));
 	// Issue #387 / #398: the button sends the scheduled dose only up to what is
 	// left of today's daily ceiling. The daily ceiling is the only gram cap, and
-	// the dialog states exactly what will be sent.
+	// the dialog states exactly what will be sent. #1049: an explicit unlimited
+	// daily setting (0) removes the ceiling, so the scheduled dose is sent as-is.
+	const dailyUnlimited = feedNowLimit?.unlimited === true;
 	const dispenseGrams =
-		feedNowLimit && !Number.isNaN(feedGrams)
+		feedNowLimit && !dailyUnlimited && !Number.isNaN(feedGrams)
 			? Math.min(feedGrams, feedNowLimit.effectiveG)
 			: feedGrams;
 	const displayVolume = Number.isNaN(dispenseGrams)
 		? nextFeedingVolume
 		: `${formatFeedGrams(dispenseGrams)}g`;
 	const limited =
-		feedNowLimit !== null && !Number.isNaN(feedGrams) && feedGrams > feedNowLimit.effectiveG + 1e-9;
+		feedNowLimit !== null &&
+		!dailyUnlimited &&
+		!Number.isNaN(feedGrams) &&
+		feedGrams > feedNowLimit.effectiveG + 1e-9;
 	const dispenseSeconds =
 		gramsPerSecond && gramsPerSecond > 0 && dispenseGrams > 0
 			? String(Number((dispenseGrams / gramsPerSecond).toFixed(1)))
@@ -224,10 +229,12 @@ export function FeedNowButton({
 								data-testid="feed-now-limit-hint"
 								className="text-xs leading-relaxed text-[#3D5568] dark:text-gray-300"
 							>
-								{t("limitHint", {
-									limit: formatFeedGrams(feedNowLimit.effectiveG),
-									reason: t("limitReasonDaily"),
-								})}{" "}
+								{dailyUnlimited
+									? t("limitHintUnlimited")
+									: t("limitHint", {
+											limit: formatFeedGrams(feedNowLimit.effectiveG),
+											reason: t("limitReasonDaily"),
+										})}{" "}
 								{limited && t("limitClamped", { grams: displayVolume })}{" "}
 								<Link
 									href="/dashboard/settings/pond"

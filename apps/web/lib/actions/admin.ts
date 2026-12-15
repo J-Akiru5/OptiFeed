@@ -1621,6 +1621,11 @@ export async function getPendingDevices(): Promise<AdminDeviceRow[]> {
  * Admin-side daily ceiling change. Scoped to the caller's org, audited the same
  * way as the farmer action so both surfaces produce one event type.
  *
+ * #1049: uses the same `dailyCapSchema` as the farmer action, so 0 is accepted
+ * as the unlimited sentinel and audited as `dailyCapG: 0` (null/default is not
+ * a form value here), while finite values are limited to the configurable
+ * envelope (1..50,000 g).
+ *
  * The tenant-admin guard runs in throw mode so a refusal reaches the UI as its
  * own reason (role, session, suspended org) instead of the generic failure
  * sentence that the catch-all used to produce for every outcome (#336).

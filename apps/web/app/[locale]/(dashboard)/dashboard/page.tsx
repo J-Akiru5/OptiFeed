@@ -2,6 +2,7 @@ import { EnergyControllerCard } from "@/components/EnergyControllerCard";
 import { FeedLevelCard } from "@/components/FeedLevelCard";
 import { FeedNowButton } from "@/components/FeedNowButton";
 import { FeedingPredictionCard } from "@/components/FeedingPredictionCard";
+import { FeedSelectionCard } from "@/components/feeding/feed-selection-card";
 import { TimeCalibrationForm } from "@/components/TimeCalibrationForm";
 import { WaterTempCard } from "@/components/WaterTempCard";
 import { PakoyLowHopper } from "@/components/assistant/pakoy-low-hopper";
@@ -152,70 +153,91 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		id: pond.energyDevices[0].id,
 		name: pond.energyDevices[0].label,
 	};
+	const farmId = pond.farmId;
 
 	// One parallel wave for independent reads. Every device on the pond is read
 	// so the pond overview can pin each feeder; the first one stays the primary
 	// device for the schedule, controller and predictions.
-	const [energyDevices, recentBiomassLogs, fcrReports, activeCycle, orgSettings, statusPolicy] =
-		await Promise.all([
-			prisma.energyDevice.findMany({
-				where: { pondId: pond.id },
-				orderBy: { createdAt: "asc" },
-				select: {
-					id: true,
-					mac: true,
-					label: true,
-					rtcOk: true,
-					feederActive: true,
-					isPaused: true,
-					gramsPerFeeding: true,
-					gramsPerSecond: true,
-					lastSeenAt: true,
-					feedLevelPercent: true,
-					feedLevelUpdatedAt: true,
-					hopperCapacityG: true,
-					lastCalibratedAt: true,
-					recalibrationIntervalDays: true,
-					tempOffsetC: true,
-					minFeedTempC: true,
-					waterTempC: true,
-					waterTempOk: true,
-					waterTempUpdatedAt: true,
-					wifiRssiDbm: true,
-					wifiRssiUpdatedAt: true,
-				},
-			}),
-			prisma.biomassLog.findMany({
-				where: { pondId: pond.id },
-				orderBy: { recordedAt: "desc" },
-				take: 5,
-				include: { fishSamples: { select: { id: true } } },
-			}),
-			// Newest first: the rail tile shows the latest report, and the
-			// provenance assessment expects that order (#875).
-			prisma.fcrReport.findMany({
-				where: { pondId: pond.id },
-				orderBy: { periodEnd: "desc" },
-				take: 5,
-			}),
-			prisma.cropCycle.findFirst({
-				where: { pondId: pond.id, status: "ACTIVE" },
-				select: {
-					id: true,
-					label: true,
-					stockingDate: true,
-					stockingCount: true,
-					growOutDays: true,
-					targetHarvestDate: true,
-					targetHarvestWeightG: true,
-					expectedSurvivalPct: true,
-				},
-			}),
-			// The low-hopper threshold is an org setting (#190); the dashboard alert
-			// must honour it instead of the hard-coded default.
-			getOrgSettingsForFarm(pond.ownerId),
-			getDeviceStatusPolicy(),
-		]);
+	const [
+		energyDevices,
+		recentBiomassLogs,
+		fcrReports,
+		activeCycle,
+		orgSettings,
+		statusPolicy,
+		feedProfiles,
+	] = await Promise.all([
+		prisma.energyDevice.findMany({
+			where: { pondId: pond.id },
+			orderBy: { createdAt: "asc" },
+			select: {
+				id: true,
+				mac: true,
+				label: true,
+				rtcOk: true,
+				feederActive: true,
+				isPaused: true,
+				gramsPerFeeding: true,
+				gramsPerSecond: true,
+				lastSeenAt: true,
+				feedLevelPercent: true,
+				feedLevelUpdatedAt: true,
+				hopperCapacityG: true,
+				lastCalibratedAt: true,
+				recalibrationIntervalDays: true,
+				tempOffsetC: true,
+				minFeedTempC: true,
+				waterTempC: true,
+				waterTempOk: true,
+				waterTempUpdatedAt: true,
+				wifiRssiDbm: true,
+				wifiRssiUpdatedAt: true,
+			},
+		}),
+		prisma.biomassLog.findMany({
+			where: { pondId: pond.id },
+			orderBy: { recordedAt: "desc" },
+			take: 5,
+			include: { fishSamples: { select: { id: true } } },
+		}),
+		// Newest first: the rail tile shows the latest report, and the
+		// provenance assessment expects that order (#875).
+		prisma.fcrReport.findMany({
+			where: { pondId: pond.id },
+			orderBy: { periodEnd: "desc" },
+			take: 5,
+		}),
+		prisma.cropCycle.findFirst({
+			where: { pondId: pond.id, status: "ACTIVE" },
+			select: {
+				id: true,
+				label: true,
+				stockingDate: true,
+				stockingCount: true,
+				growOutDays: true,
+				targetHarvestDate: true,
+				targetHarvestWeightG: true,
+				expectedSurvivalPct: true,
+			},
+		}),
+		// The low-hopper threshold is an org setting (#190); the dashboard alert
+		// must honour it instead of the hard-coded default.
+		getOrgSettingsForFarm(pond.ownerId),
+		getDeviceStatusPolicy(),
+		// #1046: active feed types for the farmer's manual picker and the
+		// automatic growth recommendation on the dashboard.
+		prisma.feedProfile.findMany({
+			where: { farmId, archivedAt: null },
+			orderBy: [{ name: "asc" }, { id: "asc" }],
+			select: {
+				id: true,
+				name: true,
+				classification: true,
+				minAvgWeightG: true,
+				maxAvgWeightG: true,
+			},
+		}),
+	]);
 
 	const energyDevice = energyDevices[0] ?? null;
 	const deviceIds = energyDevices.map((row) => row.id);
@@ -293,12 +315,14 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 				})
 			: Promise.resolve(0),
 		// #1046: the active feed type (automatic recommendation or manual
-		// pick), so the Feed Now and Dispense All confirmations name it.
+		// pick), so the dashboard selector and the Feed Now and Dispense All
+		// confirmations name it.
 		energyDevice
 			? loadActiveFeedType({
 					deviceId: energyDevice.id,
 					pondId: pond.id,
-					farmId: pond.ownerId,
+					farmId,
+					profiles: feedProfiles,
 				})
 			: Promise.resolve(null),
 	]);
@@ -900,6 +924,24 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							data-onboard="feed-now"
 						/>
 					</div>
+
+					{energyDevice && feedSelection && (
+						<div className={cn(CONTROL_ROOM_ORDER.feedSelection, CONTROL_ROOM_MOBILE_BAND)}>
+							{/* #1046: the same automatic/manual selector as the schedule page,
+							    so the farmer can pick the feed type from the dashboard before
+							    using Feed Now. */}
+							<FeedSelectionCard
+								deviceId={energyDevice.id}
+								canWrite={can.canManageSchedule}
+								mode={feedSelection.selection.mode}
+								feedProfileId={feedSelection.selection.feedProfileId}
+								profiles={feedProfiles}
+								active={feedSelection.active}
+								recommendedLabel={feedSelection.recommendedLabel}
+								className="max-xl:rounded-none max-xl:border-0 max-xl:bg-transparent max-xl:p-0 max-xl:shadow-none dark:max-xl:bg-transparent"
+							/>
+						</div>
+					)}
 
 					{energyDevice && (
 						<div className={cn(CONTROL_ROOM_ORDER.device, CONTROL_ROOM_MOBILE_BAND)}>

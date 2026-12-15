@@ -111,7 +111,9 @@ export async function setManualFeedProfile(
 	const [device, profile] = await Promise.all([
 		findOwnedDevice(deviceId, ownerId),
 		prisma.feedProfile.findFirst({
-			where: { id: feedProfileId, farmId: ownerId, archivedAt: null },
+			// FeedProfile.farmId is Farm.id, not the owner login slug returned by
+			// getCurrentPondOwnerId(); scope through the farm's owner relation.
+			where: { id: feedProfileId, archivedAt: null, farm: { ownerId } },
 			select: { id: true },
 		}),
 	]);

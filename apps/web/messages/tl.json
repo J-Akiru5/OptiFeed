@@ -3074,6 +3074,61 @@
 				"hint": "Naaapektuhan ng pagkakasunod at mga filter ang mga item sa page na ito."
 			}
 		},
+		"adminCalibration": {
+			"title": "Kalibrasyon ng Pakain",
+			"description": "Ikalibrasyon ang bawat uri ng pakain upang gamitin ang sukat na rate sa bawat dispense.",
+			"settingsDesc": "Kasalukuyang mga parameter ng kalibrasyon para sa SMASS, Starter, Finisher at Grower, at ang pagsubok ng kalibrasyon na maaaring patakbuhin at i-save.",
+			"open": "Buksan ang pahina ng Kalibrasyon",
+			"backToSettings": "Bumalik sa mga setting",
+			"sectionTitle": "Mga uri ng pakain",
+			"sectionDesc": "Bawat uri ng pakain ay kumukuha ng kalibrasyon nito mula sa profile ng farm na tumutugma rito. Ang pag-save ng isang pagsubok ay nagdadagdag lamang ng run ng kalibrasyon para sa profile na iyon.",
+			"noteTitle": "Kung paano ginagamit ang kalibrasyon",
+			"noteBody": "Ang na-save na kalibrasyon ang magiging dispense rate na gagamitin ng pagpapakain para sa uri ng pakain. Tinatanggihan ang mga rate na wala sa suportadong saklaw, at minamarkahan ang uri ng pakain na walang profile o walang tinanggap na pagsubok hanggang maikalibrasyon ito.",
+			"feedTypeLabel": "Uri ng pakain",
+			"status": {
+				"calibrated": "Kalibrado",
+				"uncalibrated": "Hindi pa kalibrado",
+				"missing_profile": "Walang profile"
+			},
+			"statusNote": {
+				"uncalibrated": "Wala pang natanggap na pagsubok ng kalibrasyon para sa uri ng pakain na ito. Magpatakbo ng pagsubok at i-save ang sukat na rate bago magpakain.",
+				"missing_profile": "Walang aktibong profile ng pakain na tumutugma sa uri ng pakain sa farm na ito. Gumawa ng profile bago mag-save ng kalibrasyon."
+			},
+			"rateLabel": "Dispense rate",
+			"lastCalibratedLabel": "Huling kalibrasyon",
+			"never": "Wala pa",
+			"testBasisLabel": "Batayan ng pagsubok",
+			"testBasis": "{grams} g sa {seconds} s",
+			"coverageLabel": "Mga feeder na kalibrado",
+			"coverage": "{calibrated} sa {total}",
+			"pendingLabel": "Mga pagsubok na naghihintay",
+			"pending": "{count}",
+			"feederLabel": "Feeder",
+			"durationLabel": "Tagal ng pagsubok",
+			"durationHelp": "Mga segundong tumatakbo ang test dose, {min}–{max} s.",
+			"gramsLabel": "Sinukat na output",
+			"gramsHelp": "Ang timbang na output ng test dose, hanggang {max} g.",
+			"ratePreview": "Sinukat na rate: {rate} g/s",
+			"rateOutOfRange": "Ang sukat na rate na {rate} g/s ay wala sa suportadong saklaw. Suriin ang timbang na output at ang tagal ng pagsubok.",
+			"invalidDuration": "Maglagay ng tagal ng pagsubok sa pagitan ng {min} at {max} segundo.",
+			"invalidGrams": "Maglagay ng output na mas malaki sa zero at hindi hihigit sa {max} g.",
+			"runTest": "Patakbuhin ang test dose",
+			"runTestHint": "Magpatakbo ng nakatakdang test dose sa napiling feeder, timbangin ang output, ipasok ito sa itaas, pagkatapos i-save.",
+			"runQueued": "Nakatakda ang test dose: {grams} g sa {seconds} s.",
+			"save": "I-save ang kalibrasyon",
+			"saved": "Na-kalibrado ang {feedType} sa {rate} g/s.",
+			"createProfile": "Gumawa ng profile ng uri ng pakain",
+			"profileCreated": "Nagawa ang {name} na profile ng pakain. Magpatakbo ng pagsubok ng kalibrasyon upang itakda ang rate nito.",
+			"noFeeders": "Walang available na feeder sa farm na ito. Kunin muna ang feeder bago magpatakbo ng pagsubok ng kalibrasyon.",
+			"manageNote": "Kailangan mo ng schedule permission upang patakbuhin o i-save ang pagsubok ng kalibrasyon.",
+			"actionFailed": "Hindi maisagawa ang aksyon. Subukan muli.",
+			"feedTypes": {
+				"SMASS": "SMASS",
+				"Starter": "Starter",
+				"Finisher": "Finisher",
+				"Grower": "Grower"
+			}
+		},
 		"adminBackup": {
 			"title": "Backup",
 			"description": "Mag-download ng SQL export ng data ng iyong organisasyon.",

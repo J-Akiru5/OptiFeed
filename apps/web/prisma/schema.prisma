@@ -393,6 +393,10 @@ model FeedProfile {
 	farmId          String
 	name            String
 	classification  String
+	// Editable growth band for automatic feed-type selection (issue #1055).
+	// Null means the type is only used when picked manually or by a schedule.
+	minAvgWeightG   Float?
+	maxAvgWeightG   Float?
 	pelletSizeMm    Float?
 	description     String?
 	archivedAt      DateTime?

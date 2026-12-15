@@ -1,15 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-	FEED_TYPES,
 	type CalibrationRunDto,
 	type FeedProfileDto,
+	feedProfileInputSchema,
 	feedTypeCalibrationInputSchema,
-	feedTypeSchema,
 	isDispenseRateWithinEnvelope,
-	isFeedType,
-	matchFeedType,
-	selectProfileForFeedType,
 	summarizeFeedTypeCalibration,
+	validateGrowthBand,
 } from "@/lib/feeding/profiles";
 import {
 	CALIBRATION_ACTUAL_GRAMS_MAX,
@@ -22,7 +19,9 @@ function profile(overrides: Partial<FeedProfileDto> = {}): FeedProfileDto {
 		id: "profile-1",
 		farmId: "farm-1",
 		name: "Grower",
-		classification: "grower",
+		classification: "Grower",
+		minAvgWeightG: 100,
+		maxAvgWeightG: 500,
 		pelletSizeMm: 2.5,
 		description: null,
 		archivedAt: null,
@@ -47,84 +46,57 @@ function run(overrides: Partial<CalibrationRunDto> = {}): CalibrationRunDto {
 	};
 }
 
-describe("feed-type catalogue (#1047)", () => {
-	it("lists the four feed types in display order", () => {
-		expect(FEED_TYPES).toEqual(["SMASS", "Starter", "Finisher", "Grower"]);
+describe("editable feed-type growth bands (#1055)", () => {
+	it("allows a type with no band, or a full band", () => {
+		expect(validateGrowthBand(null, null)).toBeNull();
+		expect(validateGrowthBand(100, 500)).toBeNull();
+		expect(validateGrowthBand(500, null)).toBeNull();
 	});
 
-	it("validates catalogue values only", () => {
-		for (const feedType of FEED_TYPES) {
-			expect(isFeedType(feedType)).toBe(true);
-			expect(feedTypeSchema.parse(feedType)).toBe(feedType);
-		}
-		expect(isFeedType("grower")).toBe(false);
-		expect(isFeedType(" Layer ")).toBe(false);
-		expect(isFeedType(null)).toBe(false);
-		expect(() => feedTypeSchema.parse("Layer")).toThrow();
+	it("requires a minimum when a maximum is supplied, and a strict maximum", () => {
+		expect(validateGrowthBand(100, null)).toBeNull();
+		expect(validateGrowthBand(null, 500)).toMatch(/both growth-band values/i);
+		expect(validateGrowthBand(500, 500)).toMatch(/greater than the minimum/i);
+		expect(validateGrowthBand(500, 100)).toMatch(/greater than the minimum/i);
 	});
 
-	it("matches names case-insensitively after trimming", () => {
-		expect(matchFeedType("Grower")).toBe("Grower");
-		expect(matchFeedType("  grower  ")).toBe("Grower");
-		expect(matchFeedType("SMASS")).toBe("SMASS");
-		expect(matchFeedType("smass")).toBe("SMASS");
-		expect(matchFeedType("Finisher")).toBe("Finisher");
-		expect(matchFeedType("Starter")).toBe("Starter");
-		expect(matchFeedType("Layer")).toBeNull();
-		expect(matchFeedType("Grower pellets")).toBeNull();
-	});
-});
-
-describe("selectProfileForFeedType", () => {
-	it("prefers an exact name match over a classification-only match", () => {
-		const byClassification = profile({
-			id: "profile-a",
-			name: "Finisher feed",
-			classification: "Grower",
+	it("accepts optional band fields on the profile form", () => {
+		const parsed = feedProfileInputSchema.parse({
+			name: "Custom mix",
+			classification: "Custom",
+			minAvgWeightG: 150,
+			maxAvgWeightG: 300,
+			pelletSizeMm: 2,
+			description: null,
 		});
-		const byName = profile({ id: "profile-z", name: " grower ", classification: "other" });
-		expect(selectProfileForFeedType([byClassification, byName], "Grower")?.id).toBe("profile-z");
-	});
+		expect(parsed.minAvgWeightG).toBe(150);
+		expect(parsed.maxAvgWeightG).toBe(300);
 
-	it("falls back to a classification match when no name matches", () => {
-		const candidate = profile({
-			id: "profile-a",
-			name: "Finisher feed",
-			classification: "  GROWER ",
+		const blank = feedProfileInputSchema.parse({
+			name: "No band",
+			classification: "Custom",
 		});
-		expect(selectProfileForFeedType([candidate], "Grower")?.id).toBe("profile-a");
-	});
-
-	it("returns null when the farm has no matching profile", () => {
-		const grower = profile({ id: "profile-g", name: "Grower", classification: "grower" });
-		expect(selectProfileForFeedType([grower], "SMASS")).toBeNull();
-		expect(selectProfileForFeedType([], "Grower")).toBeNull();
-	});
-
-	it("is deterministic when two profiles match at the same level", () => {
-		const b = profile({ id: "profile-b", name: "Starter", classification: "starter" });
-		const a = profile({ id: "profile-a", name: "starter", classification: "starter" });
-		expect(selectProfileForFeedType([b, a], "Starter")?.id).toBe("profile-a");
+		expect(blank.minAvgWeightG).toBeNull();
+		expect(blank.maxAvgWeightG).toBeNull();
 	});
 });
 
 describe("summarizeFeedTypeCalibration", () => {
 	it("flags a missing profile before anything else", () => {
 		const result = summarizeFeedTypeCalibration({
-			feedType: "Finisher",
+			feedProfileId: "missing",
+			feedType: "Custom",
 			profile: null,
 			runs: [run({ id: "orphan" })],
 			pendingCount: 2,
 			deviceCount: 3,
 		});
 		expect(result).toMatchObject({
-			feedType: "Finisher",
+			feedProfileId: "missing",
+			feedType: "Custom",
 			profile: null,
 			status: "missing_profile",
 			rateGPerSecond: null,
-			lastCalibratedAt: null,
-			testDurationMs: null,
-			testMeasuredGrams: null,
 			calibratedDeviceCount: 0,
 			deviceCount: 3,
 			pendingCount: 2,
@@ -132,14 +104,10 @@ describe("summarizeFeedTypeCalibration", () => {
 	});
 
 	it("reports uncalibrated when only unaccepted or zero-rate runs exist", () => {
-		const acceptedWithZeroRate = run({
-			id: "run-zero",
-			accepted: true,
-			gramsPerSecond: 0,
-		});
 		const pendingOnly = summarizeFeedTypeCalibration({
-			feedType: "SMASS",
-			profile: profile({ name: "SMASS", classification: "smass" }),
+			feedProfileId: "profile-1",
+			feedType: "Grower",
+			profile: profile(),
 			runs: [run({ id: "run-pending", accepted: false })],
 			pendingCount: 1,
 			deviceCount: 2,
@@ -149,9 +117,10 @@ describe("summarizeFeedTypeCalibration", () => {
 		expect(pendingOnly.pendingCount).toBe(1);
 
 		const zeroRate = summarizeFeedTypeCalibration({
-			feedType: "SMASS",
-			profile: profile({ name: "SMASS", classification: "smass" }),
-			runs: [acceptedWithZeroRate],
+			feedProfileId: "profile-1",
+			feedType: "Grower",
+			profile: profile(),
+			runs: [run({ id: "run-zero", gramsPerSecond: 0 })],
 			pendingCount: 0,
 			deviceCount: 2,
 		});
@@ -180,6 +149,7 @@ describe("summarizeFeedTypeCalibration", () => {
 			gramsPerSecond: 4,
 		});
 		const result = summarizeFeedTypeCalibration({
+			feedProfileId: "profile-1",
 			feedType: "Grower",
 			profile: profile(),
 			runs: [newestAccepted, olderAccepted, newerPending],
@@ -198,10 +168,11 @@ describe("summarizeFeedTypeCalibration", () => {
 		});
 	});
 
-	it("breaks timestamp ties on run id, mirroring selectLatestAcceptedCalibration", () => {
+	it("breaks timestamp ties on run id", () => {
 		const low = run({ id: "run-a", gramsPerSecond: 3 });
 		const high = run({ id: "run-z", gramsPerSecond: 7 });
 		const result = summarizeFeedTypeCalibration({
+			feedProfileId: "profile-1",
 			feedType: "Grower",
 			profile: profile(),
 			runs: [low, high],
@@ -210,6 +181,39 @@ describe("summarizeFeedTypeCalibration", () => {
 		});
 		expect(result.rateGPerSecond).toBe(7);
 		expect(result.calibratedDeviceCount).toBe(1);
+	});
+});
+
+describe("feedTypeCalibrationInputSchema", () => {
+	const valid = { feedProfileId: "profile-1", durationMs: 3_000, measuredGrams: 25 };
+
+	it("accepts a profile id and trims the optional device id", () => {
+		expect(feedTypeCalibrationInputSchema.parse(valid)).toEqual(valid);
+		expect(
+			feedTypeCalibrationInputSchema.parse({ ...valid, deviceId: " device-1 " }).deviceId,
+		).toBe("device-1");
+	});
+
+	it("rejects a missing profile id, zero/negative values and out-of-range grams", () => {
+		expect(feedTypeCalibrationInputSchema.safeParse({ ...valid, feedProfileId: " " }).success).toBe(
+			false,
+		);
+		for (const durationMs of [0, -1, 1.5, Number.NaN]) {
+			expect(feedTypeCalibrationInputSchema.safeParse({ ...valid, durationMs }).success).toBe(
+				false,
+			);
+		}
+		for (const measuredGrams of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(feedTypeCalibrationInputSchema.safeParse({ ...valid, measuredGrams }).success).toBe(
+				false,
+			);
+		}
+		expect(
+			feedTypeCalibrationInputSchema.safeParse({
+				...valid,
+				measuredGrams: CALIBRATION_ACTUAL_GRAMS_MAX + 0.1,
+			}).success,
+		).toBe(false);
 	});
 });
 
@@ -227,41 +231,5 @@ describe("isDispenseRateWithinEnvelope", () => {
 		expect(isDispenseRateWithinEnvelope(GRAMS_PER_SECOND_MAX + 0.01)).toBe(false);
 		expect(isDispenseRateWithinEnvelope(Number.NaN)).toBe(false);
 		expect(isDispenseRateWithinEnvelope(Number.POSITIVE_INFINITY)).toBe(false);
-	});
-});
-
-describe("feedTypeCalibrationInputSchema", () => {
-	const valid = { feedType: "Grower", durationMs: 3_000, measuredGrams: 25 };
-
-	it("accepts a positive whole-millisecond test", () => {
-		expect(feedTypeCalibrationInputSchema.parse(valid)).toEqual(valid);
-		expect(
-			feedTypeCalibrationInputSchema.parse({ ...valid, deviceId: " device-1 " }).deviceId,
-		).toBe("device-1");
-	});
-
-	it("rejects zero and negative duration or measured grams", () => {
-		for (const durationMs of [0, -1, 1.5, Number.NaN]) {
-			expect(feedTypeCalibrationInputSchema.safeParse({ ...valid, durationMs }).success).toBe(
-				false,
-			);
-		}
-		for (const measuredGrams of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
-			expect(feedTypeCalibrationInputSchema.safeParse({ ...valid, measuredGrams }).success).toBe(
-				false,
-			);
-		}
-	});
-
-	it("rejects out-of-range grams and unknown feed types", () => {
-		expect(
-			feedTypeCalibrationInputSchema.safeParse({
-				...valid,
-				measuredGrams: CALIBRATION_ACTUAL_GRAMS_MAX + 0.1,
-			}).success,
-		).toBe(false);
-		expect(feedTypeCalibrationInputSchema.safeParse({ ...valid, feedType: "Layer" }).success).toBe(
-			false,
-		);
 	});
 });

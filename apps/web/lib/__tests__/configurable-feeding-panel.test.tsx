@@ -49,6 +49,8 @@ const PROFILE: ConfigurableProfile = {
 	id: "profile-1",
 	name: "Grower pellets",
 	classification: "grower",
+	minAvgWeightG: 100,
+	maxAvgWeightG: 500,
 	pelletSizeMm: 2.5,
 	description: "Current crop feed",
 	archivedAt: null,

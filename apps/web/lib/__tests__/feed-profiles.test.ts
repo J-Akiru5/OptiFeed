@@ -19,6 +19,8 @@ describe("feed profile validation", () => {
 		expect(result).toEqual({
 			name: "Grower pellets",
 			classification: "grower",
+			minAvgWeightG: null,
+			maxAvgWeightG: null,
 			pelletSizeMm: 2.5,
 			description: "For the current crop.",
 		});
@@ -50,9 +52,29 @@ describe("feed profile validation", () => {
 		).toEqual({
 			name: "Starter",
 			classification: "starter",
+			minAvgWeightG: null,
+			maxAvgWeightG: null,
 			description: null,
 			pelletSizeMm: null,
 		});
+	});
+
+	it("accepts a minimum-only band and normalizes blank bands", () => {
+		const openEnded = feedProfileInputSchema.parse({
+			...validProfile,
+			minAvgWeightG: 500,
+			maxAvgWeightG: null,
+		});
+		expect(openEnded.minAvgWeightG).toBe(500);
+		expect(openEnded.maxAvgWeightG).toBeNull();
+
+		const full = feedProfileInputSchema.parse({
+			...validProfile,
+			minAvgWeightG: 100,
+			maxAvgWeightG: 500,
+		});
+		expect(full.minAvgWeightG).toBe(100);
+		expect(full.maxAvgWeightG).toBe(500);
 	});
 
 	it("does not accept a client-supplied farm as profile data", () => {

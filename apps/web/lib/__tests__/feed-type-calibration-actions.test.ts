@@ -57,6 +57,8 @@ function profileRecord(overrides: Partial<FeedProfileRecord> = {}): FeedProfileR
 		farmId: "farm-1",
 		name: "Grower",
 		classification: "grower",
+		minAvgWeightG: 100,
+		maxAvgWeightG: 500,
 		pelletSizeMm: 2.5,
 		description: null,
 		archivedAt: null,
@@ -98,7 +100,7 @@ beforeEach(() => {
 	mocks.getCurrentUser.mockResolvedValue({ id: "user-1" });
 	db.farm.findUnique.mockResolvedValue({ id: "farm-1" });
 	db.feedProfile.findMany.mockResolvedValue([growerProfile, smassProfile]);
-	db.feedProfile.findFirst.mockResolvedValue(null);
+	db.feedProfile.findFirst.mockResolvedValue(smassProfile);
 	db.feedProfile.update.mockResolvedValue(growerProfile);
 	db.calibrationRun.findMany.mockResolvedValue([]);
 	db.calibrationRun.findFirst.mockResolvedValue(null);
@@ -140,11 +142,10 @@ describe("listFeedTypeCalibrations", () => {
 		expect(db.calibrationRun.findMany).not.toHaveBeenCalled();
 	});
 
-	it("returns the four feed types with calibrated, uncalibrated and missing profiles", async () => {
+	it("returns every active profile with calibrated and uncalibrated rows", async () => {
 		db.feedProfile.findMany.mockResolvedValue([
 			growerProfile,
 			smassProfile,
-			// Matched by classification only.
 			profileRecord({ id: "profile-starter", name: "Starter feed", classification: "starter" }),
 		]);
 		db.calibrationRun.findMany.mockImplementation(
@@ -170,30 +171,15 @@ describe("listFeedTypeCalibrations", () => {
 			{ id: "device-1", label: "Feeder A" },
 			{ id: "device-2", label: "Feeder B" },
 		]);
-		expect(result.rows.map((row) => row.feedType)).toEqual([
-			"SMASS",
-			"Starter",
-			"Finisher",
-			"Grower",
-		]);
+		expect(result.rows.map((row) => row.feedType)).toEqual(["Grower", "SMASS", "Starter feed"]);
 		expect(result.rows.map((row) => row.status)).toEqual([
-			"uncalibrated",
-			"uncalibrated",
-			"missing_profile",
 			"calibrated",
+			"uncalibrated",
+			"uncalibrated",
 		]);
-		const [smass, starter, finisher, grower] = result.rows;
-		expect(smass).toMatchObject({
-			profile: expect.objectContaining({ id: "profile-smass" }),
-			rateGPerSecond: null,
-			deviceCount: 2,
-		});
-		expect(starter).toMatchObject({
-			profile: expect.objectContaining({ id: "profile-starter" }),
-			pendingCount: 2,
-		});
-		expect(finisher).toMatchObject({ profile: null, deviceCount: 2 });
+		const [grower, smass, starter] = result.rows;
 		expect(grower).toMatchObject({
+			feedProfileId: "profile-grower",
 			profile: expect.objectContaining({ id: "profile-grower" }),
 			status: "calibrated",
 			rateGPerSecond: 25 / 3,
@@ -202,12 +188,23 @@ describe("listFeedTypeCalibrations", () => {
 			calibratedDeviceCount: 1,
 			deviceCount: 2,
 		});
+		expect(smass).toMatchObject({
+			feedProfileId: "profile-smass",
+			profile: expect.objectContaining({ id: "profile-smass" }),
+			rateGPerSecond: null,
+			deviceCount: 2,
+		});
+		expect(starter).toMatchObject({
+			feedProfileId: "profile-starter",
+			profile: expect.objectContaining({ id: "profile-starter" }),
+			pendingCount: 2,
+		});
 	});
 });
 
 describe("saveFeedTypeCalibration", () => {
 	const input = {
-		feedType: "SMASS" as const,
+		feedProfileId: "profile-smass",
 		durationMs: 3_000,
 		measuredGrams: 25,
 		deviceId: "device-1",
@@ -290,14 +287,14 @@ describe("saveFeedTypeCalibration", () => {
 		});
 	});
 
-	it("refuses when the farm has no matching feed-type profile", async () => {
-		db.feedProfile.findMany.mockResolvedValue([growerProfile]);
+	it("refuses when the selected feed type is missing or archived", async () => {
+		db.feedProfile.findFirst.mockResolvedValue(null);
 
 		const result = await saveFeedTypeCalibration(input);
 
 		expect(result).toEqual({
 			success: false,
-			error: expect.stringContaining("No active SMASS feed profile"),
+			error: expect.stringContaining("Feed type not found or archived"),
 		});
 		expect(db.calibrationRun.create).not.toHaveBeenCalled();
 	});

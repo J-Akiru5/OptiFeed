@@ -184,6 +184,8 @@ export const BACKUP_TABLES: readonly BackupTable[] = [
 			"farmId",
 			"name",
 			"classification",
+			"minAvgWeightG",
+			"maxAvgWeightG",
 			"pelletSizeMm",
 			"description",
 			"archivedAt",

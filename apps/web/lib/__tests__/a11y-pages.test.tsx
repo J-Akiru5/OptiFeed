@@ -91,6 +91,14 @@ vi.mock("@/lib/actions/settings", () => ({
 	updateDeviceDispensingLimits: vi.fn(),
 	updateDeviceSensorPolicy: vi.fn(),
 }));
+vi.mock("@/lib/actions/feed-selection", () => ({
+	dispenseAllFeed: vi.fn(),
+	getDispenseAllPreview: vi.fn(),
+	getFeedRequestState: vi.fn(),
+	cancelPendingFeedRequest: vi.fn(),
+	setFeedSelectionMode: vi.fn(),
+	setManualFeedProfile: vi.fn(),
+}));
 vi.mock("@/lib/actions/energy", () => ({
 	requestFeed: vi.fn(),
 	saveHopperCalibration: vi.fn(),
@@ -182,6 +190,7 @@ vi.mock("@/lib/pond-selection", () => ({
 		id: "pond-1",
 		name: "Pond A",
 		ownerId: "farm-1",
+		farmId: "farm-row-1",
 		population: 1200,
 		feedsPerDay: 3,
 		feedingRatePct: 3,

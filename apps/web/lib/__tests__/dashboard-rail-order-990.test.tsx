@@ -29,6 +29,7 @@ const railSource = pageSource.slice(
 const DESKTOP_ORDER = [
 	"header",
 	"feedNow",
+	"feedSelection",
 	"device",
 	"water",
 	"pond",
@@ -47,6 +48,7 @@ const MOBILE_ORDER = [
 	"alert",
 	"header",
 	"feedNow",
+	"feedSelection",
 	"device",
 	"water",
 	"hero",
@@ -97,7 +99,7 @@ describe("dashboard rail order (#990)", () => {
 			'className={cn(CONTROL_ROOM_ORDER.alert, "lg:hidden", CONTROL_ROOM_MOBILE_BAND)}',
 		);
 		expect(CONTROL_ROOM_ORDER.alert).toBe("order-[1] xl:order-none");
-		expect(CONTROL_ROOM_ORDER.alerts).toBe("order-[17] xl:order-none");
+		expect(CONTROL_ROOM_ORDER.alerts).toBe("order-[18] xl:order-none");
 	});
 
 	it("stacks the phone layout in the required order", () => {

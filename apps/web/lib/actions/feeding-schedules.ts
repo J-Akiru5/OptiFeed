@@ -5,7 +5,6 @@ import { requirePermission } from "@/lib/auth/permissions";
 import {
 	checksumPayload,
 	compileDevicePayload,
-	executionKey,
 	roundGrams,
 	validateScheduleInput,
 	type ScheduleInput,
@@ -514,5 +513,3 @@ export async function listDeviceConfigVersions(deviceId: string) {
 		take: 12,
 	});
 }
-
-export { executionKey };

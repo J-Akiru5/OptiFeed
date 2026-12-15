@@ -52,7 +52,6 @@ export const calibrationHistoryFilterSchema = z.object({
 });
 
 export type FeedProfileInput = z.input<typeof feedProfileInputSchema>;
-export type FeedProfileValues = z.output<typeof feedProfileInputSchema>;
 export type CalibrationRunInput = z.input<typeof calibrationRunInputSchema>;
 export type CalibrationHistoryFilter = z.input<typeof calibrationHistoryFilterSchema>;
 

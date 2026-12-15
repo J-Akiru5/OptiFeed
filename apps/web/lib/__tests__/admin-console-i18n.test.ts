@@ -49,6 +49,8 @@ const NAMESPACES = [
 	"dashboard.adminCalendar",
 	"dashboard.adminAudit",
 	"dashboard.adminSettings",
+	"dashboard.adminBackup",
+	"dashboard.adminCalibration",
 	"dashboard.adminError",
 	"dashboard.adminMembers",
 ];

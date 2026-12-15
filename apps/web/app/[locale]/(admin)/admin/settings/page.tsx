@@ -15,7 +15,7 @@ import { resolveOrgScope } from "@/lib/auth/org-scope";
 import { hasPermission } from "@/lib/auth/permissions";
 import { parsePage } from "@/lib/pagination";
 import { ORG_SETTINGS_DEFAULTS, getOrgSettings } from "@/lib/settings/org";
-import { DatabaseBackup, Settings } from "lucide-react";
+import { DatabaseBackup, Gauge, Settings } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 
 export default async function AdminSettingsPage({
@@ -25,17 +25,27 @@ export default async function AdminSettingsPage({
 }) {
 	const params = await searchParams;
 	const page = parsePage(params.page);
-	const [membersPage, canManageMembers, canManageSettings, scope, t, tCommon, tMembers, tBackup] =
-		await Promise.all([
-			listTenantMembers({ page }),
-			hasPermission("manage_members"),
-			hasPermission("manage_farms_ponds"),
-			resolveOrgScope(),
-			getTranslations("dashboard.adminSettings"),
-			getTranslations("dashboard.adminCommon"),
-			getTranslations("dashboard.adminMembers"),
-			getTranslations("dashboard.adminBackup"),
-		]);
+	const [
+		membersPage,
+		canManageMembers,
+		canManageSettings,
+		scope,
+		t,
+		tCommon,
+		tMembers,
+		tBackup,
+		tCalibration,
+	] = await Promise.all([
+		listTenantMembers({ page }),
+		hasPermission("manage_members"),
+		hasPermission("manage_farms_ponds"),
+		resolveOrgScope(),
+		getTranslations("dashboard.adminSettings"),
+		getTranslations("dashboard.adminCommon"),
+		getTranslations("dashboard.adminMembers"),
+		getTranslations("dashboard.adminBackup"),
+		getTranslations("dashboard.adminCalibration"),
+	]);
 	const members = membersPage.rows;
 	const pageCount = Math.max(1, Math.ceil(membersPage.total / membersPage.pageSize));
 	const firstRow = membersPage.total === 0 ? 0 : (membersPage.page - 1) * membersPage.pageSize + 1;
@@ -85,6 +95,32 @@ export default async function AdminSettingsPage({
 						className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-[#C2410C] px-4 py-2.5 text-sm font-black text-white transition-colors hover:bg-[#9A3412] focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62]"
 					>
 						{tBackup("open")}
+					</Link>
+				</div>
+			</AdminSection>
+
+			<AdminSection
+				id="calibration"
+				title={tCalibration("title")}
+				description={tCalibration("description")}
+			>
+				<div
+					className={`${adminSurface} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6`}
+				>
+					<div className="flex min-w-0 items-start gap-3">
+						<Gauge
+							aria-hidden="true"
+							className="mt-0.5 h-5 w-5 shrink-0 text-[#0A3D62] dark:text-[#8fc0ea]"
+						/>
+						<p className="min-w-0 text-sm text-[#3D5568] dark:text-gray-300">
+							{tCalibration("settingsDesc")}
+						</p>
+					</div>
+					<Link
+						href="/admin/settings/calibration"
+						className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-[#C2410C] px-4 py-2.5 text-sm font-black text-white transition-colors hover:bg-[#9A3412] focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62]"
+					>
+						{tCalibration("open")}
 					</Link>
 				</div>
 			</AdminSection>

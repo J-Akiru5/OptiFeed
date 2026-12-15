@@ -5620,6 +5620,8 @@
 			"schedule-editor": "Set the window the feeder may run in and how many meals fall inside it. The summary underneath shows the interval between meals.",
 			"schedule-save": "Save changes sends the new schedule to the device. Nothing changes until the device confirms it.",
 			"schedule-controls": "Pause stops scheduled feedings without deleting the schedule; Resume puts it back. The feed button here dispenses one dose now.",
+			"schedule-feed-selection": "Automatic picks the feed type from the pond's latest validated weight. Manual lets you choose it yourself. The active feed type is always shown above the feed controls.",
+			"schedule-dispense-all": "Dispense All empties the remaining pellets in the hopper into the pond in one guided action. It shows the amount, asks for confirmation, and can be stopped while it runs; the feeder's safety limits still apply.",
 			"schedule-clock": "The clock inside the feeder drifts. If meals land at the wrong time, set the device time from this browser.",
 			"schedule-pending": "A pending command has been sent but not yet confirmed by the device. Refreshing the page shows the latest state.",
 			"biomass-form": "Choose Average mode for a weighed group, or Individual mode to enter every fish. The form saves to the active pond.",

@@ -43,6 +43,8 @@ export const HELP_SECTIONS: HelpSection[] = [
 			{ text: "items.schedule-editor", target: "schedule-editor" },
 			{ text: "items.schedule-save", target: "schedule-save" },
 			{ text: "items.schedule-controls", target: "schedule-controls" },
+			{ text: "items.schedule-feed-selection", target: "feed-selection" },
+			{ text: "items.schedule-dispense-all", target: "dispense-all" },
 			{ text: "items.schedule-clock", target: "schedule-calibration" },
 			{ text: "items.schedule-pending" },
 		],

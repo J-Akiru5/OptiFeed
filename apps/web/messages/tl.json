@@ -5628,6 +5628,8 @@
 			"schedule-editor": "Itakda ang agwat ng oras na maaaring tumakbo ang feeder at kung ilang pagpapakain ang kasya rito. Ipinapakita ng buod sa ibaba ang agwat sa pagitan ng mga pagpapakain.",
 			"schedule-save": "Ang I-save ay nagpapadala ng bagong iskedyul sa device. Walang magbabago hanggang kumpirmahin ito ng device.",
 			"schedule-controls": "Pinipigilan ng I-pause ang naka-iskedyul na pagpapakain nang hindi binubura ang iskedyul; ibinabalik ito ng Ipagpatuloy. Ang feed button dito ay naglalabas ng isang dose ngayon.",
+			"schedule-feed-selection": "Awtomatikong pinipili ng Auto ang feed type mula sa pinakabagong validated na timbang ng pond. Pinipili mo naman ito mismo sa Manual. Palaging nakikitang ipinapakita ang aktibong feed type sa itaas ng mga feed control.",
+			"schedule-dispense-all": "Inilalabas ng Dispense All ang lahat ng natitirang pellets sa hopper papunta sa pond sa isang hakbang. Ipinapakita nito ang dami, humihingi ng kumpirmasyon, at maaaring ihinto habang tumatakbo; nananatili pa rin ang mga limitasyon sa kaligtasan ng feeder.",
 			"schedule-clock": "Nag-drift ang orasan sa loob ng feeder. Kung mali ang oras ng mga pagpapakain, itakda ang oras ng device mula sa browser na ito.",
 			"schedule-pending": "May pending na command na naipadala na pero hindi pa kinukumpirma ng device. Ipinapakita ng pag-refresh ng pahina ang pinakabagong estado.",
 			"biomass-form": "Piliin ang Average mode para sa tinimbang na grupo, o ang Individual mode para ilagay ang bawat isda. Nagse-save ang form sa aktibong pond.",

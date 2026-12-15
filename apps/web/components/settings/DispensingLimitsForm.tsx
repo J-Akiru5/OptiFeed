@@ -34,7 +34,6 @@ export interface DispensingLimitsInitial {
 	motorMinPulseMs: number | null;
 }
 
-export type DispensingLimitsInitialValues = DispensingLimitsInitial;
 export type DispensingLimitsInput = DispensingLimitsInitial;
 
 export type DispensingLimitsSaveAction = (

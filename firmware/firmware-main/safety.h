@@ -125,12 +125,14 @@ class DispenseGate {
     // The config envelope stops the value reaching 0, so the floor cannot be
     // disabled from the dashboard.
     if (durationMs < limits.minPulseMs) return Refusal::DOSE_TOO_SHORT;
+#ifndef DEMO_UNLIMITED_DISPENSE
     if (dailyGrams + grams > limits.maxGramsPerDay) return Refusal::DAILY_CAP;
     if (count_ > 0) {
       const unsigned long last = starts_[(next_ + kSlots - 1) % kSlots];
       if ((nowMs - last) < limits.minGapMs) return Refusal::TOO_SOON;
     }
     if (dispensesLastHour(nowMs) >= limits.maxPerHour) return Refusal::HOURLY_LIMIT;
+#endif
     return Refusal::NONE;
   }
 

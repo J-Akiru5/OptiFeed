@@ -310,8 +310,13 @@ inline ConfigStatus applyConfigPatch(const ConfigPatch &patch, const DeviceConfi
 inline float effectiveMaxGramsPerDose(const DeviceConfig &config) {
   const float rate = config.gramsPerSecond > 0.0f ? config.gramsPerSecond : 0.0f;
   const float byTime = (config.maxDispenseMs / 1000.0f) * rate;
+#ifdef DEMO_UNLIMITED_DISPENSE
+  // Demo/bench image: the daily gram ceiling does not bound a single dose.
+  return byTime;
+#else
   const float byDay = config.maxGramsPerDay;
   return byDay < byTime ? byDay : byTime;
+#endif
 }
 
 /** Write the operational fields only (no version/rev) - used for NVS. */

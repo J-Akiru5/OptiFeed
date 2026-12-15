@@ -120,7 +120,7 @@ input,textarea,.btn.secondary,.hist li{background:#0F2231}
 </div>
 <div class="grid two">
 <div><label for="sched-sampling">Sampling days (YYYY-MM-DD, comma separated)</label><textarea id="sched-sampling" placeholder="2026-12-18, 2026-12-19"></textarea><p class="note">No feeding at all on these farm-local dates.</p></div>
-<div><label for="sched-capacity">Hopper capacity in grams (optional)</label><input id="sched-capacity" type="number" min="1" max="50000" step="1" placeholder="not set"><p class="note">Daily limit = min(5000 g, hopper capacity).</p></div>
+<div><label for="sched-capacity">Hopper capacity in grams (optional)</label><input id="sched-capacity" type="number" min="1" max="50000" step="1" placeholder="not set"><p class="note">Daily limit = configured daily cap (0 = unlimited) or hopper capacity if lower.</p></div>
 </div>
 <label style="display:flex;align-items:center;gap:8px"><input id="sched-paused" type="checkbox" style="width:auto"> Pause scheduled feeding</label>
 <div class="row" style="margin-top:12px"><button class="btn" id="schedsave" type="button">Save schedule</button><button class="btn secondary" id="schedload" type="button">Reload</button></div>
@@ -179,7 +179,8 @@ function renderStatus(j){
   else{$('st-hopper').textContent='unknown (sensor reading unavailable)';}
   if(c.valid){$('st-clock').textContent='UTC '+(c.utc||'')+(c.farm_local?' · local '+c.farm_local:'');}
   else{$('st-clock').textContent='not set — scheduled feeding paused';}
-  $('st-daily').textContent=Number(l.daily_grams_dispensed||0).toFixed(0)+' / '+Number(l.effective_daily_limit_g||l.daily_limit_g||0).toFixed(0)+' g used ('+Number(l.daily_remaining_g||0).toFixed(0)+' g left)';
+  var dailyLimit=Number(l.effective_daily_limit_g||l.daily_limit_g||0);
+  $('st-daily').textContent=(l.daily_unlimited||dailyLimit<=0)?Number(l.daily_grams_dispensed||0).toFixed(0)+' g used (unlimited)':Number(l.daily_grams_dispensed||0).toFixed(0)+' / '+dailyLimit.toFixed(0)+' g used ('+Number(l.daily_remaining_g||0).toFixed(0)+' g left)';
   var stxt=(s.paused?'paused':'active');
   if(s.sampling_today)stxt+=' · sampling day (no feeding)';
   if(s.paused_clock_not_set||!c.valid)stxt+=' · clock not set';

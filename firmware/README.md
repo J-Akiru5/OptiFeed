@@ -1090,11 +1090,13 @@ button sends `new Date().toISOString()`.
 `hopper` (`valid`, `level_percent`, `level_cm`, `low`, `capacity_g`),
 `clock` (`valid`, `rtc_present`, `utc`, `epoch`, `farm_local`,
 `farm_offset_minutes`), `limits` (`max_grams_per_request`: 1000,
-`max_dispense_ms`: 300000, `max_grams_per_day`: 5000,
-`effective_daily_limit_g`, `daily_grams_dispensed`, `daily_remaining_g`,
-`grams_per_second`, `min_dispense_gap_s`, `max_dispenses_per_hour`,
-`min_pulse_ms`), `schedule`, `faults`, `safe_mode`, `storage_ready` and
-`firmware_version`.
+`max_dispense_ms` and `max_grams_per_day` from the active device config,
+`effective_daily_limit_g` (the configured daily cap lowered by the local
+hopper capacity when finite), `daily_unlimited` (true when the configured
+daily cap is 0), `daily_grams_dispensed`, `daily_remaining_g` (a finite
+50,000 g sanity bound when unlimited), `grams_per_second`,
+`min_dispense_gap_s`, `max_dispenses_per_hour`, `min_pulse_ms`), `schedule`,
+`faults`, `safe_mode`, `storage_ready` and `firmware_version`.
 
 **CORS for Plan B (laptop Device mode):** if the request `Origin` is
 `http://localhost` or `http://127.0.0.1` (optionally with `:port`), every API
@@ -1124,9 +1126,9 @@ this change.
 | Rule | Implementation |
 |---|---|
 | Key on every POST/PUT | `offlineRequireKey()` in the feed, stop, schedule-PUT and time handlers (`X-Device-Key`, 401). |
-| 300,000 ms per dispense | Offline precheck `offlineCheckFeed()` rejects `grams / gramsPerSecond × 1000 > 300000` as `dose_time_exceeds_cap`; the existing `DispenseGate` enforces `maxDispenseMs` (config envelope max is 300,000 ms, and a lower server config stays lower). |
-| 1,000 g per request | Offline precheck rejects >1,000 g as `grams_out_of_range`; `PUT /api/schedule` caps `grams_per_feeding` at 1,000 g. **Conflict resolved:** the existing server/button/calibration path keeps its E38 envelope (up to 5,000 g per dose bounded by the daily cap and relay time); the 1,000 g cap applies to Plan A offline requests, per the issue note that #1049 will make limits configurable. |
-| 5,000 g/day or hopper capacity if lower | `fw::offlineEffectiveDailyLimitG(maxGramsPerDay, hopperCapacityG)` computes `min(5000, configured daily cap, hopper capacity if >0)`. `applyConfigToRuntime()` installs that as `DispenseGate.maxGramsPerDay` so **all** sources respect it. The existing server `max_grams_per_day` is already resolved from the device's `hopperCapacityG` by `/api/feed-command`; offline there was no hopper-capacity-g setting in firmware, so Plan A adds optional `hopper_capacity_g` on the offline schedule (persisted in LittleFS, default unset = 5,000 g). |
+| Relay-time cap per dispense | Offline precheck `offlineCheckFeed()` rejects `grams / gramsPerSecond × 1000 > max_dispense_ms` as `dose_time_exceeds_cap`, using the active `deviceConfig.maxDispenseMs` (Plan A default 300,000 ms; #1049 configurable 5,000-3,600,000 ms). The shared `DispenseGate` enforces the same configured cap. |
+| 1,000 g per request | Offline precheck rejects >1,000 g as `grams_out_of_range`; `PUT /api/schedule` caps `grams_per_feeding` at 1,000 g. **Conflict resolved:** the server/button/calibration path keeps its #1049/E38 envelope (no fixed 1,000 g per-dose cap; bounded by the configured daily cap and relay time); the 1,000 g cap remains the Plan A offline request limit. |
+| Daily cap (default 5,000 g) or hopper capacity if lower | `fw::offlineEffectiveDailyLimitG(maxGramsPerDay, hopperCapacityG)` follows #1049: a configured `max_grams_per_day` of `0` is the explicit unlimited sentinel and stays `0` (the default and local hopper capacity never re-impose a cap); a positive configured cap up to 50,000 g is honored and lowered by the optional local `hopper_capacity_g` when that is set; a missing/invalid cap falls back to the Plan A default 5,000 g. `applyConfigToRuntime()` installs the result as `DispenseGate.maxGramsPerDay` so **all** sources respect it. The server `max_grams_per_day` is already resolved from the device row/hopper by `/api/feed-command`; offline there was no hopper-capacity-g setting in firmware, so Plan A adds optional `hopper_capacity_g` on the offline schedule (persisted in LittleFS, default unset = configured cap). |
 | Repeated request ID never feeds twice | Bounded `OfflineRequestLog` (48 entries) in RAM + `/offline_requests.json`, written **before** the relay closes; duplicates return the stored result and `feeds: 0`. The log survives reboots. |
 | No feeding on sampling days | Current firmware had no sampling-day concept (server does not send one). Plan A represents sampling days as a list of farm-local calendar dates `sampling_days[]` in the offline schedule (`PUT /api/schedule`, LittleFS `/offline_schedule.json`). `dispenseFeed()` refuses every source (`schedule`, `button`, `dashboard`, `offline`) with reason `sampling_day`; `handleSchedule()` also returns before marking slots fired. Requires a valid clock to know today's farm-local date; without a clock scheduled feeding is paused and manual feeding is allowed (there is no date to compare). |
 | Scheduled feeding pauses if clock not set | `offlineClockValidNow()` requires `rtcAvailable` and RTC year 2024-2100 (a lost-power DS3231 reads 2000). `handleSchedule()` and `scheduledFeedDueNow()` return early when invalid; `GET /api/status`/`/api/schedule` report `clock.valid: false`, `paused_clock_not_set: true`, `effective_paused: true`. `/api/time` sets the clock. |
@@ -1175,8 +1177,9 @@ leaving room for LittleFS metadata and partial-write recovery.
   `<path>.tmp` then rename.
 - **Daily total:** restored from LittleFS if the stored farm-local day matches
   today and the stored grams are higher than the NVS copy, clamped to the
-  effective daily limit. Power loss during a dose therefore cannot refund the
-  day's budget.
+  effective daily limit when that limit is finite (an unlimited `0` cap
+  restores the stored total as-is). Power loss during a dose therefore cannot
+  refund the day's budget.
 
 ### Self-check script
 

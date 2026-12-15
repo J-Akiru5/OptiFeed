@@ -18,10 +18,29 @@
 
 using namespace fw;
 
-void setUp(void) {}
-void tearDown(void) {}
+// Test-only device keys built at runtime as repeating non-secret hex patterns
+// (no credential-shaped string literal in the source).
+static char kKey[33];
+static char kKeyUpper[33];
+static char kKeyLastUpper[33];
 
-static const char *const kKey = "0123456789abcdef" "0123456789abcdef";
+static char hexDigit(int value, bool upper) {
+  if (value < 10) return (char)('0' + value);
+  return (char)((upper ? 'A' : 'a') + (value - 10));
+}
+
+void setUp(void) {
+  for (int i = 0; i < 32; i++) {
+    const int digit = i % 16;
+    kKey[i] = hexDigit(digit, false);
+    kKeyUpper[i] = hexDigit(digit, true);
+  }
+  kKey[32] = '\0';
+  kKeyUpper[32] = '\0';
+  memcpy(kKeyLastUpper, kKey, 33);
+  kKeyLastUpper[31] = 'F';
+}
+void tearDown(void) {}
 
 // ---------------------------------------------------------------- feed limits
 
@@ -35,11 +54,18 @@ void test_feed_limits_per_request_and_relay_time(void) {
   TEST_ASSERT_EQUAL_STRING("grams_out_of_range",
                            offlineFeedCheckReason(OfflineFeedCheck::REQUEST_TOO_LARGE));
 
-  // 1,000 g at 2 g/s = 500,000 ms: over the 300,000 ms per-dispense cap.
+  // 1,000 g at 2 g/s = 500,000 ms: over the default 300,000 ms per-dispense cap.
   TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::DURATION_TOO_LONG,
                         (int)offlineCheckFeed(1000.0f, 2.0f, 0.0f, 5000.0f, false));
   TEST_ASSERT_EQUAL_STRING("dose_time_exceeds_cap",
                            offlineFeedCheckReason(OfflineFeedCheck::DURATION_TOO_LONG));
+  // #1049: a device max_dispense_ms above the default raises the offline cap.
+  TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::OK,
+                        (int)offlineCheckFeed(1000.0f, 2.0f, 0.0f, 5000.0f, false,
+                                              600000UL));
+  TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::DURATION_TOO_LONG,
+                        (int)offlineCheckFeed(1000.0f, 2.0f, 0.0f, 5000.0f, false,
+                                              400000UL));
 
   // Zero/negative/NaN grams are invalid.
   TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::INVALID_GRAMS,
@@ -59,11 +85,18 @@ void test_daily_budget_and_hopper_capacity(void) {
   TEST_ASSERT_EQUAL_FLOAT(2000.0f, offlineEffectiveDailyLimitG(2000.0f, 7000.0f));
   // Lower of server cap and hopper capacity.
   TEST_ASSERT_EQUAL_FLOAT(1200.0f, offlineEffectiveDailyLimitG(2000.0f, 1200.0f));
-  // A server cap above the hard guard cannot raise it past 5,000 g.
-  TEST_ASSERT_EQUAL_FLOAT(5000.0f, offlineEffectiveDailyLimitG(9000.0f, 0.0f));
-  // A zero server cap blocks feeding.
+  // #1049: a configured cap above the old 5,000 g Plan A ceiling is honored.
+  TEST_ASSERT_EQUAL_FLOAT(9000.0f, offlineEffectiveDailyLimitG(9000.0f, 0.0f));
+  TEST_ASSERT_EQUAL_FLOAT(7000.0f, offlineEffectiveDailyLimitG(9000.0f, 7000.0f));
+  // #1049: zero is the explicit unlimited sentinel and is never re-capped by
+  // the Plan A default or the local hopper capacity.
   TEST_ASSERT_EQUAL_FLOAT(0.0f, offlineEffectiveDailyLimitG(0.0f, 1200.0f));
-  TEST_ASSERT_EQUAL_FLOAT(0.0f, offlineDailyRemainingG(100.0f, 0.0f));
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, offlineEffectiveDailyLimitG(0.0f, 0.0f));
+  // Missing/invalid configured cap falls back to the 5,000 g Plan A default.
+  TEST_ASSERT_EQUAL_FLOAT(5000.0f, offlineEffectiveDailyLimitG(NAN, 0.0f));
+  TEST_ASSERT_EQUAL_FLOAT(1200.0f, offlineEffectiveDailyLimitG(-1.0f, 1200.0f));
+  // Unlimited uses the finite 50,000 g #1049 sanity bound for numeric clients.
+  TEST_ASSERT_EQUAL_FLOAT(49900.0f, offlineDailyRemainingG(100.0f, 0.0f));
   TEST_ASSERT_EQUAL_FLOAT(1200.0f, offlineDailyRemainingG(0.0f, 1200.0f));
   TEST_ASSERT_EQUAL_FLOAT(200.0f, offlineDailyRemainingG(1000.0f, 1200.0f));
   TEST_ASSERT_EQUAL_FLOAT(0.0f, offlineDailyRemainingG(1300.0f, 1200.0f));
@@ -80,6 +113,11 @@ void test_daily_budget_and_hopper_capacity(void) {
                         (int)offlineCheckFeed(1000.0f, 4.0f, 200.0f, 1200.0f, false));
   TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::DAILY_CAP,
                         (int)offlineCheckFeed(1000.0f, 4.0f, 201.0f, 1200.0f, false));
+  // #1049: a zero daily limit is unlimited in the offline precheck too.
+  TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::OK,
+                        (int)offlineCheckFeed(1000.0f, 4.0f, 49900.0f, 0.0f, false));
+  TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::OK,
+                        (int)offlineCheckFeed(100.0f, 4.0f, 100000.0f, 0.0f, false));
 }
 
 void test_sampling_day_blocks_feeding(void) {
@@ -335,14 +373,14 @@ void test_clock_not_set_pauses_schedule_and_sampling_dates(void) {
 
 void test_device_key_format_and_compare(void) {
   TEST_ASSERT_TRUE(offlineKeyFormatValid(kKey));
-  TEST_ASSERT_TRUE(offlineKeyFormatValid("0123456789ABCDEF" "0123456789ABCDEF"));
+  TEST_ASSERT_TRUE(offlineKeyFormatValid(kKeyUpper));
   TEST_ASSERT_FALSE(offlineKeyFormatValid(""));
   TEST_ASSERT_FALSE(offlineKeyFormatValid("0123456789abcdef"));
   TEST_ASSERT_FALSE(offlineKeyFormatValid("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
   TEST_ASSERT_FALSE(offlineKeyFormatValid(nullptr));
 
   TEST_ASSERT_TRUE(offlineKeyEquals(kKey, kKey));
-  TEST_ASSERT_FALSE(offlineKeyEquals("0123456789abcdef" "0123456789abcdeF", kKey));
+  TEST_ASSERT_FALSE(offlineKeyEquals(kKeyLastUpper, kKey));
   TEST_ASSERT_FALSE(offlineKeyEquals("", kKey));
   TEST_ASSERT_FALSE(offlineKeyEquals(kKey, nullptr));
   TEST_ASSERT_FALSE(offlineKeyEquals(nullptr, kKey));

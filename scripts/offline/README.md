@@ -49,6 +49,8 @@ The script checks the issue's Plan A self-check list:
 4. The same request ID sent twice feeds once and has one history entry.
 5. `POST /api/stop` halts a running feed within 2 seconds.
 6. The daily limit rejects further feeding with `daily_gram_cap_exceeded`.
+   Skipped with an explanation when the device's configured daily limit is
+   unlimited (`0`, #1049), because the offline API cannot impose a finite cap.
 7. History still contains the marker request ID after a restart.
 
 For check 7 the script prompts you to power-cycle/reset the feeder, then waits
@@ -72,9 +74,9 @@ restart check. `--verify-history-id` exits 0 only if that request ID is found.
   browser/OS is forcing HTTPS.
 - **401 `invalid_key`:** the key is from a previous boot/factory reset; read
   the current key from serial or the setup page.
-- **`too_soon` / `hourly_limit`:** recent test feeds are inside the 10 s
-  minimum gap or 6-per-hour gate; wait and retry (or power-cycle after the
-  daily test).
+- **`too_soon` / `hourly_limit`:** recent test feeds are inside the configured
+  minimum gap or hourly gate; wait and retry (or power-cycle after the daily
+  test).
 - **`dose_below_min_pulse`:** the computed test dose is below
   `min_pulse_ms` on this calibration; increase `--daily-cap-g` or check the
   unit's `grams_per_second`/`min_pulse_ms`.

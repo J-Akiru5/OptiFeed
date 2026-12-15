@@ -234,8 +234,12 @@ async function main() {
 	let failed = false;
 	const run = async (index, fn) => {
 		try {
-			const detail = await fn();
-			record(index, true, detail || "");
+			const outcome = await fn();
+			if (outcome && typeof outcome === "object" && outcome.skipped) {
+				record(index, null, outcome.detail || "");
+				return;
+			}
+			record(index, true, outcome || "");
 		} catch (error) {
 			failed = true;
 			record(index, false, error?.message || String(error));
@@ -273,9 +277,10 @@ async function main() {
 
 	const gps = Number(initialStatus.limits?.grams_per_second || 4) || 4;
 	const minPulseMs = Number(initialStatus.limits?.min_pulse_ms || 250) || 250;
+	const maxDispenseMs = Number(initialStatus.limits?.max_dispense_ms || 300_000) || 300_000;
 	const minPulseGrams = (minPulseMs / 1000) * gps;
 	const smallGrams = Math.max(1, Math.ceil(minPulseGrams * 1.2));
-	const maxChunkGrams = Math.max(1, Math.min(1000, Math.floor(gps * 300)));
+	const maxChunkGrams = Math.max(1, Math.min(1000, Math.floor((gps * maxDispenseMs) / 1000)));
 
 	// 2. Feed without the key is rejected.
 	await run(1, async () => {
@@ -336,8 +341,8 @@ async function main() {
 	await run(4, async () => {
 		await waitMinGap();
 		const stopGrams = Math.min(1000, Math.max(smallGrams, Math.ceil(gps * 3)));
-		if ((stopGrams / gps) * 1000 > 300_000)
-			throw new Error("stop test dose exceeds the 300,000 ms cap");
+		if ((stopGrams / gps) * 1000 > maxDispenseMs)
+			throw new Error(`stop test dose exceeds the ${maxDispenseMs} ms cap`);
 		const id = `selfcheck-stop-${randomUUID()}`;
 		const feed = await client.request("POST", "/api/feed", { grams: stopGrams, request_id: id });
 		if (feed.status !== 200 || feed.json?.accepted !== true) {
@@ -386,6 +391,16 @@ async function main() {
 		let originalCap = null;
 		let changedCap = false;
 
+		// #1049: 0 means unlimited; the offline hotspot cannot force a finite
+		// cap from the schedule when the device is configured unlimited.
+		if (status.limits?.daily_unlimited === true || limit <= 0) {
+			return {
+				skipped: true,
+				detail:
+					"daily limit is unlimited (0); configure a finite daily limit and rerun to test this check",
+			};
+		}
+
 		const schedule = await client.request("GET", "/api/schedule", undefined, { key: false });
 		if (schedule.status === 200 && schedule.json?.ok) {
 			const cap = Number(schedule.json.schedule?.hopper_capacity_g || 0);
@@ -409,6 +424,9 @@ async function main() {
 				);
 				used = Number(status.limits?.daily_grams_dispensed || 0);
 				remaining = Math.max(0, limit - used);
+				if (status.limits?.daily_unlimited === true || limit <= 0) {
+					throw new Error("setting hopper_capacity_g did not lower the daily limit");
+				}
 			}
 			if (remaining > maxChunkGrams + 0.001) {
 				throw new Error(

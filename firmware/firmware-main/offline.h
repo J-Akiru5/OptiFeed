@@ -9,9 +9,11 @@
 
   Firmware-enforced offline rules:
   - every POST/PUT needs the device key (X-Device-Key);
-  - 300,000 ms maximum relay on-time for a dispense;
+  - the configured relay-time cap per dispense (default 300,000 ms; #1049
+    raises/lowers it within the config envelope);
   - 1,000 g maximum per request;
-  - 5,000 g per day, or the hopper capacity when that is lower;
+  - the configured daily cap (default 5,000 g, 0 = unlimited; #1049) or the
+    local hopper capacity when lower (finite caps only);
   - a repeated request id never feeds twice;
   - no feeding on sampling days;
   - scheduled feeding pauses when the clock is not set.
@@ -30,12 +32,13 @@
 namespace fw {
 
 // ---------------------------------------------------------------------------
-// Constants (Plan A defaults; #1049 can make them device-configurable later).
+// Constants (Plan A defaults; #1049 deviceConfig overrides the daily and
+// relay-time bounds, including 0 = unlimited for the daily cap).
 // ---------------------------------------------------------------------------
 static const char *const kOfflineApName = "PakaonAI-Feeder";
-static const long kOfflineMaxDispenseMs = 300000L;
+static const long kOfflineMaxDispenseMs = 300000L;   // Plan A default; #1049 config
 static const float kOfflineMaxGramsPerRequest = 1000.0f;
-static const float kOfflineMaxGramsPerDay = 5000.0f;
+static const float kOfflineMaxGramsPerDay = 5000.0f;  // Plan A default; #1049 config
 static const float kOfflineMaxHopperCapacityG = 50000.0f;
 static const uint8_t kOfflineMaxScheduleTimes = 24;
 static const uint8_t kOfflineMaxSamplingDays = 32;
@@ -55,13 +58,19 @@ inline bool offlineClockValid(bool rtcPresent, int year) {
   return rtcPresent && year >= kOfflineMinYear && year <= kOfflineMaxYear;
 }
 
-// The daily ceiling is 5,000 g, or lower when the server's resolved cap or the
-// configured hopper capacity is lower. A zero/negative/missing hopper capacity
-// means "not set" and does not lower the cap.
+// The daily ceiling follows the #1049 contract:
+// - configuredDailyCapG == 0 is the explicit unlimited sentinel and stays 0;
+//   neither the Plan A default nor the local hopper capacity re-imposes a cap;
+// - a positive configured cap (up to the #1049 50,000 g envelope) is honored,
+//   lowered by the hopper capacity when that is set and lower;
+// - a missing/invalid configured cap falls back to the Plan A default 5,000 g.
+// A zero/negative/missing hopper capacity means "not set".
 inline float offlineEffectiveDailyLimitG(float configuredDailyCapG, float hopperCapacityG) {
+  if (isfinite(configuredDailyCapG) && configuredDailyCapG == 0.0f) {
+    return 0.0f;  // #1049: unlimited, never turned back into a cap
+  }
   float limit = kOfflineMaxGramsPerDay;
-  if (isfinite(configuredDailyCapG) && configuredDailyCapG >= 0.0f &&
-      configuredDailyCapG < limit) {
+  if (isfinite(configuredDailyCapG) && configuredDailyCapG > 0.0f) {
     limit = configuredDailyCapG;
   }
   if (isfinite(hopperCapacityG) && hopperCapacityG > 0.0f &&
@@ -72,8 +81,14 @@ inline float offlineEffectiveDailyLimitG(float configuredDailyCapG, float hopper
 }
 
 inline float offlineDailyRemainingG(float dailyDispensedG, float dailyLimitG) {
-  if (!isfinite(dailyDispensedG) || !isfinite(dailyLimitG)) return 0.0f;
-  const float remaining = dailyLimitG - dailyDispensedG;
+  if (!isfinite(dailyDispensedG) || !isfinite(dailyLimitG) || dailyLimitG < 0.0f) {
+    return 0.0f;
+  }
+  // #1049: 0 = unlimited. Expose the #1049 finite sanity bound (50,000 g) so
+  // numeric API consumers never see NaN/Infinity; callers also expose
+  // `daily_unlimited: true` on /api/status.
+  const float limit = dailyLimitG > 0.0f ? dailyLimitG : kOfflineMaxHopperCapacityG;
+  const float remaining = limit - dailyDispensedG;
   return remaining > 0.0f ? remaining : 0.0f;
 }
 
@@ -101,9 +116,10 @@ inline const char *offlineFeedCheckReason(OfflineFeedCheck check) {
   }
 }
 
-inline OfflineFeedCheck offlineCheckFeed(float grams, float gramsPerSecond,
-                                         float dailyDispensedG, float dailyLimitG,
-                                         bool samplingDay) {
+inline OfflineFeedCheck offlineCheckFeed(
+    float grams, float gramsPerSecond, float dailyDispensedG, float dailyLimitG,
+    bool samplingDay,
+    unsigned long maxDispenseMs = (unsigned long)kOfflineMaxDispenseMs) {
   if (!isfinite(grams) || !(grams > 0.0f)) return OfflineFeedCheck::INVALID_GRAMS;
   if (grams > kOfflineMaxGramsPerRequest + 0.0001f) {
     return OfflineFeedCheck::REQUEST_TOO_LARGE;
@@ -112,12 +128,15 @@ inline OfflineFeedCheck offlineCheckFeed(float grams, float gramsPerSecond,
                          ? gramsPerSecond
                          : 4.0f;
   const double durationMs = ((double)grams / (double)rate) * 1000.0;
-  if (!isfinite(durationMs) || durationMs > (double)kOfflineMaxDispenseMs + 0.0001) {
+  if (!isfinite(durationMs) || durationMs > (double)maxDispenseMs + 0.0001) {
     return OfflineFeedCheck::DURATION_TOO_LONG;
   }
   if (samplingDay) return OfflineFeedCheck::SAMPLING_DAY;
-  if (!isfinite(dailyDispensedG) || !isfinite(dailyLimitG) ||
-      dailyDispensedG + grams > dailyLimitG + 0.0001f) {
+  if (!isfinite(dailyDispensedG) || !isfinite(dailyLimitG) || dailyLimitG < 0.0f) {
+    return OfflineFeedCheck::DAILY_CAP;
+  }
+  // #1049: dailyLimitG == 0 means unlimited, so skip the daily cap check.
+  if (dailyLimitG > 0.0f && dailyDispensedG + grams > dailyLimitG + 0.0001f) {
     return OfflineFeedCheck::DAILY_CAP;
   }
   return OfflineFeedCheck::OK;

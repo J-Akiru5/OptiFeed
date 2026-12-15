@@ -1335,8 +1335,9 @@ void applyConfigToRuntime() {
   // time envelope bounds the rest (grams / gramsPerSecond <= maxDispenseMs).
   // maxGramsPerDay == 0 means unlimited, so the relay time is the only bound.
   limits.maxGramsPerDose = fw::effectiveMaxGramsPerDose(deviceConfig);
-  // #1052: the Plan A offline daily ceiling is 5,000 g or the hopper capacity
-  // when lower, composed with the server-resolved max_grams_per_day.
+  // #1052 + #1049: the gate enforces the configured daily cap (0 = unlimited)
+  // and the Plan A local hopper capacity when lower; a zero cap is never turned
+  // back into a restriction and a configured cap above 5,000 g is honored.
   limits.maxGramsPerDay = fw::offlineEffectiveDailyLimitG(deviceConfig.maxGramsPerDay,
                                                            offlineHopperCapacityG);
   limits.maxDispenseMs = (unsigned long)deviceConfig.maxDispenseMs;
@@ -4376,7 +4377,8 @@ void loadOfflineDailyState() {
   if (storedDay != today) return;
   if (!isfinite(grams) || grams <= dailyGramsDispensed) return;
   const float limit = offlineEffectiveDailyLimitNow();
-  dailyGramsDispensed = grams > limit ? limit : grams;
+  // #1049: a zero daily limit means unlimited, so only clamp to a finite cap.
+  dailyGramsDispensed = (limit > 0.0f && grams > limit) ? limit : grams;
   lastFarmDateKey = today;
   Serial.printf("[OFFLINE] daily grams restored from LittleFS: %.0f g\n",
                 dailyGramsDispensed);
@@ -5630,12 +5632,16 @@ void handleOfflineStatus() {
   }
 
   const float dailyLimit = offlineEffectiveDailyLimitNow();
+  const bool dailyUnlimited = dailyLimit <= 0.0f;
   JsonObject limits = doc["limits"].to<JsonObject>();
   limits["max_grams_per_request"] = fw::kOfflineMaxGramsPerRequest;
-  limits["max_dispense_ms"] = fw::kOfflineMaxDispenseMs;
-  limits["max_grams_per_day"] = fw::kOfflineMaxGramsPerDay;
+  // #1049: relay-time and daily caps are device-configurable (0 daily =
+  // unlimited); effective_daily_limit_g also applies the local hopper cap.
+  limits["max_dispense_ms"] = (unsigned long)deviceConfig.maxDispenseMs;
+  limits["max_grams_per_day"] = deviceConfig.maxGramsPerDay;
   limits["effective_daily_limit_g"] = dailyLimit;
   limits["daily_limit_g"] = dailyLimit;
+  limits["daily_unlimited"] = dailyUnlimited;
   limits["daily_grams_dispensed"] = dailyGramsDispensed;
   limits["daily_remaining_g"] = fw::offlineDailyRemainingG(dailyGramsDispensed, dailyLimit);
   limits["grams_per_second"] = gramsPerSecond;
@@ -5754,8 +5760,10 @@ void handleOfflineFeed() {
   const float grams = obj["grams"].as<float>();
   const bool samplingToday = offlineSamplingDayToday();
   const float dailyLimit = offlineEffectiveDailyLimitNow();
+  const unsigned long maxDispenseMs = (unsigned long)deviceConfig.maxDispenseMs;
   const fw::OfflineFeedCheck check = fw::offlineCheckFeed(
-      grams, gramsPerSecond, dailyGramsDispensed, dailyLimit, samplingToday);
+      grams, gramsPerSecond, dailyGramsDispensed, dailyLimit, samplingToday,
+      maxDispenseMs);
   if (check != fw::OfflineFeedCheck::OK) {
     const char *reason = fw::offlineFeedCheckReason(check);
     const int status = (check == fw::OfflineFeedCheck::DAILY_CAP ||
@@ -5766,7 +5774,7 @@ void handleOfflineFeed() {
     if (check == fw::OfflineFeedCheck::REQUEST_TOO_LARGE) {
       detail = "max 1000 g per request";
     } else if (check == fw::OfflineFeedCheck::DURATION_TOO_LONG) {
-      detail = "max 300000 ms per dispense";
+      detail = String("max ") + String(maxDispenseMs) + " ms per dispense";
     } else if (check == fw::OfflineFeedCheck::DAILY_CAP) {
       detail = String("daily remaining ") +
                String(fw::offlineDailyRemainingG(dailyGramsDispensed, dailyLimit), 1) + " g";

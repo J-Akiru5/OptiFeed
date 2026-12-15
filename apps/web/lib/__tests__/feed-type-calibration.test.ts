@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
 	type CalibrationRunDto,
+	type CalibrationTestSeriesDto,
 	type FeedProfileDto,
 	feedProfileInputSchema,
 	feedTypeCalibrationInputSchema,
+	feedTypeCalibrationSeriesInputSchema,
 	isDispenseRateWithinEnvelope,
 	summarizeFeedTypeCalibration,
+	toCalibrationTestSeriesDto,
 	validateGrowthBand,
 } from "@/lib/feeding/profiles";
 import {
 	CALIBRATION_ACTUAL_GRAMS_MAX,
+	CALIBRATION_SERIES_SAMPLE_COUNT_MAX,
+	CALIBRATION_TEST_SECONDS_MAX,
+	CALIBRATION_TEST_SECONDS_MIN,
 	GRAMS_PER_SECOND_MAX,
 	GRAMS_PER_SECOND_MIN,
 } from "@/lib/limits";
@@ -182,6 +188,41 @@ describe("summarizeFeedTypeCalibration", () => {
 		expect(result.rateGPerSecond).toBe(7);
 		expect(result.calibratedDeviceCount).toBe(1);
 	});
+
+	it("attaches the latest saved series only when calibrated, and leaves legacy rows null", () => {
+		const series = { id: "series-1" } as CalibrationTestSeriesDto;
+		const calibrated = summarizeFeedTypeCalibration({
+			feedProfileId: "profile-1",
+			feedType: "Grower",
+			profile: profile(),
+			runs: [run()],
+			pendingCount: 0,
+			deviceCount: 1,
+			latestSeries: series,
+		});
+		expect(calibrated.latestSeries).toBe(series);
+
+		const legacy = summarizeFeedTypeCalibration({
+			feedProfileId: "profile-1",
+			feedType: "Grower",
+			profile: profile(),
+			runs: [run()],
+			pendingCount: 0,
+			deviceCount: 1,
+		});
+		expect(legacy.latestSeries).toBeNull();
+
+		const uncalibrated = summarizeFeedTypeCalibration({
+			feedProfileId: "profile-1",
+			feedType: "Grower",
+			profile: profile(),
+			runs: [],
+			pendingCount: 0,
+			deviceCount: 1,
+			latestSeries: series,
+		});
+		expect(uncalibrated.latestSeries).toBeNull();
+	});
 });
 
 describe("feedTypeCalibrationInputSchema", () => {
@@ -214,6 +255,156 @@ describe("feedTypeCalibrationInputSchema", () => {
 				measuredGrams: CALIBRATION_ACTUAL_GRAMS_MAX + 0.1,
 			}).success,
 		).toBe(false);
+	});
+});
+
+describe("feedTypeCalibrationSeriesInputSchema", () => {
+	const valid = {
+		feedProfileId: "profile-1",
+		durationMs: 10_000,
+		samples: [100, 145, 120, 125, 160, 155, 160, 155],
+	};
+
+	it("accepts an ordered series and defaults the saved statistic to the recommended median", () => {
+		const parsed = feedTypeCalibrationSeriesInputSchema.parse(valid);
+		expect(parsed).toEqual({ ...valid, rateStrategy: "median" });
+		expect(
+			feedTypeCalibrationSeriesInputSchema.parse({
+				...valid,
+				rateStrategy: "mean",
+				deviceId: " device-1 ",
+			}),
+		).toMatchObject({ rateStrategy: "mean", deviceId: "device-1" });
+	});
+
+	it("accepts the full 1–20 sample range and the minimum/maximum durations", () => {
+		expect(
+			feedTypeCalibrationSeriesInputSchema.safeParse({
+				...valid,
+				durationMs: CALIBRATION_TEST_SECONDS_MIN * 1000,
+				samples: [10],
+			}).success,
+		).toBe(true);
+		expect(
+			feedTypeCalibrationSeriesInputSchema.safeParse({
+				...valid,
+				durationMs: CALIBRATION_TEST_SECONDS_MAX * 1000,
+				samples: Array.from({ length: CALIBRATION_SERIES_SAMPLE_COUNT_MAX }, () => 150),
+			}).success,
+		).toBe(true);
+	});
+
+	it("rejects empty, oversized and non-positive/non-finite sample lists", () => {
+		expect(feedTypeCalibrationSeriesInputSchema.safeParse({ ...valid, samples: [] }).success).toBe(
+			false,
+		);
+		expect(
+			feedTypeCalibrationSeriesInputSchema.safeParse({
+				...valid,
+				samples: Array.from({ length: CALIBRATION_SERIES_SAMPLE_COUNT_MAX + 1 }, () => 150),
+			}).success,
+		).toBe(false);
+		for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+			expect(
+				feedTypeCalibrationSeriesInputSchema.safeParse({ ...valid, samples: [150, bad] }).success,
+			).toBe(false);
+		}
+		expect(
+			feedTypeCalibrationSeriesInputSchema.safeParse({
+				...valid,
+				samples: [150, CALIBRATION_ACTUAL_GRAMS_MAX + 0.1],
+			}).success,
+		).toBe(false);
+	});
+
+	it("rejects durations outside the whole-second test bounds and unknown strategies", () => {
+		for (const durationMs of [
+			0,
+			-1_000,
+			(CALIBRATION_TEST_SECONDS_MIN - 1) * 1000,
+			CALIBRATION_TEST_SECONDS_MAX * 1000 + 1,
+			10_000.5,
+			Number.NaN,
+		]) {
+			expect(
+				feedTypeCalibrationSeriesInputSchema.safeParse({ ...valid, durationMs }).success,
+				String(durationMs),
+			).toBe(false);
+		}
+		expect(
+			feedTypeCalibrationSeriesInputSchema.safeParse({ ...valid, rateStrategy: "max" }).success,
+		).toBe(false);
+		expect(
+			feedTypeCalibrationSeriesInputSchema.safeParse({ ...valid, feedProfileId: " " }).success,
+		).toBe(false);
+	});
+});
+
+describe("toCalibrationTestSeriesDto", () => {
+	it("maps stored rows and preserves sample order", () => {
+		const createdAt = new Date("2026-12-15T10:00:00.000Z");
+		const dto = toCalibrationTestSeriesDto({
+			id: "series-1",
+			calibrationRunId: "run-1",
+			sampleCount: 2,
+			meanGrams: 140,
+			medianGrams: 150,
+			minGrams: 100,
+			maxGrams: 160,
+			rangeGrams: 60,
+			sampleStdDevGrams: 22.36,
+			meanRateGPerSecond: 14,
+			medianRateGPerSecond: 15,
+			minRateGPerSecond: 10,
+			maxRateGPerSecond: 16,
+			sampleStdDevRateGPerSecond: 2.236,
+			plusMinusGrams: 22.36,
+			plusMinusRateGPerSecond: 2.236,
+			plusMinusPctOfMean: 15.97,
+			recommendedRateGPerSecond: 15,
+			selectedRateGPerSecond: 15,
+			rateStrategy: "median",
+			createdAt,
+			samples: [
+				{
+					sampleIndex: 1,
+					measuredGrams: 100,
+					rateGPerSecond: 10,
+					deviationGrams: -40,
+					deviationRateGPerSecond: -4,
+				},
+				{
+					sampleIndex: 2,
+					measuredGrams: 160,
+					rateGPerSecond: 16,
+					deviationGrams: 20,
+					deviationRateGPerSecond: 2,
+				},
+			],
+		});
+		expect(dto).toMatchObject({
+			id: "series-1",
+			calibrationRunId: "run-1",
+			rateStrategy: "median",
+			selectedRateGPerSecond: 15,
+			createdAt: createdAt.toISOString(),
+			samples: [
+				{
+					index: 1,
+					measuredGrams: 100,
+					rateGPerSecond: 10,
+					deviationGrams: -40,
+					deviationRateGPerSecond: -4,
+				},
+				{
+					index: 2,
+					measuredGrams: 160,
+					rateGPerSecond: 16,
+					deviationGrams: 20,
+					deviationRateGPerSecond: 2,
+				},
+			],
+		});
 	});
 });
 

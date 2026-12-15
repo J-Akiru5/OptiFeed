@@ -121,6 +121,14 @@ export const CALIBRATION_TEST_SECONDS_MAX = CALIBRATION_MAX_DISPENSE_MS / 1000;
 export const CALIBRATION_TEST_GRAMS_MAX = CALIBRATION_MAX_GRAMS;
 export const CALIBRATION_ACTUAL_GRAMS_MAX = CALIBRATION_MAX_GRAMS;
 
+// Multi-sample feed-test series (timed test recording + statistics). A series
+// records every weighed output of the same test duration, e.g. a 10 s test with
+// 10 samples. The bounds keep the sample list small enough to review by hand and
+// match the server schema in lib/feeding/profiles.ts.
+export const CALIBRATION_SERIES_SAMPLE_COUNT_MIN = 1;
+export const CALIBRATION_SERIES_SAMPLE_COUNT_MAX = 20;
+export const CALIBRATION_SERIES_DEFAULT_SAMPLE_COUNT = 10;
+
 // Target check (issue #191): dispense an exact target, weigh it, and correct
 // grams per second from the error. The target bounds are the calibration
 // limits; ±5% is the acceptance window.

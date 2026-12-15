@@ -3,19 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * Applying a predicted feed amount is a write to hardware, so every safety
  * layer is asserted with both an allow and a deny case: write access, pond and
- * device ownership, the 1–5,000 g sanity range, the daily ceiling split over
- * the day's meals, the ±50% deviation veto, and the compare-and-swap that
- * refuses to overwrite a concurrent schedule change.
+ * device ownership, the 1–5,000 g sanity range, the ±50% deviation veto, and
+ * the compare-and-swap that refuses to overwrite a concurrent schedule change.
+ * There is no daily gram ceiling any more.
  */
 
-const {
-	prisma,
-	tx,
-	getActivePond,
-	getCurrentPondOwnerId,
-	requireWriteAccess,
-	resolveCurrentSchedule,
-} = vi.hoisted(() => {
+const { prisma, tx, getActivePond, getCurrentPondOwnerId, requireWriteAccess } = vi.hoisted(() => {
 	const tx = {
 		energyDevice: { updateMany: vi.fn() },
 		deviceStateEvent: { create: vi.fn() },
@@ -30,14 +23,12 @@ const {
 		getActivePond: vi.fn(),
 		getCurrentPondOwnerId: vi.fn(),
 		requireWriteAccess: vi.fn(),
-		resolveCurrentSchedule: vi.fn(),
 	};
 });
 
 vi.mock("@/lib/prisma", () => ({ default: prisma }));
 vi.mock("@/lib/auth/session", () => ({ getCurrentPondOwnerId, requireWriteAccess }));
 vi.mock("@/lib/pond-selection", () => ({ getActivePond }));
-vi.mock("@/lib/schedule/resolve-current", () => ({ resolveCurrentSchedule }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { applyPredictedGrams } from "@/lib/actions/prediction";
@@ -48,7 +39,6 @@ const DEVICE = {
 	pondId: "pond-1",
 	gramsPerFeeding: 140,
 	hopperCapacityG: null,
-	dailyCapG: null,
 };
 
 beforeEach(() => {
@@ -57,7 +47,6 @@ beforeEach(() => {
 	getCurrentPondOwnerId.mockResolvedValue("farm-a");
 	getActivePond.mockResolvedValue({ id: "pond-1" });
 	prisma.energyDevice.findFirst.mockResolvedValue(DEVICE);
-	resolveCurrentSchedule.mockResolvedValue({ feedsPerDay: 4, feedingRatePct: 3 });
 	tx.energyDevice.updateMany.mockResolvedValue({ count: 1 });
 	tx.deviceStateEvent.create.mockResolvedValue({});
 	prisma.$transaction.mockImplementation(async (fn: (client: typeof tx) => Promise<boolean>) =>
@@ -126,20 +115,18 @@ describe("schema range", () => {
 		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 
-	it("rejects absurd input above the 50,000 g sanity bound (#1049)", async () => {
-		const result = await applyPredictedGrams("dev-1", 50001);
+	it("rejects absurd input above the 5,000 g sanity bound", async () => {
+		const result = await applyPredictedGrams("dev-1", 5001);
 
 		expect(result.success).toBe(false);
-		expect(result.error).toContain("50000 g");
+		expect(result.error).toContain("5000 g");
 		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 
-	it("accepts a value above 1,000 g inside the daily ceiling", async () => {
-		resolveCurrentSchedule.mockResolvedValue({ feedsPerDay: 2, feedingRatePct: 3 });
+	it("accepts a value above 1,000 g inside the sanity bound", async () => {
 		prisma.energyDevice.findFirst.mockResolvedValue({
 			...DEVICE,
 			gramsPerFeeding: 1200,
-			dailyCapG: 5000,
 		});
 		tx.energyDevice.updateMany.mockResolvedValue({ count: 1 });
 
@@ -169,37 +156,30 @@ describe("schema range", () => {
 	});
 });
 
-describe("device ceiling", () => {
-	it("refuses a value above the daily cap divided by the meal count", async () => {
-		// Default 2,000 g daily ceiling over 4 meals → 500 g per meal.
-		const result = await applyPredictedGrams("dev-1", 600, { source: "ai" });
+describe("no daily or hopper feed ceiling", () => {
+	it("accepts a dose that exceeds the old daily ceiling divided by meals", async () => {
+		// 1000 g → 1200 g is a 20% change, inside the ±50% deviation band. The
+		// old 2,000 g / 4 meals = 500 g ceiling no longer refuses it.
+		prisma.energyDevice.findFirst.mockResolvedValue({ ...DEVICE, gramsPerFeeding: 1000 });
 
-		expect(result).toEqual({
-			success: false,
-			error: "That amount exceeds today's daily ceiling divided over 4 meals (500.0 g per meal).",
-		});
-		expect(tx.energyDevice.updateMany).not.toHaveBeenCalled();
+		const result = await applyPredictedGrams("dev-1", 1200, { source: "ai" });
+
+		expect(result).toMatchObject({ success: true, newGrams: 1200 });
 	});
 
-	it("uses the hopper size when it is smaller than the daily ceiling", async () => {
-		prisma.energyDevice.findFirst.mockResolvedValue({ ...DEVICE, hopperCapacityG: 400 });
+	it("does not use hopper capacity as a feed ceiling", async () => {
+		prisma.energyDevice.findFirst.mockResolvedValue({ ...DEVICE, hopperCapacityG: 100 });
 
 		const result = await applyPredictedGrams("dev-1", 150);
 
-		expect(result).toMatchObject({
-			success: false,
-			error: expect.stringContaining("100.0 g"),
-		});
+		expect(result).toMatchObject({ success: true, newGrams: 150 });
 	});
 
-	it("applies the device ceiling before the deviation band", async () => {
-		// 500 g is exactly the 4-meal ceiling, so the ceiling check passes and the
-		// ±50% band is what refuses the change from 140 g.
+	it("still applies the ±50% deviation band", async () => {
 		const result = await applyPredictedGrams("dev-1", 500);
 
 		expect(result.success).toBe(false);
 		expect(result.error).toContain("safety threshold");
-		expect(result.error).not.toContain("daily ceiling divided");
 	});
 });
 
@@ -301,7 +281,7 @@ describe("successful apply", () => {
 		await applyPredictedGrams("dev-1", 150, {
 			source: "human" as never,
 			confidence: "certain" as never,
-			// Above the 50,000 g sanity bound (#1049) the client must not be trusted.
+			// Above the 5,000 g sanity bound the client must not be trusted.
 			baselineGrams: 60_000,
 		});
 
@@ -309,7 +289,7 @@ describe("successful apply", () => {
 		expect(metadata).toMatchObject({
 			predictionSource: null,
 			predictionConfidence: null,
-			predictionBaselineGrams: 50_000,
+			predictionBaselineGrams: 5_000,
 		});
 	});
 

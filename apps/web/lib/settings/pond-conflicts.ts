@@ -1,10 +1,4 @@
 import { dailyFeedG, feedPerMealG, totalBiomassG } from "@/lib/feed-calc";
-import {
-	MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
-	clamp,
-	normalizeDailyCapG,
-	resolveDailyCapG,
-} from "@/lib/limits-core";
 import type { PondSettingsField } from "./pond-fields";
 
 /**
@@ -12,16 +6,10 @@ import type { PondSettingsField } from "./pond-fields";
  *
  * The pond settings (feeding rate, feeds per day, population, biomass) are the
  * source of truth: they produce the grams the feeder must dispense. The device
- * has three limits that can disagree with that number:
- *
- *  - its daily ceiling (`EnergyDevice.dailyCapG`, possibly lowered by the
- *    platform factor or the calibrated hopper capacity), and
- *  - the relay-time window (`gramsPerSecond x maxDispenseMs`).
- *
- * The daily ceiling is the only gram cap; the relay-time window is a hardware
- * limit, not a gram cap. This module only computes the disagreement. It never
- * writes and never relaxes a limit; the caller shows the conflict and offers to
- * move a *setting* (never a hard maximum) to the pond value.
+ * has a relay-time window (`gramsPerSecond x maxDispenseMs`) that can disagree
+ * with a per-meal dose; there is no daily gram ceiling. This module only
+ * computes the disagreement. It never writes and never relaxes a limit; the
+ * caller shows the conflict and links to the device setting.
  *
  * It is intentionally free of Prisma and `"use server"` so the client form can
  * run the same arithmetic live and a unit test can pin every boundary.
@@ -37,9 +25,8 @@ export interface PondFeedPreview {
 	perMealG: number | null;
 	/**
 	 * Meals x rounded per-meal grams: the daily total the device will actually
-	 * be scheduled for, which is what the daily-cap guard multiplies. It can
-	 * differ from `dailyG` by a cent because `gramsPerFeeding` is stored rounded,
-	 * so the conflict check uses this number.
+	 * be scheduled for. It can differ from `dailyG` by a cent because
+	 * `gramsPerFeeding` is stored rounded.
 	 */
 	scheduledDailyG: number | null;
 }
@@ -114,87 +101,34 @@ export function buildPondFeedPreview(input: PondFeedInput): PondFeedPreview {
 	};
 }
 
-/** Which layer produced the effective daily ceiling. */
-export type PondDailyCapSource = "device" | "platform" | "hopper";
-
 export interface PondDeviceConstraints {
 	deviceId: string;
-	/** The stored ceiling; null means the 2,000 g default, 0 means unlimited. */
-	configuredDailyCapG: number | null;
-	/** The ceiling actually enforced by `resolveDailyCapG`; 0 = unlimited. */
-	effectiveDailyCapG: number;
-	dailyCapSource: PondDailyCapSource;
 	gramsPerSecond: number;
-	/** Resolved per-device relay-time limit. */
 	maxDispenseMs: number;
-	hopperCapacityG: number | null;
 }
 
 export interface PondDeviceConstraintInput {
 	deviceId: string;
-	configuredDailyCapG: number | null;
-	hopperCapacityG: number | null;
 	gramsPerSecond: number;
 	maxDispenseMs: number;
-	dailyCapFactor: number;
 }
 
-/**
- * Turn the stored device row plus the platform caps into the effective limits.
- *
- * Uses `resolveDailyCapG`, the one daily-cap implementation, so the conflict a
- * reader sees here is the same number the ingest and feed paths enforce.
- */
+/** Turn the device row plus the platform relay-time cap into the limits. */
 export function buildPondDeviceConstraints(
 	input: PondDeviceConstraintInput,
 ): PondDeviceConstraints {
-	const configured = normalizeDailyCapG(input.configuredDailyCapG);
-	const factor =
-		typeof input.dailyCapFactor === "number" && Number.isFinite(input.dailyCapFactor)
-			? clamp(input.dailyCapFactor, 0, 1)
-			: 1;
-	const hopper =
-		typeof input.hopperCapacityG === "number" &&
-		Number.isFinite(input.hopperCapacityG) &&
-		input.hopperCapacityG > 0
-			? input.hopperCapacityG
-			: null;
-	const effectiveDailyCapG = resolveDailyCapG({
-		configuredCapG: input.configuredDailyCapG,
-		hopperCapacityG: input.hopperCapacityG,
-		dailyCapFactor: factor,
-	});
-	if (configured === 0) {
-		// 0 is the explicit unlimited sentinel: neither the platform factor nor
-		// the hopper turns it into a finite daily ceiling.
-		return {
-			deviceId: input.deviceId,
-			configuredDailyCapG: input.configuredDailyCapG,
-			effectiveDailyCapG: 0,
-			dailyCapSource: "device",
-			gramsPerSecond: input.gramsPerSecond,
-			maxDispenseMs: input.maxDispenseMs,
-			hopperCapacityG: hopper,
-		};
-	}
-	const platformCapped = configured * factor;
-	// `hopper <= platformCapped` (not `<`) is deliberate: when the two tie, the
-	// hopper is the physical reason the ceiling cannot be raised from this form.
-	const dailyCapSource: PondDailyCapSource =
-		hopper !== null && hopper <= platformCapped ? "hopper" : factor < 1 ? "platform" : "device";
-
 	return {
 		deviceId: input.deviceId,
-		configuredDailyCapG: input.configuredDailyCapG,
-		effectiveDailyCapG,
-		dailyCapSource,
 		gramsPerSecond: input.gramsPerSecond,
 		maxDispenseMs: input.maxDispenseMs,
-		hopperCapacityG: hopper,
 	};
 }
 
-export type PondConflictCode = "daily-ceiling" | "relay-time";
+/** Result codes for a dose check. */
+export type PondConflictCode = "relay-time";
+
+/** A conflict the pond settings form can show (relay time only). */
+export type PondDeviceConflictCode = "relay-time";
 
 /**
  * The biggest dose the feeder can run in one meal: the relay-time window.
@@ -219,43 +153,30 @@ export function maxDosePerMealG(constraints: {
 /**
  * Which limit a candidate per-meal dose breaks.
  *
- * The relay window comes first: a meal the feeder cannot finish is worse than a
- * day that is a little over the gram cap, and the daily ceiling is the only
- * gram cap. This is the same arithmetic the conflict cards use, so the server
- * writers and the form can never disagree about what the feeder can run.
+ * The relay window is the hardware limit: a meal the feeder cannot finish in
+ * one relay run. There is no daily gram ceiling.
  */
 export function detectDoseViolation({
 	grams,
-	feedsPerDay,
 	constraints,
 }: {
 	grams: number;
-	feedsPerDay: number;
+	/** Accepted for caller compatibility; no daily ceiling is checked. */
+	feedsPerDay?: number;
 	constraints: {
 		gramsPerSecond: number;
 		maxDispenseMs: number;
-		effectiveDailyCapG: number;
 	};
 }): PondConflictCode | null {
 	if (!Number.isFinite(grams) || grams <= 0) return null;
 
 	const maxDoseG = maxDosePerMealG(constraints);
 	if (maxDoseG !== null && grams > maxDoseG + EPSILON_G) return "relay-time";
-
-	const dailyG = grams * feedsPerDay;
-	// effectiveDailyCapG 0 is the unlimited sentinel, not a 0 g allowance.
-	if (
-		constraints.effectiveDailyCapG > 0 &&
-		Number.isFinite(dailyG) &&
-		dailyG > constraints.effectiveDailyCapG + EPSILON_G
-	) {
-		return "daily-ceiling";
-	}
 	return null;
 }
 
 export interface PondDeviceConflict {
-	code: PondConflictCode;
+	code: PondDeviceConflictCode;
 	/** The pond field whose value produces this conflict. */
 	field: PondSettingsField;
 	deviceId: string;
@@ -281,14 +202,8 @@ export interface PondDeviceConflict {
 
 export const HARDWARE_SETTINGS_ROUTE = "/dashboard/settings/hardware";
 
-/** The daily-ceiling control on the hardware screen (input id is dynamic). */
-export const DAILY_CEILING_TARGET = "device-daily-ceiling";
 /** The calibration control on the hardware screen. */
 export const CALIBRATION_TARGET = "calibration-form";
-
-export function dailyCeilingHref(): string {
-	return `${HARDWARE_SETTINGS_ROUTE}#daily-ceiling`;
-}
 
 export function calibrationHref(): string {
 	return `${HARDWARE_SETTINGS_ROUTE}#calibration`;
@@ -315,24 +230,6 @@ export function detectPondDeviceConflicts(
 		deviceId: constraints.deviceId,
 		route: HARDWARE_SETTINGS_ROUTE,
 	};
-
-	if (constraints.effectiveDailyCapG > 0 && dailyG > constraints.effectiveDailyCapG + EPSILON_G) {
-		const aboveHardMax = dailyG > MAX_FEED_GRAMS_PER_DAY_PER_DEVICE;
-		const canUsePondValue = constraints.dailyCapSource === "device" && !aboveHardMax;
-		conflicts.push({
-			...base,
-			code: "daily-ceiling",
-			field: "feedingRatePct",
-			pondValueG: dailyG,
-			deviceValueG: constraints.effectiveDailyCapG,
-			target: DAILY_CEILING_TARGET,
-			href: dailyCeilingHref(),
-			canUsePondValue,
-			pondValueToApplyG: canUsePondValue ? Math.ceil(dailyG) : null,
-			aboveHardMax,
-			suggestedFeedsPerDay: null,
-		});
-	}
 
 	const maxDoseG = maxDosePerMealG(constraints);
 	if (maxDoseG !== null && maxDoseG > 0 && perMealG > maxDoseG + EPSILON_G) {

@@ -1,9 +1,8 @@
 import { STALE_DISPATCHED_MS } from "@/lib/constants";
 import { DEVICE_HEALTH_EVENT, healthFromMetadata } from "@/lib/device-health-model";
 import { isDeviceUnreachable } from "@/lib/device-status";
-import { manilaDayRange } from "@/lib/feed/day";
 import type { FirmwareValues } from "@/lib/firmware/config";
-import { MAX_ACCEPTED_FEED_GRAMS, feedNowLimitMessage, resolveFeedNowLimitG } from "@/lib/limits";
+import { MAX_ACCEPTED_FEED_GRAMS } from "@/lib/limits";
 import type { DeviceStatusPolicy } from "@/lib/device-status";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
 import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
@@ -43,8 +42,7 @@ export type ManualFeedFailureCode =
 	| "safe_mode"
 	| "invalid_grams"
 	| "dispense_too_long"
-	| "in_progress"
-	| "daily_cap";
+	| "in_progress";
 
 export type ManualFeedOutcome =
 	| { ok: true; requestId: string; alreadyPending: boolean }
@@ -107,8 +105,8 @@ function isUniqueViolation(error: unknown): boolean {
 
 /**
  * Serialise every manual-feed decision for one device. The row lock is the
- * serialisation point for the pending check, the daily-cap aggregate, the
- * request insert and the audit insert.
+ * serialisation point for the pending check, the request insert and the audit
+ * insert.
  *
  * The tenant path scopes the lock through the pond owner, so naming another
  * farm's device neither locks nor reveals it. The platform path has already
@@ -151,10 +149,9 @@ async function lockDeviceRow(db: CommandDb, input: ManualFeedInput): Promise<voi
  * its rollback.
  *
  * Order matters: scope, fallow, stale cleanup, offline, basic amount validation,
- * duplicate checks, the remaining daily ceiling, relay-time cap, then the
- * write. The daily ceiling is the only gram cap; a refusal returns a code and
- * message and writes no FeedRequest, so a remote command that safety rejects
- * can never look like it was accepted.
+ * duplicate checks, the relay-time cap, then the write. There is no daily gram
+ * ceiling; a refusal returns a code and message and writes no FeedRequest, so
+ * a remote command that safety rejects can never look like it was accepted.
  */
 /**
  * The platform settings the manual-feed decision needs.
@@ -166,7 +163,7 @@ async function lockDeviceRow(db: CommandDb, input: ManualFeedInput): Promise<voi
  * outlast the transaction budget and abort the command with P2028 ("query
  * cannot be executed on an expired transaction"). The member then sees the
  * generic "Failed to create feed request" even though nothing is wrong with
- * the pond, the device, or the daily ceiling.
+ * the pond or the device.
  */
 type ManualFeedSettings = {
 	feedingLimits: FeedingCaps;
@@ -244,7 +241,6 @@ async function queueManualFeedRequest(
 			gramsPerSecond: true,
 			lastSeenAt: true,
 			hopperCapacityG: true,
-			dailyCapG: true,
 			maxDispensesPerHour: true,
 			minDispenseGapS: true,
 			maxDispenseMs: true,
@@ -308,7 +304,7 @@ async function queueManualFeedRequest(
 	if (!Number.isFinite(requestedGrams) || requestedGrams < 1) {
 		return { ok: false, code: "invalid_grams", error: "Feed amount must be at least 1 g" };
 	}
-	// Sanity bound only, not a feed cap: the daily ceiling below is the limit.
+	// Sanity bound only: rejects impossible input, not a feeding cap.
 	if (requestedGrams > MAX_ACCEPTED_FEED_GRAMS) {
 		return {
 			ok: false,
@@ -336,48 +332,14 @@ async function queueManualFeedRequest(
 	}
 
 	// #1049: resolve the per-device limits (platform caps + gate defaults +
-	// device overrides). 0 for dailyCapG means unlimited/no daily limit.
+	// device overrides). The daily feed ceiling was removed by #1053.
 	const resolved = resolveDispensingLimits({
 		device,
 		feedingCaps: settings.feedingLimits,
 		gates: settings.firmwareGates,
 	});
-	const dailyCapG = resolved.dailyCapG;
 	const maxDispenseMs = resolved.maxDispenseMs;
-	const day = manilaDayRange();
-	const today = await db.feedRequest.aggregate({
-		where: {
-			deviceId: input.deviceId,
-			status: { in: ["pending", "dispatched", "completed"] },
-			createdAt: { gte: day.start, lt: day.end },
-		},
-		_sum: { grams: true },
-	});
-	const usedTodayG = today._sum.grams ?? 0;
-	const feedNowLimit = resolveFeedNowLimitG({
-		dailyCapG,
-		usedTodayG,
-	});
-
-	// Issue #387 / #398: the remaining daily ceiling is the only gram cap. An
-	// explicit amount over it is refused with the numbers and where to change
-	// it; the default dose is clamped so the button still works for whatever
-	// allowance is left.
-	const explicitRequest = typeof input.grams === "number";
-	if (explicitRequest && requestedGrams > feedNowLimit.effectiveG + 1e-9) {
-		return { ok: false, code: "daily_cap", error: feedNowLimitMessage(feedNowLimit) };
-	}
-
-	const feedGrams = explicitRequest
-		? requestedGrams
-		: Math.min(requestedGrams, feedNowLimit.effectiveG);
-	if (feedGrams < 1) {
-		return {
-			ok: false,
-			code: "daily_cap",
-			error: `${feedNowLimitMessage(feedNowLimit)} Try again after midnight (Asia/Manila).`,
-		};
-	}
+	const feedGrams = requestedGrams;
 
 	if (device.gramsPerSecond > 0 && feedGrams / device.gramsPerSecond > maxDispenseMs / 1000) {
 		return {

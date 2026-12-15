@@ -170,9 +170,9 @@ export async function saveHopperCalibration(
 		await requirePermission("manage_schedule");
 
 		// A server action is a public entry point: the form bounds are not a
-		// guard. A zero capacity silently raises the daily feed cap to the hard
-		// maximum, and NaN or an inverted full/empty pair makes every feed-level
-		// percentage meaningless on the device.
+		// guard. A zero capacity makes every feed-level and days-remaining
+		// estimate meaningless, and NaN or an inverted full/empty pair breaks
+		// the device's level calculation.
 		const parsed = hopperCalibrationSchema.safeParse(data);
 		if (!parsed.success) {
 			return { success: false, error: formatZodError(parsed.error) };
@@ -189,8 +189,8 @@ export async function saveHopperCalibration(
 		}
 
 		// The capacity is derived here, never trusted from the client: the
-		// stored number feeds the daily-cap ceiling and the days-of-feed
-		// estimate, so the server recomputes it from the same pure helper the
+		// stored number feeds the days-of-feed estimate and the feed-level
+		// reading, so the server recomputes it from the same pure helper the
 		// form previews. A save without a diameter keeps the capacity the
 		// device already had (rows calibrated before #415).
 		const density = parsed.data.hopperBulkDensityGCm3 ?? DEFAULT_HOPPER_BULK_DENSITY_G_CM3;

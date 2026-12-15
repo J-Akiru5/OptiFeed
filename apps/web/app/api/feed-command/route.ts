@@ -41,7 +41,6 @@ type DeviceConfig = {
 	waterTempExpected: boolean;
 	hopperExpected: boolean;
 	hopperCapacityG: number | null;
-	dailyCapG: number | null;
 	// #1049: optional per-device dispensing limits; null keeps the default.
 	maxDispensesPerHour: number | null;
 	minDispenseGapS: number | null;
@@ -73,8 +72,8 @@ function deviceConfig(device: DeviceConfig) {
 }
 
 /**
- * The 1.7.0 `config` object (I-100). Device values and the resolved daily
- * ceiling overlay the stored platform gates, then every value is clamped into
+ * The 1.7.0 `config` object (I-100). Device values and the resolved dispensing
+ * limits overlay the stored platform gates, then every value is clamped into
  * the envelope the firmware enforces. `rev` is a hash of the whole object, so
  * the heartbeat echo tells ops whether the unit applied this exact config.
  */
@@ -106,9 +105,8 @@ async function firmwareConfigFor(device: DeviceConfig) {
 			hopperExpected: device.hopperExpected,
 			hopperFullCm: device.hopperFullCm,
 			hopperEmptyCm: device.hopperEmptyCm,
-			// #1049: resolved per-device limits; 0 for daily grams or hourly
-			// dispenses means unlimited and must pass through to the firmware.
-			dailyCapG: resolved.dailyCapG,
+			// #1049: resolved per-device limits; 0 for hourly dispenses means
+			// unlimited and must pass through to the firmware.
 			maxDispenseMs: resolved.maxDispenseMs,
 			maxDispensesPerHour: resolved.maxDispensesPerHour,
 			minDispenseGapS: resolved.minDispenseGapS,
@@ -215,7 +213,7 @@ export const GET = withApi(
 
 			if (pendingRequest) {
 				// The 5,000 g clamp is a payload sanity bound, not a feed cap: the
-				// daily ceiling is enforced when the request is queued.
+				// command path re-checks the request when it is queued.
 				const calibration = pendingRequest.kind === "calibration";
 
 				return Response.json({

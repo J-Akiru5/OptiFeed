@@ -212,45 +212,24 @@ describe("requestFeed", () => {
 		expect(mockFeedRequest.create).not.toHaveBeenCalled();
 	});
 
-	it("rejects absurd input above the 50,000 g sanity bound (#1049)", async () => {
+	it("rejects absurd input above the 5,000 g sanity bound", async () => {
 		mockEnergyDevice.findFirst.mockResolvedValue(onlineDevice());
 		// biome-ignore lint/suspicious/noExplicitAny: test mock
 		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
 
 		const { requestFeed } = await import("@/lib/actions/energy");
-		const result = await requestFeed("device-1", 50001);
+		const result = await requestFeed("device-1", 5001);
 
 		expect(result).toEqual({
 			success: false,
-			error: "Feed amount cannot exceed 50000 g.",
+			error: "Feed amount cannot exceed 5000 g.",
 		});
 		expect(mockFeedRequest.create).not.toHaveBeenCalled();
 	});
 
-	it("accepts a dose above 5,000 g when the configurable ceiling allows it", async () => {
+	it("allows a dose above 1,000 g when the relay window allows it", async () => {
 		mockEnergyDevice.findFirst.mockResolvedValue(
-			onlineDevice({ gramsPerFeeding: 8000, dailyCapG: 20000, gramsPerSecond: 50 }),
-		);
-		// biome-ignore lint/suspicious/noExplicitAny: test mock
-		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
-		// biome-ignore lint/suspicious/noExplicitAny: test mock
-		mockFeedRequest.create.mockResolvedValue({ id: "req-1" } as any);
-		// biome-ignore lint/suspicious/noExplicitAny: test mock
-		mockDeviceStateEvent.create.mockResolvedValue({} as any);
-		mockDeviceStateEvent.findFirst.mockResolvedValue(null);
-
-		const { requestFeed } = await import("@/lib/actions/energy");
-		const result = await requestFeed("device-1", 8000);
-
-		expect(result).toEqual({ success: true });
-		expect(mockFeedRequest.create).toHaveBeenCalledWith({
-			data: { deviceId: "device-1", grams: 8000, status: "pending" },
-		});
-	});
-
-	it("allows a dose above 1,000 g when the daily ceiling allows it", async () => {
-		mockEnergyDevice.findFirst.mockResolvedValue(
-			onlineDevice({ gramsPerFeeding: 1500, dailyCapG: 2000, gramsPerSecond: 50 }),
+			onlineDevice({ gramsPerFeeding: 1500, gramsPerSecond: 50 }),
 		);
 		// biome-ignore lint/suspicious/noExplicitAny: test mock
 		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
@@ -269,33 +248,11 @@ describe("requestFeed", () => {
 		});
 	});
 
-	it("accepts a dose exactly at the remaining daily ceiling", async () => {
+	it("does not clip the default dose when today's usage is already high", async () => {
+		// The pond is configured for 2,110.06 g per meal. Today's usage is well
+		// above the old 2,000 g daily ceiling, but there is no daily cap now.
 		mockEnergyDevice.findFirst.mockResolvedValue(
-			onlineDevice({ gramsPerFeeding: 400, dailyCapG: 2000 }),
-		);
-		// biome-ignore lint/suspicious/noExplicitAny: test mock
-		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
-		mockFeedRequest.aggregate.mockResolvedValue({ _sum: { grams: 1900 } } as never);
-		// biome-ignore lint/suspicious/noExplicitAny: test mock
-		mockFeedRequest.create.mockResolvedValue({ id: "req-1" } as any);
-		// biome-ignore lint/suspicious/noExplicitAny: test mock
-		mockDeviceStateEvent.create.mockResolvedValue({} as any);
-		mockDeviceStateEvent.findFirst.mockResolvedValue(null);
-
-		const { requestFeed } = await import("@/lib/actions/energy");
-		const result = await requestFeed("device-1", 100);
-
-		expect(result).toEqual({ success: true });
-		expect(mockFeedRequest.create).toHaveBeenCalledWith({
-			data: { deviceId: "device-1", grams: 100, status: "pending" },
-		});
-	});
-
-	it("caps the default dose to the remaining daily ceiling, not a per-meal limit", async () => {
-		// The pond is configured for 2,110.06 g per meal, but only 400 g is left
-		// today: the default dose is clamped to the daily allowance.
-		mockEnergyDevice.findFirst.mockResolvedValue(
-			onlineDevice({ gramsPerFeeding: 2110.06, dailyCapG: 1000, gramsPerSecond: 50 }),
+			onlineDevice({ gramsPerFeeding: 2110.06, gramsPerSecond: 50 }),
 		);
 		// biome-ignore lint/suspicious/noExplicitAny: test mock
 		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
@@ -311,29 +268,30 @@ describe("requestFeed", () => {
 
 		expect(result).toEqual({ success: true });
 		expect(mockFeedRequest.create).toHaveBeenCalledWith({
-			data: { deviceId: "device-1", grams: 400, status: "pending" },
+			data: { deviceId: "device-1", grams: 2110.06, status: "pending" },
 		});
 	});
 
-	it("rejects above the remaining daily ceiling and names the number", async () => {
+	it("accepts an explicit dose even after today's usage passed the old ceiling", async () => {
 		mockEnergyDevice.findFirst.mockResolvedValue(
-			onlineDevice({ gramsPerFeeding: 1000, dailyCapG: 2000 }),
+			onlineDevice({ gramsPerFeeding: 1000, gramsPerSecond: 50 }),
 		);
 		// biome-ignore lint/suspicious/noExplicitAny: test mock
 		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
-		mockFeedRequest.aggregate.mockResolvedValue({ _sum: { grams: 1900 } } as never);
+		mockFeedRequest.aggregate.mockResolvedValue({ _sum: { grams: 9000 } } as never);
+		// biome-ignore lint/suspicious/noExplicitAny: test mock
+		mockFeedRequest.create.mockResolvedValue({ id: "req-1" } as any);
+		// biome-ignore lint/suspicious/noExplicitAny: test mock
+		mockDeviceStateEvent.create.mockResolvedValue({} as any);
+		mockDeviceStateEvent.findFirst.mockResolvedValue(null);
 
 		const { requestFeed } = await import("@/lib/actions/energy");
 		const result = await requestFeed("device-1", 150);
 
-		expect(result.success).toBe(false);
-		if (!result.success) {
-			expect(result.error).toContain(
-				"Feed Now would exceed today's daily ceiling: 100 g left of 2000 g",
-			);
-			expect(result.error).toContain("Settings > Pond");
-		}
-		expect(mockFeedRequest.create).not.toHaveBeenCalled();
+		expect(result).toEqual({ success: true });
+		expect(mockFeedRequest.create).toHaveBeenCalledWith({
+			data: { deviceId: "device-1", grams: 150, status: "pending" },
+		});
 	});
 
 	it("rejects a dose whose run time exceeds MAX_DISPENSE_MS", async () => {
@@ -372,23 +330,6 @@ describe("requestFeed", () => {
 		expect(result).toEqual({
 			success: false,
 			error: expect.stringContaining("already in progress"),
-		});
-		expect(mockFeedRequest.create).not.toHaveBeenCalled();
-	});
-
-	it("rejects when the daily gram cap would be exceeded", async () => {
-		mockEnergyDevice.findFirst.mockResolvedValue(onlineDevice());
-		// biome-ignore lint/suspicious/noExplicitAny: test mock
-		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
-		mockFeedRequest.findFirst.mockResolvedValue(null);
-		mockFeedRequest.aggregate.mockResolvedValue({ _sum: { grams: 4950 } } as never);
-
-		const { requestFeed } = await import("@/lib/actions/energy");
-		const result = await requestFeed("device-1", 150);
-
-		expect(result).toEqual({
-			success: false,
-			error: expect.stringContaining("daily ceiling"),
 		});
 		expect(mockFeedRequest.create).not.toHaveBeenCalled();
 	});
@@ -479,28 +420,6 @@ describe("updateScheduleCommand", () => {
 			error: expect.stringContaining("Feeds per day"),
 		});
 		expect(mockScheduleCommand.create).not.toHaveBeenCalled();
-	});
-
-	it("rejects a schedule over the daily gram cap without writing", async () => {
-		mockEnergyDevice.findFirst.mockResolvedValue(
-			onlineDevice({ id: "device-1", gramsPerFeeding: 300 }),
-		);
-		mockScheduleCommand.findMany.mockResolvedValue([]);
-
-		const { updateScheduleCommand } = await import("@/lib/actions/schedule");
-		const result = await updateScheduleCommand("pond-1", "device-1", {
-			scheduleStart: "06:00",
-			scheduleEnd: "18:00",
-			feedsPerDay: 24,
-			feedingRatePct: 5.0,
-		});
-
-		expect(result).toEqual({
-			success: false,
-			error: expect.stringContaining("g/day limit"),
-		});
-		expect(mockScheduleCommand.create).not.toHaveBeenCalled();
-		expect(mockDeviceStateEvent.create).not.toHaveBeenCalled();
 	});
 });
 

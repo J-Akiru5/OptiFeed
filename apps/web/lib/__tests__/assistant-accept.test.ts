@@ -267,7 +267,6 @@ const ALL_KINDS: Array<[string, Record<string, unknown>]> = [
 	["ponds.delete", { pondId: "pond-1", confirmName: "Pond A" }],
 	["ponds.move_device", { deviceId: "device-1", targetPondId: "pond-2" }],
 	["ponds.unassign_device", { deviceId: "device-1" }],
-	["settings.propose", { setting: "daily_feed_cap", value: 4500 }],
 	["admin.invite_member", { email: "new@example.com", role: "OPERATOR" }],
 	["admin.change_role", { userId: "member-1", role: "OPERATOR" }],
 	["admin.set_permission", { userId: "member-1", permission: "manage_schedule", granted: true }],

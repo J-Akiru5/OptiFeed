@@ -175,7 +175,7 @@ export const TYPE_NOTES: Record<SheetType, string[]> = {
 	feeding_schedule: [
 		"Columns: time (HH:MM, farm time), grams, enabled (TRUE/FALSE). Rows with enabled FALSE are ignored.",
 		"The feeder spaces meals evenly between the first and the last time, so the times must be evenly spaced (within a minute).",
-		"Importing replaces the feeding window and the number of meals per day. It is refused when the day's total would pass the daily feed ceiling, which is the only gram cap.",
+		"Importing replaces the feeding window and the number of meals per day.",
 		"Per-meal grams are informational: each dose comes from your pond settings, not from this file.",
 	],
 };

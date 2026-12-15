@@ -83,7 +83,7 @@ export async function applyGrowthPlanForPond(params: {
 	/**
 	 * Objective 3: a staff-validated biomass sample may recalculate the dose
 	 * immediately, even inside the 15-day interval. Only the interval is
-	 * overridden — the 10% one-step cap, the daily/relay ceilings, the sanity
+	 * overridden — the 10% one-step cap, the relay ceiling, the sanity
 	 * bound and the caller's own deviation gate still apply below.
 	 */
 	overrideAdjustmentWindow?: boolean;
@@ -171,8 +171,6 @@ export async function applyGrowthPlanForPond(params: {
 					id: true,
 					gramsPerFeeding: true,
 					gramsPerSecond: true,
-					dailyCapG: true,
-					hopperCapacityG: true,
 					maxDispensesPerHour: true,
 					minDispenseGapS: true,
 					maxDispenseMs: true,
@@ -296,9 +294,8 @@ export async function applyGrowthPlanForPond(params: {
 					message: "The feeding plan produced a dose outside the feeder limits.",
 				};
 			}
-			// feedGramsSchema is only the 5,000 g sanity bound. The plan's device
-			// ceiling is the daily ceiling shared over the meals, and the derived
-			// dose must still fit it (the only gram cap).
+			// feedGramsSchema is only the 5,000 g sanity bound; the derived dose must
+			// still fit the plan's device limit.
 			if (derivedGrams > plan.device.maxGramsPerFeeding + 0.05) {
 				return {
 					kind: "error" as const,
@@ -306,9 +303,9 @@ export async function applyGrowthPlanForPond(params: {
 				};
 			}
 
-			// The relay-time window (#430): the plan's device ceiling is the daily
-			// share, so the plan also has to fit the dose the feeder can run in one
-			// relay window, using the resolved per-device maxDispenseMs (#1049).
+			// The relay-time window (#430): the plan also has to fit the dose the
+			// feeder can run in one relay window, using the resolved per-device
+			// maxDispenseMs (#1049).
 			const [feedingLimits, firmwareGates] = await Promise.all([
 				getFeedingLimits(),
 				getFirmwareGates(),

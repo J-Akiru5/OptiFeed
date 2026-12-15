@@ -32,7 +32,6 @@ export const ASSISTANT_TOOL_IDS = [
 	"ponds.delete",
 	"ponds.move_device",
 	"ponds.unassign_device",
-	"settings.propose",
 	"admin.invite_member",
 	"admin.change_role",
 	"admin.set_permission",
@@ -70,8 +69,6 @@ export interface AssistantProposalContext {
 	currentGrams: number | null;
 	currentFeedsPerDay: number | null;
 	currentRatePct: number | null;
-	/** The active feeder's saved daily ceiling, if any (#RBAC settings plan). */
-	currentDailyCapG: number | null;
 	/** Whether the active feeder is reporting; used for a one-line heads-up. */
 	deviceOnline: boolean | null;
 }

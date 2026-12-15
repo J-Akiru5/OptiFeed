@@ -90,17 +90,19 @@ function matches(setting: (typeof SEARCH_SETTINGS)[number], needle: string): boo
 }
 
 describe("settings entries are reachable by the words people use", () => {
-	it("finds the daily feed ceiling when the reader types 'feed ceiling'", () => {
+	it("no longer offers the removed daily feed ceiling entry", () => {
+		expect(SEARCH_SETTINGS.map((setting) => setting.id)).not.toContain("daily-feed-ceiling");
 		const matchesFor = SEARCH_SETTINGS.filter((setting) => matches(setting, "feed ceiling"));
-		expect(matchesFor.map((setting) => setting.id)).toContain("daily-feed-ceiling");
+		expect(matchesFor.map((setting) => setting.id)).not.toContain("daily-feed-ceiling");
+		expect(matchesFor.map((setting) => setting.id)).toContain("per-meal-ceiling");
 	});
 
 	it("matches the synonym families: ceiling, cap, limit, takda", () => {
 		for (const needle of ["ceiling", "cap", "limit", "takda"]) {
 			expect(
 				SEARCH_SETTINGS.filter((setting) => matches(setting, needle)).map((setting) => setting.id),
-				`"${needle}" should find the daily ceiling`,
-			).toContain("daily-feed-ceiling");
+				`"${needle}" should find the per-meal ceiling`,
+			).toContain("per-meal-ceiling");
 		}
 	});
 
@@ -170,7 +172,8 @@ describe("settings deep links point at real controls", () => {
 describe("settings are role-aware", () => {
 	it("gives a farmer the pond and hardware settings only", () => {
 		const ids = settingsFor("farmer", new Set(), "farmer").map((row) => row.id);
-		expect(ids).toContain("settings:daily-feed-ceiling");
+		expect(ids).toContain("settings:per-meal-ceiling");
+		expect(ids).not.toContain("settings:daily-feed-ceiling");
 		expect(ids).toContain("settings:pond-feeding-rate");
 		expect(ids.some((id) => id.startsWith("settings:org-"))).toBe(false);
 		expect(ids.some((id) => id.startsWith("settings:platform-"))).toBe(false);
@@ -200,14 +203,14 @@ describe("settings are role-aware", () => {
 
 	it("carries the row shape the dialog needs to reveal the control", () => {
 		const [row] = settingsFor("farmer", new Set(), "farmer").filter(
-			(candidate) => candidate.id === "settings:daily-feed-ceiling",
+			(candidate) => candidate.id === "settings:per-meal-ceiling",
 		);
 		expect(row).toMatchObject({
 			group: "settings",
-			titleKey: "search.settings.dailyFeedCeiling.title",
-			descriptionKey: "search.settings.dailyFeedCeiling.description",
-			href: "/dashboard/settings/hardware#daily-ceiling",
-			settingTarget: "device-daily-ceiling",
+			titleKey: "search.settings.perMealCeiling.title",
+			descriptionKey: "search.settings.perMealCeiling.description",
+			href: "/dashboard/settings/hardware#calibration",
+			settingTarget: "calibration-form",
 			settingRoute: "/dashboard/settings/hardware",
 		});
 		expect(row?.keywords).toContain("takda");

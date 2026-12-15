@@ -26,7 +26,7 @@ export const feedingActions = {
 		id: "feeding.set_grams",
 		label: "Change feed amount",
 		description:
-			"Change how many grams the feeder dispenses per meal. The growth-plan adjustment window, the device g/s limit and the daily cap still apply.",
+			"Change how many grams the feeder dispenses per meal. The growth-plan adjustment window and the device g/s limit still apply.",
 		params: "grams: number (grams per meal, 1 or more)",
 		schema: z.object({ grams: z.coerce.number().positive().max(MAX_ACCEPTED_FEED_GRAMS) }),
 		permission: "manage_schedule",
@@ -59,7 +59,7 @@ export const feedingActions = {
 		id: "feeding.set_meals",
 		label: "Change meals per day",
 		description:
-			"Change how many meals the feeder dispenses each day. The whole schedule is revalidated (daily cap, device limit, fallow pond).",
+			"Change how many meals the feeder dispenses each day. The whole schedule is revalidated (device limit, fallow pond).",
 		params: "mealsPerDay: integer (1–24)",
 		schema: z.object({ mealsPerDay: feedsPerDaySchema }),
 		permission: "manage_schedule",
@@ -83,7 +83,7 @@ export const feedingActions = {
 		id: "feeding.set_rate",
 		label: "Change feeding rate",
 		description:
-			"Change the feeding rate as a percentage of body weight per day. The whole schedule is revalidated (daily cap, device limit, fallow pond).",
+			"Change the feeding rate as a percentage of body weight per day. The whole schedule is revalidated (device limit, fallow pond).",
 		params: "feedingRatePct: number (percent of body weight per day)",
 		schema: z.object({ feedingRatePct: feedingRatePctSchema }),
 		permission: "manage_schedule",
@@ -155,7 +155,7 @@ export const feedingActions = {
 		id: "feed.now",
 		label: "Feed now",
 		description:
-			"Dispense one manual dose now. The offline check, one-in-flight rule, device g/s limit and daily cap apply.",
+			"Dispense one manual dose now. The offline check, one-in-flight rule and device g/s limit apply.",
 		params: "grams?: number (optional; defaults to the device's per-meal amount)",
 		schema: z.object({ grams: feedGramsSchema.optional() }),
 		permission: "control_feeder",
@@ -163,7 +163,7 @@ export const feedingActions = {
 		describe(payload, context) {
 			const grams = typeof payload.grams === "number" ? `${payload.grams} g` : "the standard dose";
 			return {
-				summary: `Dispense ${grams} now on ${context.pondName ?? "the active pond"}. The device must be online, and the daily cap and one-feed-at-a-time rule still apply.`,
+				summary: `Dispense ${grams} now on ${context.pondName ?? "the active pond"}. The device must be online, and the one-feed-at-a-time rule still applies.`,
 				fields: [
 					{ label: "Pond", value: context.pondName ?? "Active pond" },
 					{ label: "Feeder", value: context.deviceLabel ?? "Linked feeder" },

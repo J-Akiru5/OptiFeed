@@ -6,7 +6,7 @@ import type { SearchAudience, SearchRow, SearchShell } from "./types";
  *
  * Issue #370: searching "feed ceiling" found nothing, because the palette only
  * knew about pages and records. Settings are the things people search for by
- * name ("daily feed ceiling", "hopper capacity", "low hopper"), so every field
+ * name ("per-meal ceiling", "hopper capacity", "low hopper"), so every field
  * is an entry with:
  *
  *  - the page and the exact control (`target` is the help/highlight anchor,
@@ -162,27 +162,6 @@ export const SEARCH_SETTINGS: readonly SearchSetting[] = [
 	},
 
 	// ── Hardware and calibration ─────────────────────────────────────────────
-	{
-		id: "daily-feed-ceiling",
-		href: `${HARDWARE}#daily-ceiling`,
-		route: HARDWARE,
-		target: "device-daily-ceiling",
-		titleKey: "search.settings.dailyFeedCeiling.title",
-		descriptionKey: "search.settings.dailyFeedCeiling.description",
-		shelf: "farmer",
-		audiences: FARMER_AUDIENCE,
-		keywords: [
-			"daily feed ceiling",
-			"daily feed limit",
-			"ceiling",
-			"cap",
-			"limit",
-			"maximum feed",
-			"daily cap",
-			"takda",
-			"limite",
-		],
-	},
 	{
 		id: "per-meal-ceiling",
 		href: `${HARDWARE}#calibration`,
@@ -420,7 +399,6 @@ export const SEARCH_SETTINGS: readonly SearchSetting[] = [
 			"feeding safety caps",
 			"relay time",
 			"max dispense",
-			"daily cap factor",
 			"ceiling",
 			"cap",
 			"limit",

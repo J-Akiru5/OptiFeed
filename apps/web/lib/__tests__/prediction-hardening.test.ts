@@ -73,8 +73,6 @@ describe("normalisePredictionInputs", () => {
 				latestFcr: 99,
 				currentGrams: 99_999,
 				hopperCapacityG: -10,
-				// #1049: 0 is the unlimited sentinel and must survive normalisation.
-				dailyCapG: 0,
 			}),
 		);
 		expect(result.feedingRatePct).toBe(10);
@@ -82,9 +80,8 @@ describe("normalisePredictionInputs", () => {
 		expect(result.population).toBe(1_000_000);
 		expect(result.avgWeightKg).toBe(50);
 		expect(result.latestFcr).toBe(10);
-		expect(result.currentGrams).toBe(50_000);
+		expect(result.currentGrams).toBe(5_000);
 		expect(result.hopperCapacityG).toBeNull();
-		expect(result.dailyCapG).toBe(0);
 	});
 
 	it("rejects an invalid sample date", () => {
@@ -94,24 +91,21 @@ describe("normalisePredictionInputs", () => {
 });
 
 describe("clampPredictionGrams safety", () => {
-	it("never exceeds the device ceiling when the deviation floor is higher", () => {
-		// 24 meals/day shares the 2,000 g daily ceiling (83.3 g per meal), but
-		// the current value of 1000 g would put the ±50% floor at 500 g. Device
-		// safety must win.
-		const upper = predictionUpperBound(24, null);
-		const result = clampPredictionGrams(500, {
+	it("clamps above the 5,000 g sanity bound", () => {
+		const upper = predictionUpperBound();
+		const result = clampPredictionGrams(6000, {
 			feedsPerDay: 24,
 			hopperCapacityG: null,
-			currentGrams: 1000,
+			currentGrams: null,
 		});
 		expect(result.grams).toBeLessThanOrEqual(upper);
-		expect(result.grams).toBe(83.3);
+		expect(result.grams).toBe(5000);
 		expect(result.clamped).toBe(true);
 		expect(result.reasons).toContain("deviceLimit");
 	});
 
 	it("reports every reason that binds the value", () => {
-		const result = clampPredictionGrams(5000, {
+		const result = clampPredictionGrams(6000, {
 			feedsPerDay: 3,
 			hopperCapacityG: null,
 			currentGrams: 100,

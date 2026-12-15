@@ -20,8 +20,8 @@ import {
 
 const MIN_REASON = 10;
 const MIN_GRAMS = 1;
-// Payload sanity bound only; the daily ceiling is the only gram cap and is
-// enforced by the server command.
+// Payload sanity bound only; the server command enforces offline, in-flight
+// and relay-time rules.
 const MAX_GRAMS = MAX_ACCEPTED_FEED_GRAMS;
 
 type Message = { tone: "ok" | "error" | "refused"; text: string };
@@ -35,9 +35,10 @@ export function remoteFeedRowId(deviceId: string): string {
  * Remote feeder control from the platform device registry (plan M5.2, D1).
  *
  * Manual feed and pause/resume call the same server command as the tenant
- * dashboard. There is no force flag and no cap override: a refusal (offline,
- * daily cap, absurd input, fallow pond) comes back as `feed_refused`/`pause_refused`
- * and is displayed, never hidden. Every action needs a reason and a fresh
+ * dashboard. There is no force flag and no limit override: a refusal (offline,
+ * absurd input, relay-time limit, fallow pond) comes back as
+ * `feed_refused`/`pause_refused` and is displayed, never hidden. Every action
+ * needs a reason and a fresh
  * step-up, and writes one audit row under the real admin.
  *
  * The panel itself has two hosts:

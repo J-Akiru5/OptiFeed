@@ -19,44 +19,20 @@ const baseInputs: PredictionInputs = {
 };
 
 describe("predictionUpperBound", () => {
-	it("uses the daily ceiling, not a 1,000 g per-meal cap", () => {
-		// One meal a day may use the whole 5,000 g daily guard.
-		expect(predictionUpperBound(1, 1_000_000)).toBe(2000);
-		expect(predictionUpperBound(1, null, 5000)).toBe(5000);
-	});
-
-	it("limits by the daily ceiling divided by feedsPerDay", () => {
-		// 2,000 g default ceiling / 4 feeds = 500 g
-		expect(predictionUpperBound(4, null)).toBe(500);
-		// 2,000 / 24 = 83.33
-		expect(predictionUpperBound(24, null)).toBeCloseTo(83.3, 1);
-		// A raised 5,000 g ceiling / 4 feeds = 1,250 g, above the old 1,000 g cap
-		expect(predictionUpperBound(4, null, 5000)).toBe(1250);
-	});
-
-	it("uses hopper capacity as daily cap when smaller", () => {
-		// hopper 500g daily cap → 500/2 = 250
-		expect(predictionUpperBound(2, 500)).toBe(250);
-	});
-
-	it("returns the 50,000 g request sanity bound when feedsPerDay is 0 (#1049)", () => {
-		expect(predictionUpperBound(0, null)).toBe(50000);
-	});
-
-	it("treats dailyCapG 0 as unlimited rather than a 0 g allowance", () => {
-		expect(predictionUpperBound(2, null, 0)).toBe(50000);
+	it("is only the 5,000 g schema sanity bound (no daily or hopper ceiling)", () => {
+		expect(predictionUpperBound()).toBe(5000);
 	});
 });
 
 describe("clampPredictionGrams", () => {
-	it("clamps candidate above upper bound down to bound", () => {
-		const { grams, clamped } = clampPredictionGrams(5000, {
+	it("clamps a candidate above the 5,000 g sanity bound down to the bound", () => {
+		const { grams, clamped } = clampPredictionGrams(6000, {
 			feedsPerDay: 24,
 			hopperCapacityG: null,
 			currentGrams: null,
 		});
 		expect(clamped).toBe(true);
-		expect(grams).toBeLessThanOrEqual(83.4);
+		expect(grams).toBe(5000);
 	});
 
 	it("clamps candidate below 1 up to 1", () => {

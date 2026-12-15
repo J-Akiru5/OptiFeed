@@ -82,7 +82,6 @@ const EMPTY_CONTEXT: AssistantProposalContext = {
 	currentGrams: null,
 	currentFeedsPerDay: null,
 	currentRatePct: null,
-	currentDailyCapG: null,
 	deviceOnline: null,
 };
 
@@ -93,7 +92,6 @@ const FULL_CONTEXT: AssistantProposalContext = {
 	currentGrams: 120,
 	currentFeedsPerDay: 3,
 	currentRatePct: 2.5,
-	currentDailyCapG: 4000,
 	deviceOnline: true,
 };
 
@@ -250,7 +248,7 @@ describe("proposal cards describe the change in the caller's words", () => {
 			FULL_CONTEXT,
 		);
 		expect(withGrams.summary).toBe(
-			"Dispense 120 g now on Pond A. The device must be online, and the daily cap and one-feed-at-a-time rule still apply.",
+			"Dispense 120 g now on Pond A. The device must be online, and the one-feed-at-a-time rule still applies.",
 		);
 		expect(withGrams.fields).toEqual([
 			{ label: "Pond", value: "Pond A" },

@@ -530,9 +530,10 @@ describe("saveBiomassLog result shape", () => {
 		expect(mockTx.deviceStateEvent.create).not.toHaveBeenCalled();
 	});
 
-	it("rejects a recommendation over the daily ceiling but still saves the log", async () => {
+	it("rejects a recommendation the feeder cannot run in one relay window, not for a daily ceiling", async () => {
 		// Default form data: 10kg / 5 fish → avg 2kg → 3,000g per meal at
-		// 3 meals is 9,000g/day, over the default 2,000g daily ceiling.
+		// 3 meals is 9,000g/day. There is no daily ceiling; the 4 g/s feeder
+		// would need 750 s, above the 300 s relay window.
 		const mockTx = await runTransaction({
 			pondConfig: validPond,
 			device: { gramsPerFeeding: 300, lastSeenAt: new Date() },
@@ -547,23 +548,47 @@ describe("saveBiomassLog result shape", () => {
 				previousGrams: 300,
 				effectiveGrams: 300,
 			});
-			expect(result.skippedReason).toMatch(/daily feed ceiling/);
+			expect(result.skippedReason).toMatch(/relay time/);
+			expect(result.skippedReason).not.toMatch(/daily/i);
 		}
 		expect(mockTx.biomassLog.create).toHaveBeenCalled();
 		expect(mockTx.energyDevice.update).not.toHaveBeenCalled();
 	});
 
+	it("accepts a recommendation whose daily total exceeds the old ceiling when the relay window fits", async () => {
+		// 9,000 g/day would have exceeded the old 2,000 g ceiling; at 20 g/s
+		// each 3,000 g meal only needs 150 s of relay time.
+		const mockTx = await runTransaction({
+			pondConfig: validPond,
+			device: { gramsPerFeeding: 2500, gramsPerSecond: 20, lastSeenAt: new Date() },
+		});
+
+		const result = await saveBiomassLog(buildFormData({}));
+		expect(result.success).toBe(true);
+		if (result.success) {
+			expect(result.applied).toBe(true);
+			expect(result.feed).toMatchObject({
+				status: "updated",
+				calculatedGrams: 3000,
+				effectiveGrams: 3000,
+				dailyFeedG: 9000,
+			});
+		}
+		expect(mockTx.energyDevice.update).toHaveBeenCalledWith({
+			where: { id: "dev-1" },
+			data: { gramsPerFeeding: 3000 },
+		});
+	});
+
 	it("rejects a recommendation the feeder cannot run in one relay window (#430)", async () => {
-		// 100 fish x 1 kg x 4.5% = 4,500 g/day, 1,500 g per meal: under the
-		// 5,000 g daily ceiling, but over the 1,200 g the feeder can run
-		// (4 g/s for 300 s).
+		// 100 fish x 1 kg x 4.5% = 4,500 g/day, 1,500 g per meal: above the
+		// 1,200 g the feeder can run (4 g/s for 300 s).
 		const mockTx = await runTransaction({
 			pondConfig: validPond,
 			device: {
 				gramsPerFeeding: 300,
 				lastSeenAt: new Date(),
 				gramsPerSecond: 4,
-				dailyCapG: 5000,
 				hopperCapacityG: null,
 			},
 		});

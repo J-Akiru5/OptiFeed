@@ -96,8 +96,6 @@ export async function loadGrowthPlanForPond(
 			select: {
 				id: true,
 				gramsPerFeeding: true,
-				hopperCapacityG: true,
-				dailyCapG: true,
 			},
 		}),
 		prisma.fcrReport.findFirst({
@@ -170,11 +168,7 @@ export async function loadGrowthPlanForPond(
 		feedingRatePct: currentConfig?.feedingRatePct ?? pond.feedingRatePct,
 		feedsPerDay,
 		currentGramsPerFeeding: energyDevice?.gramsPerFeeding ?? null,
-		deviceMaxGramsPerFeeding: predictionUpperBound(
-			feedsPerDay,
-			energyDevice?.hopperCapacityG ?? null,
-			energyDevice?.dailyCapG ?? null,
-		),
+		deviceMaxGramsPerFeeding: predictionUpperBound(),
 		hasDevice: Boolean(energyDevice),
 		latestFcr: latestFcr?.fcrValue ?? null,
 		lastAdjustmentAt: lastAdjustment ? dateToFarmDateOnly(lastAdjustment.createdAt) : null,

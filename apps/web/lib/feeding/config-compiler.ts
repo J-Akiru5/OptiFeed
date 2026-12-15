@@ -46,7 +46,6 @@ export interface CompiledSchedule {
 }
 
 export interface CompileContext {
-	dailyCapG: number | null;
 	maxDispenseMs: number;
 	rateGPerSecond: number;
 	/** Device motor floor (defaults to the hard 50 ms envelope minimum). */
@@ -174,10 +173,6 @@ export function compileSchedule(
 	if (inputErrors.length > 0) throw new Error(inputErrors.join(" "));
 	const mode = input.allocationMode ?? "equal";
 	const allocations = sortAllocations(input.allocations);
-	// #1049: dailyCapG 0 is the unlimited sentinel (same as null here). There is
-	// no hidden 5000 g/day portal cap; only a positive resolved cap is enforced.
-	const hasDailyCap = context.dailyCapG !== null && context.dailyCapG > 0;
-	const dailyCapNote = hasDailyCap ? `the ${context.dailyCapG} g daily ceiling` : null;
 	if (mode === "equal" && (!Number.isFinite(dailyFeedG) || dailyFeedG <= 0)) {
 		throw new Error("Daily feed requirement must be a positive, finite number.");
 	}
@@ -218,9 +213,6 @@ export function compileSchedule(
 	const totalGrams = roundGrams(
 		compiledAllocations.reduce((sum, allocation) => sum + allocation.grams, 0),
 	);
-	if (hasDailyCap && context.dailyCapG !== null && totalGrams > context.dailyCapG) {
-		throw new Error(`This schedule dispenses ${totalGrams} g/day, over ${dailyCapNote}.`);
-	}
 
 	const grams = compiledAllocations.map((allocation) => allocation.grams);
 	const allSameGrams = grams.every((value) => value === grams[0]);
@@ -264,7 +256,6 @@ export function compileSchedule(
 
 export interface DeviceConfigInput {
 	schedules: Array<{ input: ScheduleInput; dailyFeedG: number; rateGPerSecond: number }>;
-	dailyCapG: number | null;
 	maxDispenseMs: number;
 	minPulseMs?: number;
 	legacyCompatibility?: { gramsPerFeeding: number; gramsPerSecond: number };
@@ -305,7 +296,6 @@ export function compileDevicePayload(input: DeviceConfigInput, rev: number): Dev
 	}
 	const compiled = enabled.map((schedule) =>
 		compileSchedule(schedule.input, schedule.dailyFeedG, {
-			dailyCapG: input.dailyCapG,
 			maxDispenseMs: input.maxDispenseMs,
 			minPulseMs: input.minPulseMs,
 			rateGPerSecond: schedule.rateGPerSecond,
@@ -326,14 +316,6 @@ export function compileDevicePayload(input: DeviceConfigInput, rev: number): Dev
 			}
 			seenTimes.set(allocation.timeLocal, schedule.name);
 		}
-	}
-	const dailyTotalG = roundGrams(compiled.reduce((sum, schedule) => sum + schedule.dailyFeedG, 0));
-	// #1049: only a positive resolved daily cap limits the day; 0 (unlimited)
-	// and null (no cap supplied) do not impose a hidden 5000 g portal ceiling.
-	if (input.dailyCapG !== null && input.dailyCapG > 0 && dailyTotalG > input.dailyCapG) {
-		throw new Error(
-			`The enabled schedules total ${dailyTotalG} g/day, over the ${input.dailyCapG} g daily ceiling. Reduce allocations or feeding rates.`,
-		);
 	}
 	const requiresV2 =
 		paused || compiled.length > 1 || compiled.some((schedule) => schedule.requiresV2);

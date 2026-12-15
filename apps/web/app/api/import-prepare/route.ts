@@ -4,7 +4,6 @@ import { requireWriteAccess } from "@/lib/auth/session";
 import { withAuth } from "@/lib/auth/with-auth";
 import { LEGACY_API_SUNSET } from "@/lib/constants";
 import { checkApiRateLimit } from "@/lib/rate-limit";
-import { checkScheduleAgainstCap } from "@/lib/schedule/sheet";
 import { prepareImport } from "@/lib/xlsx/prepare";
 import { readUploadTable } from "@/lib/xlsx/read-upload";
 import { isImportSheetType } from "@/lib/xlsx/schema";
@@ -68,11 +67,8 @@ export const POST = withApi(
 			overrides: parseMapping(form.get("mapping")),
 			truncated: upload.table.truncated,
 		});
-		const capCheck = prepared.schedule
-			? await checkScheduleAgainstCap(ownerId, prepared.schedule.feedsPerDay)
-			: null;
 
-		return ok({ ...prepared, fileName: file.name, capCheck });
+		return ok({ ...prepared, fileName: file.name });
 	}),
 	// Parsing a 5 MB workbook is CPU work; same guard as the CSV preview.
 	{ route: "POST /api/import-prepare", timeoutMs: 20_000, sunset: LEGACY_API_SUNSET },

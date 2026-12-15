@@ -3,7 +3,6 @@
 import { requirePermission } from "@/lib/auth/permissions";
 import { getCurrentPondOwnerId, requireWriteAccess } from "@/lib/auth/session";
 import { createManualFeedRequest } from "@/lib/feed/commands";
-import { getFeedNowLimitForDevice } from "@/lib/feed/feed-now-limit";
 import { computeDispenseAllGrams, isHopperEmpty } from "@/lib/feeding/dispense-all";
 import {
 	FEED_MODE_EVENT,
@@ -25,7 +24,7 @@ import { revalidatePath } from "next/cache";
  * another farm's id neither writes nor reveals anything.
  *
  * Dispense All reuses the single manual-feed path (`createManualFeedRequest`)
- * that Feed Now uses, so the daily cap, the offline/safe-mode gates, the
+ * that Feed Now uses, so the relay-time, offline/safe-mode gates, the
  * 10-second gap, the hourly limit and the one-pending-per-device index are the
  * same enforced rules — there is no second code path to get wrong. Firmware
  * needs no change: the request travels as an ordinary grams-based trigger.
@@ -47,7 +46,6 @@ async function findOwnedDevice(deviceId: string, ownerId: string) {
 		where: { id: deviceId, pond: { ownerId } },
 		select: {
 			id: true,
-			dailyCapG: true,
 			hopperCapacityG: true,
 			gramsPerSecond: true,
 			feedLevelPercent: true,
@@ -154,11 +152,7 @@ export async function dispenseAllFeed(deviceId: string): Promise<DispenseAllResu
 	const device = await findOwnedDevice(deviceId, ownerId);
 	if (!device) return invalid("Device not found or access denied");
 
-	const [feedNowLimit, limits, firmwareGates] = await Promise.all([
-		getFeedNowLimitForDevice(device),
-		getFeedingLimits(),
-		getFirmwareGates(),
-	]);
+	const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
 	const resolved = resolveDispensingLimits({
 		device,
 		feedingCaps: limits,
@@ -166,7 +160,6 @@ export async function dispenseAllFeed(deviceId: string): Promise<DispenseAllResu
 	});
 
 	const computed = computeDispenseAllGrams({
-		remainingAllowanceG: feedNowLimit.effectiveG,
 		hopperLevelPercent: device.feedLevelPercent,
 		hopperCapacityG: device.hopperCapacityG,
 		gramsPerSecond: device.gramsPerSecond,
@@ -268,27 +261,20 @@ export async function getFeedRequestState(requestId: string): Promise<FeedReques
  */
 export async function getDispenseAllPreview(
 	deviceId: string,
-): Promise<
-	ActionResult & { grams?: number; empty?: boolean; hopperEmpty?: boolean; limitG?: number }
-> {
+): Promise<ActionResult & { grams?: number; empty?: boolean; hopperEmpty?: boolean }> {
 	await requireWriteAccess();
 
 	const ownerId = await getCurrentPondOwnerId();
 	const device = await findOwnedDevice(deviceId, ownerId);
 	if (!device) return invalid("Device not found or access denied");
 
-	const [feedNowLimit, limits, firmwareGates] = await Promise.all([
-		getFeedNowLimitForDevice(device),
-		getFeedingLimits(),
-		getFirmwareGates(),
-	]);
+	const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
 	const resolved = resolveDispensingLimits({
 		device,
 		feedingCaps: limits,
 		gates: firmwareGates,
 	});
 	const computed = computeDispenseAllGrams({
-		remainingAllowanceG: feedNowLimit.effectiveG,
 		hopperLevelPercent: device.feedLevelPercent,
 		hopperCapacityG: device.hopperCapacityG,
 		gramsPerSecond: device.gramsPerSecond,
@@ -299,7 +285,6 @@ export async function getDispenseAllPreview(
 		success: true,
 		grams: computed.ok ? computed.grams : undefined,
 		hopperEmpty: isHopperEmpty(device.feedLevelPercent),
-		limitG: feedNowLimit.effectiveG,
 		empty: !computed.ok,
 	};
 }

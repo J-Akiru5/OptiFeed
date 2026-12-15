@@ -91,7 +91,6 @@ const DEVICE = {
 	feedLevelPercent: 62,
 	lastSeenAt: new Date(),
 	gramsPerFeeding: 120,
-	dailyCapG: 4000,
 };
 
 beforeEach(() => {
@@ -199,7 +198,6 @@ describe("feeder snapshot", () => {
 				feedLevelPercent: true,
 				lastSeenAt: true,
 				gramsPerFeeding: true,
-				dailyCapG: true,
 			},
 		});
 		expect(data.turn).toMatchObject({
@@ -576,7 +574,6 @@ describe("prompt and proposal context", () => {
 			currentGrams: 120,
 			currentFeedsPerDay: 2,
 			currentRatePct: 2.5,
-			currentDailyCapG: 4000,
 			deviceOnline: true,
 		});
 	});

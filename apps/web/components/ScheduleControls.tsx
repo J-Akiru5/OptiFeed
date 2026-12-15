@@ -4,7 +4,7 @@ import { Link } from "@/i18n/routing";
 import { DispenseAllButton } from "@/components/feeding/dispense-all-button";
 import { requestFeed as requestFeedAction } from "@/lib/actions/energy";
 import { toggleDevicePause } from "@/lib/actions/schedule";
-import { type FeedNowLimit, formatFeedGrams } from "@/lib/limits-core";
+import { formatFeedGrams } from "@/lib/limits-core";
 import { useFeedCommandGuard } from "@/lib/pwa/use-feed-guard";
 import { cn } from "@/lib/utils";
 import { AlertTriangle, CheckCircle2, Loader2, Pause, Play, Power } from "lucide-react";
@@ -18,8 +18,6 @@ interface ScheduleControlsProps {
 	gramsPerFeeding?: number;
 	gramsPerSecond?: number;
 	canWrite?: boolean;
-	/** Remaining daily ceiling for Feed Now (issue #387 / #398); omitted falls back to the dose. */
-	feedNowLimit?: FeedNowLimit | null;
 	/** Feed type that will be dispensed (#1046); shown before confirming. */
 	activeFeedTypeName?: string | null;
 	/** Last known hopper level; null means the device never reported one. */
@@ -32,7 +30,6 @@ export function ScheduleControls({
 	gramsPerFeeding = 150,
 	gramsPerSecond,
 	canWrite = true,
-	feedNowLimit = null,
 	activeFeedTypeName = null,
 	hopperLevelPercent = null,
 }: ScheduleControlsProps) {
@@ -48,10 +45,7 @@ export function ScheduleControls({
 	const [isPendingFeed, startFeedTransition] = useTransition();
 	const [feedSuccess, setFeedSuccess] = useState(false);
 
-	const dailyUnlimited = feedNowLimit?.unlimited === true;
-	const dispenseGrams = dailyUnlimited
-		? gramsPerFeeding
-		: Math.min(gramsPerFeeding, feedNowLimit?.effectiveG ?? gramsPerFeeding);
+	const dispenseGrams = gramsPerFeeding;
 	const feedGramsLabel = formatFeedGrams(dispenseGrams);
 	const feedDurationSeconds =
 		gramsPerSecond && gramsPerSecond > 0 && dispenseGrams > 0
@@ -195,22 +189,6 @@ export function ScheduleControls({
 						)}
 						<span>{feedSuccess ? tBtn("feedTriggered") : tBtn("feedNow")}</span>
 					</button>
-				)}
-				{feedNowLimit && (
-					<p className="mt-2 text-[11px] font-medium text-gray-500 dark:text-gray-400">
-						{dailyUnlimited
-							? tModal("limitHintUnlimited")
-							: tModal("limitHint", {
-									limit: formatFeedGrams(feedNowLimit.effectiveG),
-									reason: tModal("limitReasonDaily"),
-								})}{" "}
-						<Link
-							href="/dashboard/settings/pond"
-							className="font-semibold underline underline-offset-2 text-[#0A3D62] hover:text-[#E85A2A] dark:text-[#8fc0ea]"
-						>
-							{tModal("changeInSettings")}
-						</Link>
-					</p>
 				)}
 				{reason && (
 					<p className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">

@@ -9,7 +9,6 @@ import { importFeedingSchedule } from "@/lib/actions/schedule";
 import { ApiClientError, apiPost, apiPostForm } from "@/lib/api-client";
 import { buildFilename, downloadCsv } from "@/lib/csv";
 import { fetchJobArtifact, waitForJob } from "@/lib/jobs/client";
-import type { ScheduleCapCheck } from "@/lib/schedule/sheet";
 import { cn } from "@/lib/utils";
 import type { PreparedImport } from "@/lib/xlsx/prepare";
 import {
@@ -26,7 +25,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 type ExportFormat = "csv" | "xlsx" | "pdf";
-type PreparedResponse = PreparedImport & { fileName: string; capCheck: ScheduleCapCheck | null };
+type PreparedResponse = PreparedImport & { fileName: string };
 
 function useDataTypes() {
 	const t = useTranslations("dashboard.importExport");
@@ -341,13 +340,11 @@ export function DataImportDialog({ canWrite = true }: { canWrite?: boolean }) {
 	};
 
 	const issues = prepared?.issues ?? [];
-	const capCheck = prepared?.capCheck ?? null;
 	const blocked =
 		!prepared ||
 		prepared.structural !== null ||
 		prepared.issueCount > 0 ||
-		prepared.validRows === 0 ||
-		capCheck?.overCap === true;
+		prepared.validRows === 0;
 
 	return (
 		<>
@@ -565,12 +562,7 @@ export function DataImportDialog({ canWrite = true }: { canWrite?: boolean }) {
 									count: prepared.schedule.feedsPerDay,
 									start: prepared.schedule.scheduleStart,
 									end: prepared.schedule.scheduleEnd,
-								})}{" "}
-								{capCheck &&
-									t(capCheck.overCap ? "capOver" : "capOk", {
-										daily: Math.round(capCheck.dailyG),
-										cap: Math.round(capCheck.capG),
-									})}
+								})}
 							</p>
 						)}
 

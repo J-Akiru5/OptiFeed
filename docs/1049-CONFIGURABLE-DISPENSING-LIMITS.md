@@ -11,6 +11,12 @@ validated server-side, while the electrical/mechanical safety interlocks remain
 authoritative. No hidden hard cap (5000 g/day, 6/hour, 10 s gap, 300 s relay)
 may silently block an operator configuration.
 
+> **Reconciliation note (PR #1053):** the daily feed ceiling was removed from
+> the app in #1053. The `dailyCapG` column and the **Daily grams** row are now
+> unused; the remaining configurable limits (hourly dispenses with 0 =
+> unlimited, minimum gap, maximum relay run, motor minimum pulse and the
+> per-device override form) are retained as specified below.
+
 ## Scope boundary
 
 Only #1049. OP2 owns #1046/#1047 and PRs #1050/#1051; #1052 belongs to Karl.

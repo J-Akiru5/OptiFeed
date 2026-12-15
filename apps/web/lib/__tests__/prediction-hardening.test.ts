@@ -71,7 +71,7 @@ describe("normalisePredictionInputs", () => {
 				population: 9_999_999,
 				avgWeightKg: 500,
 				latestFcr: 99,
-				currentGrams: 9_999,
+				currentGrams: 99_999,
 				hopperCapacityG: -10,
 			}),
 		);

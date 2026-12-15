@@ -9,8 +9,10 @@
   Three classes:
 
   - **Envelope (A)**: `min`/`max` per field in `kSpecs`. A dashboard value can
-    never move outside this window, so a bug or a bad row can never raise a
-    dose, lengthen the relay, shorten the dispense gap or disable a guard.
+    never move outside this window. `0` is the documented unlimited sentinel
+    for `max_grams_per_day` and `max_dispenses_per_hour`; the hard physical
+    guards (safe mode, brownout hold, OTA, hardware variant, relay overrun,
+    minimum motor pulse and the calibration envelope) stay enforced.
   - **Operational (B)**: every field in `DeviceConfig`, server-driven within
     the envelope. The defaults below are exactly the compile-time values the
     firmware shipped with, so an old server (no `config`) changes nothing.
@@ -23,7 +25,11 @@
     (else these compile-time defaults) stays in force;
   - a present field that is absent from the object keeps the last-good value;
   - the daily ceiling is the only gram cap (E38): the per-dose ceiling is
-    derived from it and the relay-time envelope, never from a fixed 1,000 g;
+    derived from it and the relay-time envelope, never from a fixed 1,000 g.
+    `max_grams_per_day` = 0 means unlimited, so a dose is bounded only by the
+    relay-time envelope (`grams_per_second * max_dispense_ms`);
+  - `max_dispenses_per_hour` = 0 means unlimited and skips the rolling-hour
+    check; `min_dispense_gap_s` always applies;
   - #661: `motor_min_pulse_ms` is a floor as well as a bound. A dose whose
     computed relay on-time is shorter than it is refused
     (`dose_below_min_pulse`) instead of energizing the relay for a pulse the
@@ -52,10 +58,12 @@ static const int kConfigContractVersion = 1;
 */
 #define FW_CONFIG_FIELDS(X)                                                          \
   /* Feed safety gates (class B, editable in the superadmin config centre) */        \
-  X(minDispenseGapS, "min_dispense_gap_s", 10.0f, 3600.0f, true, 10.0f)              \
-  X(maxDispensesPerHour, "max_dispenses_per_hour", 1.0f, 6.0f, true, 6.0f)           \
-  X(maxGramsPerDay, "max_grams_per_day", 0.0f, 5000.0f, false, 5000.0f)              \
-  X(maxDispenseMs, "max_dispense_ms", 5000.0f, 300000.0f, true, 300000.0f)           \
+  X(minDispenseGapS, "min_dispense_gap_s", 1.0f, 3600.0f, true, 10.0f)               \
+  /* 0 = unlimited; positive values are whole numbers 1..60 */                       \
+  X(maxDispensesPerHour, "max_dispenses_per_hour", 0.0f, 60.0f, true, 6.0f)          \
+  /* 0 = unlimited; otherwise 1..50000 (0 < value < 1 is rejected) */                \
+  X(maxGramsPerDay, "max_grams_per_day", 0.0f, 50000.0f, false, 5000.0f)             \
+  X(maxDispenseMs, "max_dispense_ms", 5000.0f, 3600000.0f, true, 300000.0f)          \
   X(calibrationMaxGrams, "calibration_max_grams", 100.0f, 5000.0f, false, 5000.0f)   \
   X(calibrationMaxDispenseMs, "calibration_max_dispense_ms", 10000.0f, 600000.0f,    \
     true, 600000.0f)                                                                 \
@@ -291,7 +299,10 @@ inline ConfigStatus applyConfigPatch(const ConfigPatch &patch, const DeviceConfi
     if (rejectedKey != nullptr) *rejectedKey = "ota_window_start_min";
     return ConfigStatus::OUT_OF_RANGE;
   }
-  if (!(candidate.maxGramsPerDay >= 0.0f)) {
+  // Daily cap: 0 means unlimited; any positive value must be at least 1 g
+  // (shared contract: 0 or 1..50000). Reject the gap rather than clamping it.
+  if (!(candidate.maxGramsPerDay >= 0.0f) ||
+      (candidate.maxGramsPerDay > 0.0f && candidate.maxGramsPerDay < 1.0f)) {
     if (rejectedKey != nullptr) *rejectedKey = "max_grams_per_day";
     return ConfigStatus::OUT_OF_RANGE;
   }
@@ -301,17 +312,23 @@ inline ConfigStatus applyConfigPatch(const ConfigPatch &patch, const DeviceConfi
 }
 
 /**
- * The per-dose ceiling (E38).
+ * The per-dose ceiling (E38) at `rate` grams/second.
  *
  * The daily ceiling is the only gram cap, so a single dose may use all of it.
  * The relay-time envelope still bounds it: grams per second times the maximum
  * relay on-time. There is deliberately no fixed 1,000 g constant any more.
+ * A daily ceiling of 0 means unlimited, so the relay-time bound is the only
+ * per-dose limit (never zero, which would refuse every dose).
  */
+inline float effectiveMaxGramsPerDoseAtRate(const DeviceConfig &config, float rate) {
+  const float safeRate = rate > 0.0f ? rate : 0.0f;
+  const float byTime = (config.maxDispenseMs / 1000.0f) * safeRate;
+  if (config.maxGramsPerDay <= 0.0f) return byTime;
+  return config.maxGramsPerDay < byTime ? config.maxGramsPerDay : byTime;
+}
+
 inline float effectiveMaxGramsPerDose(const DeviceConfig &config) {
-  const float rate = config.gramsPerSecond > 0.0f ? config.gramsPerSecond : 0.0f;
-  const float byTime = (config.maxDispenseMs / 1000.0f) * rate;
-  const float byDay = config.maxGramsPerDay;
-  return byDay < byTime ? byDay : byTime;
+  return effectiveMaxGramsPerDoseAtRate(config, config.gramsPerSecond);
 }
 
 /** Write the operational fields only (no version/rev) - used for NVS. */

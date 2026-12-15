@@ -13,9 +13,11 @@
  *
  * Envelope rules (also enforced in the firmware):
  * - `min`/`max` per field is the outer bound a dashboard value can never leave;
- * - `max_grams_per_day` is the firmware's own envelope field; the dashboard no
- *   longer sends a per-device daily ceiling, so the stored gate default (5,000)
- *   stays in force until the firmware drops the field;
+ * - the legacy `max_grams_per_day` field is no longer sent per device; the
+ *   stored gate default stays in force until the firmware drops the field;
+ * - `max_dispenses_per_hour` 0 is unlimited hourly dispenses;
+ * - `max_dispense_ms` is configurable up to the 1-hour safety envelope, and
+ *   `min_dispense_gap_s` down to the 1-second floor (#1049);
  * - `motor_min_pulse_ms` is the floor (issue #661): the shortest relay on-time
  *   the auger reliably turns. The firmware refuses a dose whose computed
  *   on-time is shorter with `dose_below_min_pulse` instead of energizing the
@@ -25,6 +27,21 @@
  * `firmware/firmware-main/config.h`; `firmware-config-contract.test.ts` parses
  * the header and fails on any drift.
  */
+
+import {
+	DEFAULT_DEVICE_MAX_DISPENSE_MS,
+	DEFAULT_MAX_DISPENSES_PER_HOUR,
+	DEFAULT_MIN_DISPENSE_GAP_S,
+	DEFAULT_MOTOR_MIN_PULSE_MS,
+	MAX_DISPENSE_MS,
+	MAX_DISPENSE_MS_MIN,
+	MAX_DISPENSES_PER_HOUR_MAX,
+	MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
+	MIN_DISPENSE_GAP_S_MAX,
+	MIN_DISPENSE_GAP_S_MIN,
+	MOTOR_MIN_PULSE_MS_MAX,
+	MOTOR_MIN_PULSE_MS_MIN,
+} from "@/lib/limits-core";
 
 export const FIRMWARE_CONFIG_VERSION = 1;
 
@@ -75,28 +92,30 @@ export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 	{
 		id: "min_dispense_gap_s",
 		key: "min_dispense_gap_s",
-		min: 10,
-		max: 3600,
+		min: MIN_DISPENSE_GAP_S_MIN,
+		max: MIN_DISPENSE_GAP_S_MAX,
 		integer: true,
-		defaultValue: 10,
+		defaultValue: DEFAULT_MIN_DISPENSE_GAP_S,
 		group: "gate",
 		editable: true,
 	},
 	{
+		// #1049: 0 means unlimited dispenses per hour; 1..60 is the finite range.
 		id: "max_dispenses_per_hour",
 		key: "max_dispenses_per_hour",
-		min: 1,
-		max: 6,
+		min: 0,
+		max: MAX_DISPENSES_PER_HOUR_MAX,
 		integer: true,
-		defaultValue: 6,
+		defaultValue: DEFAULT_MAX_DISPENSES_PER_HOUR,
 		group: "gate",
 		editable: true,
 	},
 	{
+		// #1049: 0 means unlimited/no daily limit; the max is the configurable envelope.
 		id: "max_grams_per_day",
 		key: "max_grams_per_day",
 		min: 0,
-		max: 5000,
+		max: MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
 		integer: false,
 		defaultValue: 5000,
 		group: "device",
@@ -105,10 +124,10 @@ export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 	{
 		id: "max_dispense_ms",
 		key: "max_dispense_ms",
-		min: 5000,
-		max: 300000,
+		min: MAX_DISPENSE_MS_MIN,
+		max: MAX_DISPENSE_MS,
 		integer: true,
-		defaultValue: 300000,
+		defaultValue: DEFAULT_DEVICE_MAX_DISPENSE_MS,
 		group: "device",
 		editable: false,
 	},
@@ -190,10 +209,10 @@ export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 		// `dose_below_min_pulse` rather than dispensed short.
 		id: "motor_min_pulse_ms",
 		key: "motor_min_pulse_ms",
-		min: 50,
-		max: 2000,
+		min: MOTOR_MIN_PULSE_MS_MIN,
+		max: MOTOR_MIN_PULSE_MS_MAX,
 		integer: true,
-		defaultValue: 250,
+		defaultValue: DEFAULT_MOTOR_MIN_PULSE_MS,
 		group: "gate",
 		editable: true,
 	},
@@ -755,8 +774,12 @@ export interface DeviceConfigInput {
 	 */
 	waterTempExpected?: boolean | null;
 	hopperExpected?: boolean | null;
-	/** Platform relay-time cap (`feeding.limits.maxDispenseMs`). */
-	maxDispenseMs: number;
+	/** Resolved relay-time cap; absent keeps the gate value, null uses the field default. */
+	maxDispenseMs?: number | null;
+	/** Resolved per-device limits (#1049). Absent keeps the stored gate value. */
+	maxDispensesPerHour?: number | null;
+	minDispenseGapS?: number | null;
+	motorMinPulseMs?: number | null;
 	/**
 	 * Per-device hopper filter tuning (issue #659), keyed by firmware field id.
 	 * A null/absent key keeps the stored gate value, which is the compile-time
@@ -782,8 +805,8 @@ export interface BuildFirmwareConfigInput {
 /**
  * Build the `config` object for one device.
  *
- * Device values are overlaid on the stored gate values, then every field is
- * clamped into the envelope one last time. The
+ * Device values and the resolved dispensing limits are overlaid on the stored gate
+ * values, then every field is clamped into the envelope one last time. The
  * result is what the firmware validates, so a bad device row cannot raise a
  * bound; the firmware would reject it and keep last-good either way.
  */
@@ -809,7 +832,17 @@ export function buildFirmwareConfig(input: BuildFirmwareConfigInput): FirmwareCo
 	set("hopper_empty_cm", input.device.hopperEmptyCm);
 	setFlag("water_temp_expected", input.device.waterTempExpected);
 	setFlag("hopper_expected", input.device.hopperExpected);
-	set("max_dispense_ms", input.device.maxDispenseMs);
+	// Per-device dispensing limits override the stored gates only when the
+	// resolved value is present; `undefined` keeps the gate/default, `null`
+	// falls back to the per-device field default.
+	const setResolved = (id: string, value: number | null | undefined) => {
+		if (value === undefined) return;
+		set(id, value);
+	};
+	setResolved("max_dispense_ms", input.device.maxDispenseMs);
+	setResolved("max_dispenses_per_hour", input.device.maxDispensesPerHour);
+	setResolved("min_dispense_gap_s", input.device.minDispenseGapS);
+	setResolved("motor_min_pulse_ms", input.device.motorMinPulseMs);
 	set("weak_after_min", input.deviceStatus?.weakAfterMin);
 	set("offline_after_min", input.deviceStatus?.offlineAfterMin);
 

@@ -1,10 +1,13 @@
 import { STALE_DISPATCHED_MS } from "@/lib/constants";
 import { DEVICE_HEALTH_EVENT, healthFromMetadata } from "@/lib/device-health-model";
 import { isDeviceUnreachable } from "@/lib/device-status";
+import type { FirmwareValues } from "@/lib/firmware/config";
 import { MAX_ACCEPTED_FEED_GRAMS } from "@/lib/limits";
 import type { DeviceStatusPolicy } from "@/lib/device-status";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits, type FeedingCaps } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import type { FeedRequest, Prisma, PrismaClient } from "@prisma/client";
 
 /**
@@ -133,9 +136,9 @@ async function lockDeviceRow(db: CommandDb, input: ManualFeedInput): Promise<voi
  * Queue a manual feed for a device.
  *
  * The whole decision runs in one transaction: lock the device row, read the
- * settings, then insert the request and its audit row. Two concurrent callers
- * therefore cannot both pass the pending check, and a device never gets two
- * pending requests.
+ * settings and today's usage, then insert the request and its audit row. Two
+ * concurrent callers therefore cannot both evaluate the cap against the same
+ * pre-insert total, and a device never gets two pending requests.
  *
  * `db` may be a PrismaClient (this function opens the transaction) or a
  * caller-owned TransactionClient (the platform action passes its transaction so
@@ -146,9 +149,9 @@ async function lockDeviceRow(db: CommandDb, input: ManualFeedInput): Promise<voi
  * its rollback.
  *
  * Order matters: scope, fallow, stale cleanup, offline, basic amount validation,
- * duplicate checks, relay-time cap, then the write. There is no daily gram
- * ceiling; a refusal returns a code and message and writes no FeedRequest, so a
- * remote command that safety rejects can never look like it was accepted.
+ * duplicate checks, the relay-time cap, then the write. There is no daily gram
+ * ceiling; a refusal returns a code and message and writes no FeedRequest, so
+ * a remote command that safety rejects can never look like it was accepted.
  */
 /**
  * The platform settings the manual-feed decision needs.
@@ -164,15 +167,17 @@ async function lockDeviceRow(db: CommandDb, input: ManualFeedInput): Promise<voi
  */
 type ManualFeedSettings = {
 	feedingLimits: FeedingCaps;
+	firmwareGates: FirmwareValues;
 	deviceStatusPolicy: DeviceStatusPolicy;
 };
 
 async function readManualFeedSettings(): Promise<ManualFeedSettings> {
-	const [feedingLimits, deviceStatusPolicy] = await Promise.all([
+	const [feedingLimits, firmwareGates, deviceStatusPolicy] = await Promise.all([
 		getFeedingLimits(),
+		getFirmwareGates(),
 		getDeviceStatusPolicy(),
 	]);
-	return { feedingLimits, deviceStatusPolicy };
+	return { feedingLimits, firmwareGates, deviceStatusPolicy };
 }
 
 /**
@@ -235,6 +240,11 @@ async function queueManualFeedRequest(
 			gramsPerFeeding: true,
 			gramsPerSecond: true,
 			lastSeenAt: true,
+			hopperCapacityG: true,
+			maxDispensesPerHour: true,
+			minDispenseGapS: true,
+			maxDispenseMs: true,
+			motorMinPulseMs: true,
 			pond: { select: { isFallow: true } },
 		},
 	});
@@ -321,17 +331,21 @@ async function queueManualFeedRequest(
 		};
 	}
 
-	const limits = settings.feedingLimits;
+	// #1049: resolve the per-device limits (platform caps + gate defaults +
+	// device overrides). The daily feed ceiling was removed by #1053.
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: settings.feedingLimits,
+		gates: settings.firmwareGates,
+	});
+	const maxDispenseMs = resolved.maxDispenseMs;
 	const feedGrams = requestedGrams;
 
-	if (
-		device.gramsPerSecond > 0 &&
-		feedGrams / device.gramsPerSecond > limits.maxDispenseMs / 1000
-	) {
+	if (device.gramsPerSecond > 0 && feedGrams / device.gramsPerSecond > maxDispenseMs / 1000) {
 		return {
 			ok: false,
 			code: "dispense_too_long",
-			error: `Dose would need more than ${limits.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s — add more meals per day or reduce the feed amount.`,
+			error: `Dose would need more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s — add more meals per day or reduce the feed amount.`,
 		};
 	}
 

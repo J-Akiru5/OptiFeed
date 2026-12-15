@@ -19,7 +19,9 @@ import {
 	populationSchema,
 } from "@/lib/limits";
 import prisma from "@/lib/prisma";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { ORG_SETTINGS_DEFAULTS, getOrgSettings } from "@/lib/settings/org";
 import { detectDoseViolation } from "@/lib/settings/pond-conflicts";
 import type { PondStatus, Prisma } from "@prisma/client";
@@ -436,7 +438,7 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 	if (!before) return { error: "That pond is outside your organization." };
 
 	// Editing the schedule must reach the feeders on the pond, and it must obey
-	// the same relay-time limit as the farmer's Settings page.
+	// the same relay-time limits as the farmer's Settings page.
 	const devices = await prisma.energyDevice.findMany({
 		where: { pondId: before.id },
 		select: {
@@ -444,9 +446,17 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 			buttonFeedGrams: true,
 			gramsPerFeeding: true,
 			gramsPerSecond: true,
+			hopperCapacityG: true,
+			maxDispensesPerHour: true,
+			minDispenseGapS: true,
+			maxDispenseMs: true,
+			motorMinPulseMs: true,
 		},
 	});
-	const feedingLimits = await getFeedingLimits();
+	const [feedingLimits, firmwareGates] = await Promise.all([
+		getFeedingLimits(),
+		getFirmwareGates(),
+	]);
 	// The dose the feeders will run after this edit (#430): the derived one when
 	// the pond has a sample, otherwise the dose they run today. Checking the
 	// stored dose alone let this path write a dose the feeder cannot run.
@@ -456,18 +466,24 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 		population: data.population ?? null,
 	});
 	for (const device of devices) {
+		const resolved = resolveDispensingLimits({
+			device,
+			feedingCaps: feedingLimits,
+			gates: firmwareGates,
+		});
+		const maxDispenseMs = resolved.maxDispenseMs;
 		const effectiveGrams = derived.grams ?? device.gramsPerFeeding;
 		const violation = detectDoseViolation({
 			grams: effectiveGrams,
 			feedsPerDay: data.feedsPerDay,
 			constraints: {
 				gramsPerSecond: device.gramsPerSecond,
-				maxDispenseMs: feedingLimits.maxDispenseMs,
+				maxDispenseMs,
 			},
 		});
 		if (violation === "relay-time") {
 			return {
-				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${feedingLimits.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
+				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
 			};
 		}
 	}
@@ -625,6 +641,7 @@ export async function getPondDetail(pondId: string) {
 					feedLevelUpdatedAt: true,
 					approvalStatus: true,
 					gramsPerFeeding: true,
+					dailyCapG: true,
 					wifiRssiDbm: true,
 					wifiRssiUpdatedAt: true,
 					createdAt: true,

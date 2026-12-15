@@ -49,7 +49,6 @@ const DEVICE = {
 	pondId: "pond-1",
 	gramsPerFeeding: 2110.06,
 	gramsPerSecond: 4,
-	dailyCapG: 5000,
 	hopperCapacityG: 7000,
 	isPaused: false,
 	pond: { isFallow: false },
@@ -79,7 +78,6 @@ describe("updateScheduleCommand dose guard (#430)", () => {
 			grams: 1231,
 			dailyG: 3693,
 			maxDoseG: 1200,
-			dailyCapG: 5000,
 		});
 
 		const result = await updateScheduleCommand("pond-1", "device-1", INPUT);
@@ -96,7 +94,6 @@ describe("updateScheduleCommand dose guard (#430)", () => {
 			grams: 923,
 			dailyG: 3692,
 			maxDoseG: 1200,
-			dailyCapG: 5000,
 		});
 
 		const result = await updateScheduleCommand("pond-1", "device-1", INPUT);
@@ -112,7 +109,6 @@ describe("updateScheduleCommand dose guard (#430)", () => {
 			grams: 1000,
 			dailyG: 6000,
 			maxDoseG: 1200,
-			dailyCapG: 5000,
 		});
 
 		const result = await updateScheduleCommand("pond-1", "device-1", {
@@ -130,7 +126,6 @@ describe("updateScheduleCommand dose guard (#430)", () => {
 			grams: null,
 			dailyG: null,
 			maxDoseG: 1200,
-			dailyCapG: 5000,
 		});
 
 		const result = await updateScheduleCommand("pond-1", "device-1", INPUT);
@@ -147,7 +142,6 @@ describe("updateScheduleCommand dose guard (#430)", () => {
 			grams: 923,
 			dailyG: 3692,
 			maxDoseG: 1200,
-			dailyCapG: 5000,
 		});
 
 		await updateScheduleCommand("pond-1", "device-1", { ...INPUT, population: 525 });
@@ -165,7 +159,6 @@ describe("updateScheduleCommand dose guard (#430)", () => {
 			grams: 923,
 			dailyG: 3692,
 			maxDoseG: 1200,
-			dailyCapG: 5000,
 		});
 
 		await updateScheduleCommand("pond-1", "device-1", INPUT);

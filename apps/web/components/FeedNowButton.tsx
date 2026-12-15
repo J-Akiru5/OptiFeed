@@ -4,7 +4,7 @@ import { DeviceSignalReading } from "@/components/device-signal";
 import { Link } from "@/i18n/routing";
 import { useModalDialog } from "@/lib/a11y/use-modal-dialog";
 import { requestFeed as requestFeedAction } from "@/lib/actions/energy";
-import { type FeedNowLimit, formatFeedGrams } from "@/lib/limits-core";
+import { formatFeedGrams } from "@/lib/limits-core";
 import { useOnlineStatus } from "@/lib/pwa/use-online-status";
 import { Activity, AlertTriangle } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -24,8 +24,8 @@ interface FeedNowButtonProps {
 	canWrite?: boolean;
 	isFallow?: boolean;
 	gramsPerSecond?: number;
-	/** Effective Feed Now ceiling (issue #387); the dose is capped to this. */
-	feedNowLimit?: FeedNowLimit | null;
+	/** Feed type that will be dispensed (#1046); shown before confirming. */
+	activeFeedTypeName?: string | null;
 	"data-onboard"?: string;
 }
 
@@ -40,11 +40,12 @@ export function FeedNowButton({
 	canWrite = true,
 	isFallow = false,
 	gramsPerSecond,
-	feedNowLimit = null,
+	activeFeedTypeName = null,
 	"data-onboard": dataOnboard,
 }: FeedNowButtonProps) {
 	const t = useTranslations("dashboard.feedNowModal");
 	const tBtn = useTranslations("button");
+	const tSel = useTranslations("feedSelection");
 
 	const [dispensing, setDispensing] = useState(false);
 	const [showConfirm, setShowConfirm] = useState(false);
@@ -63,18 +64,11 @@ export function FeedNowButton({
 
 	// 2-decimal doses like "29.63g"
 	const feedGrams = Number.parseFloat(nextFeedingVolume.replace("g", ""));
-	// Issue #387 / #398: the button sends the scheduled dose only up to what is
-	// left of today's daily ceiling. The daily ceiling is the only gram cap, and
-	// the dialog states exactly what will be sent.
-	const dispenseGrams =
-		feedNowLimit && !Number.isNaN(feedGrams)
-			? Math.min(feedGrams, feedNowLimit.effectiveG)
-			: feedGrams;
+	// There is no daily feed ceiling: the button sends the scheduled dose as-is.
+	const dispenseGrams = feedGrams;
 	const displayVolume = Number.isNaN(dispenseGrams)
 		? nextFeedingVolume
 		: `${formatFeedGrams(dispenseGrams)}g`;
-	const limited =
-		feedNowLimit !== null && !Number.isNaN(feedGrams) && feedGrams > feedNowLimit.effectiveG + 1e-9;
 	const dispenseSeconds =
 		gramsPerSecond && gramsPerSecond > 0 && dispenseGrams > 0
 			? String(Number((dispenseGrams / gramsPerSecond).toFixed(1)))
@@ -210,22 +204,9 @@ export function FeedNowButton({
 								})}
 							</p>
 						</div>
-						{feedNowLimit && (
-							<p
-								data-testid="feed-now-limit-hint"
-								className="text-xs leading-relaxed text-[#3D5568] dark:text-gray-300"
-							>
-								{t("limitHint", {
-									limit: formatFeedGrams(feedNowLimit.effectiveG),
-									reason: t("limitReasonDaily"),
-								})}{" "}
-								{limited && t("limitClamped", { grams: displayVolume })}{" "}
-								<Link
-									href="/dashboard/settings/pond"
-									className="font-bold underline underline-offset-2 text-[#0A3D62] hover:text-[#E85A2A] dark:text-[#8fc0ea]"
-								>
-									{t("changeInSettings")}
-								</Link>
+						{activeFeedTypeName && (
+							<p className="text-sm font-bold text-[#0A3D62] dark:text-[#8fc0ea]">
+								{tSel("activeFeedType", { name: activeFeedTypeName })}
 							</p>
 						)}
 						<div className="bg-[#F4F7F6] p-4 rounded-2xl border border-gray-200 text-xs text-[#3D5568] space-y-1">

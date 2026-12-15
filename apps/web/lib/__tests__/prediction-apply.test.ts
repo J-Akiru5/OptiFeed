@@ -282,14 +282,14 @@ describe("successful apply", () => {
 			source: "human" as never,
 			confidence: "certain" as never,
 			// Above the 5,000 g sanity bound the client must not be trusted.
-			baselineGrams: 9_000,
+			baselineGrams: 60_000,
 		});
 
 		const metadata = tx.deviceStateEvent.create.mock.calls[0][0].data.metadata;
 		expect(metadata).toMatchObject({
 			predictionSource: null,
 			predictionConfidence: null,
-			predictionBaselineGrams: 5000,
+			predictionBaselineGrams: 5_000,
 		});
 	});
 

@@ -14,7 +14,9 @@ import { parsePondProfile } from "@/lib/pond-profile";
 import { getActivePond } from "@/lib/pond-selection";
 import prisma from "@/lib/prisma";
 import { resolveCurrentSchedule } from "@/lib/schedule/resolve-current";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 
 import { buildPondDeviceConstraints } from "@/lib/settings/pond-conflicts";
 import { Settings, SlidersHorizontal, Sprout, User } from "lucide-react";
@@ -43,22 +45,29 @@ export default async function PondSettingsPage() {
 		where: { pondId: pond.id },
 		select: {
 			id: true,
+			hopperCapacityG: true,
 			gramsPerSecond: true,
+			maxDispensesPerHour: true,
+			minDispenseGapS: true,
+			maxDispenseMs: true,
+			motorMinPulseMs: true,
 		},
 	});
 
 	// `pond.*` goes stale when a device is paired (saves queue ScheduleCommands);
 	// prefer the newest pending/sent command, then the last applied one.
-	const [currentConfig, writeAccess, latestBiomass, feedingLimits] = await Promise.all([
-		resolveCurrentSchedule(pond.id, energyDevice?.id ?? null),
-		hasPermission("manage_farms_ponds"),
-		prisma.biomassLog.findFirst({
-			where: { pondId: pond.id },
-			orderBy: { recordedAt: "desc" },
-			select: { avgWeightKg: true },
-		}),
-		getFeedingLimits(),
-	]);
+	const [currentConfig, writeAccess, latestBiomass, feedingLimits, firmwareGates] =
+		await Promise.all([
+			resolveCurrentSchedule(pond.id, energyDevice?.id ?? null),
+			hasPermission("manage_farms_ponds"),
+			prisma.biomassLog.findFirst({
+				where: { pondId: pond.id },
+				orderBy: { recordedAt: "desc" },
+				select: { avgWeightKg: true },
+			}),
+			getFeedingLimits(),
+			getFirmwareGates(),
+		]);
 	const profile = parsePondProfile(pond.notificationPrefs);
 
 	// #828: the pond override form needs both layers: what the pond stores and
@@ -70,12 +79,18 @@ export default async function PondSettingsPage() {
 	});
 
 	// The form shows the pond's derived grams beside the feeder's real limits,
-	// and every conflict links to the exact device setting (#371).
+	// and every conflict links to the exact device setting (#371). The relay
+	// limit is the resolved per-device value, so a device override is reflected
+	// here rather than the platform ceiling alone (#1049).
 	const device = energyDevice
 		? buildPondDeviceConstraints({
 				deviceId: energyDevice.id,
 				gramsPerSecond: energyDevice.gramsPerSecond,
-				maxDispenseMs: feedingLimits.maxDispenseMs,
+				maxDispenseMs: resolveDispensingLimits({
+					device: energyDevice,
+					feedingCaps: feedingLimits,
+					gates: firmwareGates,
+				}).maxDispenseMs,
 			})
 		: null;
 

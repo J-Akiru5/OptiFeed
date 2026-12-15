@@ -143,6 +143,14 @@ vi.mock("@/lib/pond-charts", () => ({
 }));
 
 vi.mock("@/lib/actions/energy", () => ({ requestFeed: vi.fn() }));
+vi.mock("@/lib/actions/feed-selection", () => ({
+	dispenseAllFeed: vi.fn(),
+	getDispenseAllPreview: vi.fn(),
+	getFeedRequestState: vi.fn(),
+	cancelPendingFeedRequest: vi.fn(),
+	setFeedSelectionMode: vi.fn(),
+	setManualFeedProfile: vi.fn(),
+}));
 vi.mock("@/lib/actions/time", () => ({ setDeviceTime: vi.fn() }));
 vi.mock("@/lib/actions/prediction", () => ({ applyPredictedGrams: vi.fn() }));
 
@@ -173,6 +181,12 @@ vi.mock("@/lib/prisma", () => ({
 			]),
 		},
 		biomassLog: { findMany: vi.fn(async () => []) },
+		deviceStateEvent: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+		feedProfile: { findMany: vi.fn(async () => []) },
+		feedingSchedule: {
+			findMany: vi.fn(async () => []),
+			findFirst: vi.fn(async () => null),
+		},
 		fcrReport: { findMany: vi.fn(async () => []) },
 		cropCycle: { findFirst: vi.fn(async () => null) },
 		feedEvent: {

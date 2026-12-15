@@ -124,13 +124,13 @@ describe("normalizeFirmwareValues", () => {
 
 	it("clamps an out-of-range stored value into the envelope", () => {
 		const value = normalizeFirmwareValues({
-			min_dispense_gap_s: 1,
+			min_dispense_gap_s: 0,
 			max_dispenses_per_hour: 99,
-			max_grams_per_day: 9000,
+			max_grams_per_day: 999_999,
 		});
-		expect(value.min_dispense_gap_s).toBe(10);
-		expect(value.max_dispenses_per_hour).toBe(6);
-		expect(value.max_grams_per_day).toBe(5000);
+		expect(value.min_dispense_gap_s).toBe(1);
+		expect(value.max_dispenses_per_hour).toBe(60);
+		expect(value.max_grams_per_day).toBe(50_000);
 	});
 
 	it("repairs inverted hopper geometry and an inverted OTA window", () => {

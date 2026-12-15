@@ -1,7 +1,8 @@
 import { deriveLiveCount, getLiveCountForPond } from "@/lib/growth/live-count";
-import { resolveDailyCapG } from "@/lib/limits-core";
 import prisma from "@/lib/prisma";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { detectDoseViolation, maxDosePerMealG } from "@/lib/settings/pond-conflicts";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
 
@@ -43,8 +44,7 @@ export type DeriveStatus =
 	| "no_biomass"
 	| "no_population"
 	| "invalid"
-	| "exceeds_relay_time"
-	| "exceeds_daily_ceiling";
+	| "exceeds_relay_time";
 
 export interface DeriveResult {
 	status: DeriveStatus;
@@ -54,15 +54,12 @@ export interface DeriveResult {
 	dailyG: number | null;
 	/** The biggest dose the feeder can run in one meal. */
 	maxDoseG: number | null;
-	/** The effective daily ceiling. */
-	dailyCapG: number | null;
 }
 
-const EMPTY: Pick<DeriveResult, "grams" | "dailyG" | "maxDoseG" | "dailyCapG"> = {
+const EMPTY: Pick<DeriveResult, "grams" | "dailyG" | "maxDoseG"> = {
 	grams: null,
 	dailyG: null,
 	maxDoseG: null,
-	dailyCapG: null,
 };
 
 /**
@@ -83,19 +80,27 @@ export async function resolveDeviceDose(
 
 	const device = await prisma.energyDevice.findFirst({
 		where: { pondId },
-		select: { id: true, gramsPerSecond: true, dailyCapG: true, hopperCapacityG: true },
+		select: {
+			id: true,
+			gramsPerSecond: true,
+			hopperCapacityG: true,
+			maxDispensesPerHour: true,
+			minDispenseGapS: true,
+			maxDispenseMs: true,
+			motorMinPulseMs: true,
+		},
 	});
 	if (!device) return { status: "no_device", ...EMPTY };
 
-	const limits = await getFeedingLimits();
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor: limits.dailyCapFactor,
+	const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: limits,
+		gates: firmwareGates,
 	});
 	const maxDoseG = maxDosePerMealG({
 		gramsPerSecond: device.gramsPerSecond,
-		maxDispenseMs: limits.maxDispenseMs,
+		maxDispenseMs: resolved.maxDispenseMs,
 	});
 
 	const latestBiomass = await prisma.biomassLog.findFirst({
@@ -104,7 +109,7 @@ export async function resolveDeviceDose(
 		select: { avgWeightKg: true },
 	});
 	if (!latestBiomass) {
-		return { status: "no_biomass", grams: null, dailyG: null, maxDoseG, dailyCapG };
+		return { status: "no_biomass", grams: null, dailyG: null, maxDoseG };
 	}
 
 	// Dose from the live count, not the stocked count (#709). A caller about to
@@ -130,7 +135,7 @@ export async function resolveDeviceDose(
 				},
 			},
 		});
-		return { status: "no_population", grams: null, dailyG: null, maxDoseG, dailyCapG };
+		return { status: "no_population", grams: null, dailyG: null, maxDoseG };
 	}
 
 	const feedsPerDay = overrides?.feedsPerDay ?? pond.feedsPerDay;
@@ -141,7 +146,7 @@ export async function resolveDeviceDose(
 		population,
 	);
 	if (grams === null || !Number.isFinite(grams) || grams <= 0) {
-		return { status: "invalid", grams: null, dailyG: null, maxDoseG, dailyCapG };
+		return { status: "invalid", grams: null, dailyG: null, maxDoseG };
 	}
 
 	const violation = detectDoseViolation({
@@ -149,22 +154,15 @@ export async function resolveDeviceDose(
 		feedsPerDay,
 		constraints: {
 			gramsPerSecond: device.gramsPerSecond,
-			maxDispenseMs: limits.maxDispenseMs,
-			effectiveDailyCapG: dailyCapG,
+			maxDispenseMs: resolved.maxDispenseMs,
 		},
 	});
 
 	return {
-		status:
-			violation === "relay-time"
-				? "exceeds_relay_time"
-				: violation === "daily-ceiling"
-					? "exceeds_daily_ceiling"
-					: "ready",
+		status: violation === "relay-time" ? "exceeds_relay_time" : "ready",
 		grams,
 		dailyG: grams * feedsPerDay,
 		maxDoseG,
-		dailyCapG,
 	};
 }
 

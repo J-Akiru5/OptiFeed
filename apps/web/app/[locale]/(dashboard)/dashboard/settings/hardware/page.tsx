@@ -26,8 +26,13 @@ import {
 	DeviceSettingsTabs,
 	type DeviceSwitcherOption,
 } from "@/components/settings/device-settings-tabs";
+import { DispensingLimitsForm } from "@/components/settings/DispensingLimitsForm";
 import { saveHopperFilterSettings } from "@/lib/actions/energy";
-import { updateDeviceButtonFeed, updateDeviceSensorPolicy } from "@/lib/actions/settings";
+import {
+	updateDeviceButtonFeed,
+	updateDeviceDispensingLimits,
+	updateDeviceSensorPolicy,
+} from "@/lib/actions/settings";
 import { getCurrentPermissions, writeCapabilities } from "@/lib/auth/permissions";
 import { canWrite } from "@/lib/auth/session";
 import { computeCalibrationDrift } from "@/lib/calibration/drift";
@@ -270,6 +275,10 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					gramsPerSecond: true,
 					gramsPerFeeding: true,
 					buttonFeedGrams: true,
+					maxDispensesPerHour: true,
+					minDispenseGapS: true,
+					maxDispenseMs: true,
+					motorMinPulseMs: true,
 					lastCalibratedAt: true,
 					recalibrationIntervalDays: true,
 					tempOffsetC: true,
@@ -752,6 +761,28 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					feeding: (
 						<>
 							{!energyDevice && noDeviceState}
+							{/* Per-device dispensing limits (#1049) */}
+							{energyDevice && (
+								<DashboardSection
+									id="dispensing-limits"
+									title={t("dispensingLimits")}
+									description={t("dispensingLimitsDesc")}
+									icon={Timer}
+								>
+									<DispensingLimitsForm
+										deviceId={energyDevice.id}
+										initial={{
+											maxDispensesPerHour: energyDevice.maxDispensesPerHour,
+											minDispenseGapS: energyDevice.minDispenseGapS,
+											maxDispenseMs: energyDevice.maxDispenseMs,
+											motorMinPulseMs: energyDevice.motorMinPulseMs,
+										}}
+										saveAction={updateDeviceDispensingLimits}
+										canWrite={can.canControlFeeder}
+									/>
+								</DashboardSection>
+							)}
+
 							{/* Physical button dose (#658) */}
 							{energyDevice && buttonFeedReport && (
 								<DashboardSection

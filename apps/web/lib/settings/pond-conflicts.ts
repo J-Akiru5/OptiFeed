@@ -124,12 +124,8 @@ export function buildPondDeviceConstraints(
 	};
 }
 
-/**
- * Result codes for a dose check. `"daily-ceiling"` is retained only for the
- * legacy `effectiveDailyCapG` argument still passed by the #1046-owned
- * feeding derivation until it is reconciled; owned callers never pass it.
- */
-export type PondConflictCode = "daily-ceiling" | "relay-time";
+/** Result codes for a dose check. */
+export type PondConflictCode = "relay-time";
 
 /** A conflict the pond settings form can show (relay time only). */
 export type PondDeviceConflictCode = "relay-time";
@@ -158,36 +154,24 @@ export function maxDosePerMealG(constraints: {
  * Which limit a candidate per-meal dose breaks.
  *
  * The relay window is the hardware limit: a meal the feeder cannot finish in
- * one relay run. There is no daily gram ceiling. `effectiveDailyCapG` is a
- * temporary legacy input for the #1046-owned feeding derivation; owned callers
- * never pass it.
+ * one relay run. There is no daily gram ceiling.
  */
 export function detectDoseViolation({
 	grams,
-	feedsPerDay,
 	constraints,
 }: {
 	grams: number;
-	feedsPerDay: number;
+	/** Accepted for caller compatibility; no daily ceiling is checked. */
+	feedsPerDay?: number;
 	constraints: {
 		gramsPerSecond: number;
 		maxDispenseMs: number;
-		/** @deprecated Legacy compatibility only; removed with the daily ceiling. */
-		effectiveDailyCapG?: number;
 	};
 }): PondConflictCode | null {
 	if (!Number.isFinite(grams) || grams <= 0) return null;
 
 	const maxDoseG = maxDosePerMealG(constraints);
 	if (maxDoseG !== null && grams > maxDoseG + EPSILON_G) return "relay-time";
-
-	const legacyCapG = constraints.effectiveDailyCapG;
-	if (typeof legacyCapG === "number" && Number.isFinite(legacyCapG)) {
-		const dailyG = grams * feedsPerDay;
-		if (Number.isFinite(dailyG) && dailyG > legacyCapG + EPSILON_G) {
-			return "daily-ceiling";
-		}
-	}
 	return null;
 }
 

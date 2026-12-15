@@ -421,28 +421,6 @@ describe("updateScheduleCommand", () => {
 		});
 		expect(mockScheduleCommand.create).not.toHaveBeenCalled();
 	});
-
-	it("rejects a schedule over the daily gram cap without writing", async () => {
-		mockEnergyDevice.findFirst.mockResolvedValue(
-			onlineDevice({ id: "device-1", gramsPerFeeding: 300 }),
-		);
-		mockScheduleCommand.findMany.mockResolvedValue([]);
-
-		const { updateScheduleCommand } = await import("@/lib/actions/schedule");
-		const result = await updateScheduleCommand("pond-1", "device-1", {
-			scheduleStart: "06:00",
-			scheduleEnd: "18:00",
-			feedsPerDay: 24,
-			feedingRatePct: 5.0,
-		});
-
-		expect(result).toEqual({
-			success: false,
-			error: expect.stringContaining("g/day limit"),
-		});
-		expect(mockScheduleCommand.create).not.toHaveBeenCalled();
-		expect(mockDeviceStateEvent.create).not.toHaveBeenCalled();
-	});
 });
 
 describe("updatePondSettings validation", () => {

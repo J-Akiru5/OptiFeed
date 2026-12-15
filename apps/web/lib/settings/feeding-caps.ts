@@ -1,4 +1,4 @@
-import { MAX_DISPENSE_MS } from "@/lib/limits";
+import { MAX_DISPENSE_MS, MAX_DISPENSE_MS_MIN } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { cache } from "react";
 
@@ -26,7 +26,7 @@ export const FEEDING_CAPS_HARD_MAX = {
 
 /** Lower bounds keep a lowered cap operationally usable. */
 export const FEEDING_CAPS_MIN = {
-	maxDispenseMs: 5_000,
+	maxDispenseMs: MAX_DISPENSE_MS_MIN,
 } as const;
 
 export type FeedingCaps = {

@@ -97,7 +97,7 @@ beforeEach(() => {
 });
 
 describe("feed schema sanity bound", () => {
-	it("is the 5,000 g daily guard, not a per-request gram cap", () => {
+	it("is the 5,000 g request sanity bound, not a per-request feeding policy", () => {
 		expect(MAX_ACCEPTED_FEED_GRAMS).toBe(5000);
 	});
 });
@@ -219,26 +219,6 @@ describe("runCalibrationTest", () => {
 		expect(result).toEqual({
 			success: false,
 			error: expect.stringContaining(String(CALIBRATION_TEST_GRAMS_MAX)),
-		});
-		expect(mockFeedRequest.create).not.toHaveBeenCalled();
-	});
-
-	it("enforces the daily feed cap the same way requestFeed does", async () => {
-		mockEnergyDevice.findFirst.mockResolvedValue(onlineDevice({ hopperCapacityG: 2000 }) as never);
-		mockFeedRequest.aggregate.mockResolvedValue({ _sum: { grams: 1990 } } as never);
-
-		const result = await runCalibrationTest("device-1", 10, SESSION_ID);
-
-		expect(result).toEqual({
-			success: false,
-			error: expect.stringContaining("Daily feed limit"),
-		});
-		expect(mockFeedRequest.aggregate).toHaveBeenCalledWith({
-			where: expect.objectContaining({
-				deviceId: "device-1",
-				status: { in: ["pending", "dispatched", "completed"] },
-			}),
-			_sum: { grams: true },
 		});
 		expect(mockFeedRequest.create).not.toHaveBeenCalled();
 	});
@@ -563,17 +543,19 @@ describe("runTargetCheck", () => {
 		expect(mockFeedRequest.create).not.toHaveBeenCalled();
 	});
 
-	it("enforces the daily cap like the test dose", async () => {
-		mockEnergyDevice.findFirst.mockResolvedValue(onlineDevice({ hopperCapacityG: 2000 }) as never);
-		mockFeedRequest.aggregate.mockResolvedValue({ _sum: { grams: 1950 } } as never);
+	it("honours a per-device unlimited daily cap (0) and a raised relay limit (#1049)", async () => {
+		mockEnergyDevice.findFirst.mockResolvedValue(
+			onlineDevice({
+				dailyCapG: 0,
+				maxDispenseMs: 1_800_000,
+				gramsPerSecond: 1,
+			}) as never,
+		);
+		mockFeedRequest.aggregate.mockResolvedValue({ _sum: { grams: 5_000 } } as never);
 
-		const result = await runTargetCheck("device-1", 100, SESSION_ID);
+		const result = await runTargetCheck("device-1", 500, SESSION_ID);
 
-		expect(result).toEqual({
-			success: false,
-			error: expect.stringContaining("Daily feed limit"),
-		});
-		expect(mockFeedRequest.create).not.toHaveBeenCalled();
+		expect(result).toMatchObject({ success: true, targetGrams: 500, durationMs: 500_000 });
 	});
 
 	it("rejects an offline device and a fallow pond", async () => {

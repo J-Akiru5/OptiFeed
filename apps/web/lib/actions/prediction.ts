@@ -5,6 +5,9 @@ import { MAX_ACCEPTED_FEED_GRAMS, feedGramsSchema, formatZodError } from "@/lib/
 import { getActivePond } from "@/lib/pond-selection";
 import { PREDICTION_DEVIATION_THRESHOLD, type PredictionConfidence } from "@/lib/prediction";
 import prisma from "@/lib/prisma";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
+import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { revalidatePath } from "next/cache";
 
 export interface ApplyPredictionContext {
@@ -77,6 +80,11 @@ export async function applyPredictedGrams(
 				id: true,
 				pondId: true,
 				gramsPerFeeding: true,
+				gramsPerSecond: true,
+				maxDispensesPerHour: true,
+				minDispenseGapS: true,
+				maxDispenseMs: true,
+				motorMinPulseMs: true,
 			},
 		});
 
@@ -90,6 +98,25 @@ export async function applyPredictedGrams(
 		const gramsCheck = feedGramsSchema.safeParse(safeGrams);
 		if (!gramsCheck.success) {
 			return { success: false, error: formatZodError(gramsCheck.error) };
+		}
+
+		const [feedingLimits, firmwareGates] = await Promise.all([
+			getFeedingLimits(),
+			getFirmwareGates(),
+		]);
+		const resolved = resolveDispensingLimits({
+			device,
+			feedingCaps: feedingLimits,
+			gates: firmwareGates,
+		});
+		if (
+			device.gramsPerSecond > 0 &&
+			safeGrams / device.gramsPerSecond > resolved.maxDispenseMs / 1000
+		) {
+			return {
+				success: false,
+				error: `That amount would need more than ${resolved.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Enter a smaller amount or use a faster feeder.`,
+			};
 		}
 
 		const previousGrams = device.gramsPerFeeding;

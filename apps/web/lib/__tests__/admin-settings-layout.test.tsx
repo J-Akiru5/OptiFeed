@@ -167,6 +167,7 @@ describe("admin settings page structure", () => {
 		expect([...host.querySelectorAll("h2")].map((heading) => heading.textContent?.trim())).toEqual([
 			"General Settings",
 			"Backup",
+			"Feed calibration",
 			"Members",
 		]);
 		expect([...host.querySelectorAll("h3")].map((heading) => heading.textContent?.trim())).toEqual([

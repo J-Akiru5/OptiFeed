@@ -3,7 +3,9 @@ import { ADJUSTMENT_INTERVAL_DAYS, MAX_ADJUSTMENT_PCT } from "@/lib/growth-plan"
 import { loadGrowthPlanForPond } from "@/lib/growth-plan-loader";
 import { FEEDING_RATE_PCT_MAX, FEEDING_RATE_PCT_MIN, feedGramsSchema } from "@/lib/limits";
 import prisma from "@/lib/prisma";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { maxDosePerMealG } from "@/lib/settings/pond-conflicts";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
 import type { PrismaClient } from "@prisma/client";
@@ -81,8 +83,8 @@ export async function applyGrowthPlanForPond(params: {
 	/**
 	 * Objective 3: a staff-validated biomass sample may recalculate the dose
 	 * immediately, even inside the 15-day interval. Only the interval is
-	 * overridden — the 10% one-step cap, the relay ceiling, the sanity bound
-	 * and the caller's own deviation gate still apply below.
+	 * overridden — the 10% one-step cap, the relay ceiling, the sanity
+	 * bound and the caller's own deviation gate still apply below.
 	 */
 	overrideAdjustmentWindow?: boolean;
 }): Promise<ApplyGrowthPlanResult> {
@@ -165,7 +167,15 @@ export async function applyGrowthPlanForPond(params: {
 					pondId: params.pondId,
 					pond: { ownerId: params.ownerId },
 				},
-				select: { id: true, gramsPerFeeding: true, gramsPerSecond: true },
+				select: {
+					id: true,
+					gramsPerFeeding: true,
+					gramsPerSecond: true,
+					maxDispensesPerHour: true,
+					minDispenseGapS: true,
+					maxDispenseMs: true,
+					motorMinPulseMs: true,
+				},
 			});
 			if (!device) return { kind: "error" as const, message: "Feeder not found." };
 
@@ -284,8 +294,8 @@ export async function applyGrowthPlanForPond(params: {
 					message: "The feeding plan produced a dose outside the feeder limits.",
 				};
 			}
-			// feedGramsSchema is the 5,000 g sanity bound; the plan's device limit
-			// is that same sanity bound, and the derived dose must fit it.
+			// feedGramsSchema is only the 5,000 g sanity bound; the derived dose must
+			// still fit the plan's device limit.
 			if (derivedGrams > plan.device.maxGramsPerFeeding + 0.05) {
 				return {
 					kind: "error" as const,
@@ -294,11 +304,20 @@ export async function applyGrowthPlanForPond(params: {
 			}
 
 			// The relay-time window (#430): the plan also has to fit the dose the
-			// feeder can run in one relay window.
-			const feedingLimits = await getFeedingLimits();
+			// feeder can run in one relay window, using the resolved per-device
+			// maxDispenseMs (#1049).
+			const [feedingLimits, firmwareGates] = await Promise.all([
+				getFeedingLimits(),
+				getFirmwareGates(),
+			]);
+			const resolved = resolveDispensingLimits({
+				device,
+				feedingCaps: feedingLimits,
+				gates: firmwareGates,
+			});
 			const maxDoseG = maxDosePerMealG({
 				gramsPerSecond: device.gramsPerSecond,
-				maxDispenseMs: feedingLimits.maxDispenseMs,
+				maxDispenseMs: resolved.maxDispenseMs,
 			});
 			if (maxDoseG !== null && derivedGrams > maxDoseG + 0.05) {
 				return {

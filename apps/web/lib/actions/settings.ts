@@ -17,7 +17,14 @@ import {
 import { type PondProfileInput, mergePondProfile, pondProfileSchema } from "@/lib/pond-profile";
 import prisma from "@/lib/prisma";
 import { BUTTON_FEED_CHANGED_EVENT } from "@/lib/settings/button-feed";
+import {
+	type DispensingLimitUpdate,
+	type ResolvedDispensingLimits,
+	resolveDispensingLimits,
+	validateDispensingLimitUpdate,
+} from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import {
 	type DeviceSensorPolicy,
 	SENSOR_POLICY_CHANGED_EVENT,
@@ -89,7 +96,10 @@ function zodFieldErrors(error: ZodError): PondSettingsFieldError[] {
 function conflictSentence(conflicts: PondDeviceConflict[]): string {
 	const first = conflicts[0];
 	if (!first) return "The pond settings conflict with the device limits.";
-	return `The pond needs ${Math.round(first.pondValueG)} g per meal, more than the ${Math.round(first.deviceValueG)} g the feeder can dispense in one relay window. Recalibrate the feeder or split the feed into more meals.`;
+	if (first.code === "relay-time") {
+		return `The pond needs ${Math.round(first.pondValueG)} g per meal, more than the ${Math.round(first.deviceValueG)} g the feeder can dispense in one relay window. Recalibrate the feeder or split the feed into more meals.`;
+	}
+	return `The pond needs ${Math.round(first.pondValueG)} g per meal, over the feeder's ${Math.round(first.deviceValueG)} g limit. Split the feed into more meals.`;
 }
 
 export interface NotificationPrefs {
@@ -227,6 +237,10 @@ export async function updatePondSettings(
 			where: { pondId },
 			select: {
 				id: true,
+				maxDispensesPerHour: true,
+				minDispenseGapS: true,
+				maxDispenseMs: true,
+				motorMinPulseMs: true,
 				gramsPerSecond: true,
 			},
 		});
@@ -239,14 +253,20 @@ export async function updatePondSettings(
 			population !== undefined ? (input.population ?? null) : pond.population;
 		let conflicts: PondDeviceConflict[] = [];
 		if (energyDevice) {
-			const [latestBiomass, limits] = await Promise.all([
+			const [latestBiomass, limits, firmwareGates] = await Promise.all([
 				prisma.biomassLog.findFirst({
 					where: { pondId },
 					orderBy: { recordedAt: "desc" },
 					select: { avgWeightKg: true },
 				}),
 				getFeedingLimits(),
+				getFirmwareGates(),
 			]);
+			const resolved = resolveDispensingLimits({
+				device: energyDevice,
+				feedingCaps: limits,
+				gates: firmwareGates,
+			});
 			const preview = buildPondFeedPreview({
 				population: effectivePopulation,
 				avgWeightKg: latestBiomass?.avgWeightKg ?? null,
@@ -256,7 +276,7 @@ export async function updatePondSettings(
 			const constraints = buildPondDeviceConstraints({
 				deviceId: energyDevice.id,
 				gramsPerSecond: energyDevice.gramsPerSecond,
-				maxDispenseMs: limits.maxDispenseMs,
+				maxDispenseMs: resolved.maxDispenseMs,
 			});
 			conflicts = detectPondDeviceConflicts(preview, constraints);
 		}
@@ -379,13 +399,117 @@ export async function updatePondSettings(
 	}
 }
 
+export interface UpdateDeviceDispensingLimitsResult {
+	success: boolean;
+	error?: string;
+	/** Effective limits after the update (platform caps/gates applied). */
+	limits?: ResolvedDispensingLimits;
+	code?: ActionDenialReason;
+}
+
+const DISPENSING_LIMIT_COLUMNS = [
+	"maxDispensesPerHour",
+	"minDispenseGapS",
+	"maxDispenseMs",
+	"motorMinPulseMs",
+] as const;
+
+/**
+ * Save the optional per-device dispensing limits (#1049).
+ *
+ * Partial update: omitted fields keep their stored column; `null` resets a
+ * column to the platform/firmware default (6/hour, 10 s, 300000 ms, 250 ms);
+ * `maxDispensesPerHour` accepts 0 as the unlimited sentinel. All other fields
+ * must be whole numbers inside the shared firmware envelope. The same
+ * `control_feeder` permission and owner-scoped device lookup as other feeding
+ * controls apply, and the update plus its `dispensing_limits_changed` audit row commit
+ * together with before/after values.
+ */
+export async function updateDeviceDispensingLimits(
+	deviceId: string,
+	input: DispensingLimitUpdate,
+): Promise<UpdateDeviceDispensingLimitsResult> {
+	try {
+		await requirePermission("control_feeder");
+		const parsed = validateDispensingLimitUpdate(input);
+		if (!parsed.ok) {
+			return { success: false, error: parsed.error };
+		}
+		const changes = parsed.data;
+
+		const ownerId = await getCurrentPondOwnerId();
+		const device = await prisma.energyDevice.findFirst({
+			where: { id: deviceId, pond: { ownerId } },
+			select: {
+				id: true,
+				maxDispensesPerHour: true,
+				minDispenseGapS: true,
+				maxDispenseMs: true,
+				motorMinPulseMs: true,
+			},
+		});
+		if (!device) return { success: false, error: "Device not found" };
+
+		const before = {
+			maxDispensesPerHour: device.maxDispensesPerHour ?? null,
+			minDispenseGapS: device.minDispenseGapS ?? null,
+			maxDispenseMs: device.maxDispenseMs ?? null,
+			motorMinPulseMs: device.motorMinPulseMs ?? null,
+		};
+		const updateData: Partial<Record<(typeof DISPENSING_LIMIT_COLUMNS)[number], number | null>> =
+			{};
+		for (const field of DISPENSING_LIMIT_COLUMNS) {
+			if (Object.hasOwn(changes, field)) {
+				updateData[field] = changes[field] ?? null;
+			}
+		}
+		const after = { ...before, ...updateData };
+
+		if (Object.keys(updateData).length > 0) {
+			await prisma.$transaction([
+				prisma.energyDevice.update({
+					where: { id: device.id },
+					data: updateData,
+				}),
+				prisma.deviceStateEvent.create({
+					data: {
+						deviceId: device.id,
+						eventType: "dispensing_limits_changed",
+						source: "user",
+						actorId: ownerId,
+						metadata: { before, after },
+					},
+				}),
+			]);
+			revalidatePath("/[locale]/(dashboard)", "layout");
+		}
+
+		const [feedingLimits, firmwareGates] = await Promise.all([
+			getFeedingLimits(),
+			getFirmwareGates(),
+		]);
+		const limits = resolveDispensingLimits({
+			device: after,
+			feedingCaps: feedingLimits,
+			gates: firmwareGates,
+		});
+		return { success: true, limits };
+	} catch (error) {
+		rethrowIfNavigationError(error);
+		const denied = actionDenialResult(error);
+		if (denied) return denied;
+		console.error("Failed to update dispensing limits:", error);
+		return { success: false, error: "Failed to update dispensing limits" };
+	}
+}
+
 /**
  * The dose one physical button press dispenses on this device (issue #658).
  *
  * `button_feed_grams` was already overlaid into the poll response from
  * `EnergyDevice.buttonFeedGrams`, but nothing wrote the column, so every unit
- * dispensed the 80 g schema default. This is a feeding control, so it uses the
- * same revocable `control_feeder` permission.
+ * dispensed the 80 g schema default. This is a feeding control like the daily
+ * ceiling, so it uses the same revocable `control_feeder` permission.
  *
  * The window is the firmware's own `button_feed_grams` envelope (1-5,000 g,
  * `firmware/firmware-main/config.h`); the schema mirrors it and refuses an

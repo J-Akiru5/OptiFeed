@@ -75,9 +75,9 @@ inline bool sensorFaultExpected(bool expected, bool sensorOk) { return expected 
 // ---------------------------------------------------------------------------
 struct DispenseLimits {
   unsigned long minGapMs;      // between any two dispenses, any source
-  uint8_t maxPerHour;          // rolling hour, any source
+  uint16_t maxPerHour;         // rolling hour, any source; 0 = unlimited
   float maxGramsPerDose;
-  float maxGramsPerDay;
+  float maxGramsPerDay;        // 0 = unlimited
   unsigned long maxDispenseMs;
   // #661: shortest relay on-time the auger reliably turns. A dose whose
   // computed on-time is shorter is refused (`dose_below_min_pulse`), because a
@@ -100,7 +100,10 @@ struct DispenseLimits {
 
 class DispenseGate {
  public:
-  static const uint8_t kSlots = 8;
+  // Bounded start history covering the rolling-hour ceiling envelope (max 60,
+  // rounded up to 64). Sized to the contract maximum so a dashboard ceiling
+  // above the old six-per-hour cap is actually enforced.
+  static const uint8_t kSlots = 64;
 
   DispenseGate() { reset(); }
 
@@ -110,7 +113,7 @@ class DispenseGate {
   void reset() {
     count_ = 0;
     next_ = 0;
-    for (uint8_t i = 0; i < kSlots; i++) starts_[i] = 0;
+    for (uint16_t i = 0; i < kSlots; i++) starts_[i] = 0;
   }
 
   // Pure: no state change. Order matches the historical refusal reasons so an
@@ -125,12 +128,18 @@ class DispenseGate {
     // The config envelope stops the value reaching 0, so the floor cannot be
     // disabled from the dashboard.
     if (durationMs < limits.minPulseMs) return Refusal::DOSE_TOO_SHORT;
-    if (dailyGrams + grams > limits.maxGramsPerDay) return Refusal::DAILY_CAP;
+    if (limits.maxGramsPerDay > 0.0f &&
+        dailyGrams + grams > limits.maxGramsPerDay) {
+      return Refusal::DAILY_CAP;
+    }
     if (count_ > 0) {
       const unsigned long last = starts_[(next_ + kSlots - 1) % kSlots];
       if ((nowMs - last) < limits.minGapMs) return Refusal::TOO_SOON;
     }
-    if (dispensesLastHour(nowMs) >= limits.maxPerHour) return Refusal::HOURLY_LIMIT;
+    if (limits.maxPerHour > 0 &&
+        dispensesLastHour(nowMs) >= limits.maxPerHour) {
+      return Refusal::HOURLY_LIMIT;
+    }
     return Refusal::NONE;
   }
 
@@ -142,26 +151,26 @@ class DispenseGate {
   // Call only when a dispense actually starts.
   void recordStart(unsigned long nowMs) {
     starts_[next_] = nowMs;
-    next_ = (next_ + 1) % kSlots;
+    next_ = (uint16_t)((next_ + 1) % kSlots);
     if (count_ < kSlots) count_++;
   }
 
-  uint8_t dispensesLastHour(unsigned long nowMs) const {
-    uint8_t n = 0;
-    for (uint8_t i = 0; i < count_; i++) {
+  uint16_t dispensesLastHour(unsigned long nowMs) const {
+    uint16_t n = 0;
+    for (uint16_t i = 0; i < count_; i++) {
       const unsigned long t = starts_[(next_ + kSlots - 1 - i) % kSlots];
       if ((nowMs - t) < 3600000UL) n++;
     }
     return n;
   }
 
-  uint8_t recordedDispenses() const { return count_; }
+  uint16_t recordedDispenses() const { return count_; }
 
  private:
   DispenseLimits limits_;
   unsigned long starts_[kSlots];
-  uint8_t count_;
-  uint8_t next_;
+  uint16_t count_;
+  uint16_t next_;
 };
 
 // ---------------------------------------------------------------------------

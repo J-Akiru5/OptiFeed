@@ -387,7 +387,6 @@ describe("settings are part of the result and follow the role (#370)", () => {
 		const result = await globalSearch({ query: "feed ceiling", shell: "farmer" });
 		const ids = result.settings.map((row) => row.id);
 
-		expect(ids).toContain("settings:daily-feed-ceiling");
 		expect(ids).toContain("settings:pond-feeding-rate");
 		expect(ids.some((id) => id.startsWith("settings:org-"))).toBe(false);
 		expect(ids.some((id) => id.startsWith("settings:platform-"))).toBe(false);
@@ -428,7 +427,7 @@ describe("settings are part of the result and follow the role (#370)", () => {
 		const result = await globalSearch({ query: "ceiling", shell: "platform" });
 		const ids = result.settings.map((row) => row.id);
 
-		expect(ids).toContain("settings:daily-feed-ceiling");
+		expect(ids).not.toContain("settings:daily-feed-ceiling");
 		expect(ids.some((id) => id.startsWith("settings:platform-"))).toBe(false);
 	});
 

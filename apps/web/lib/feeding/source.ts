@@ -1,7 +1,5 @@
-import { resolveDailyCapG } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { resolveCurrentSchedule } from "@/lib/schedule/resolve-current";
-import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 
 /**
  * The feeding configuration for exactly one pond (Amendment A-001, D5).
@@ -15,8 +13,6 @@ import { getFeedingLimits } from "@/lib/settings/feeding-caps";
  *   the firmware will actually apply;
  * - the population is returned as `null` when the pond has no real count, so
  *   callers cannot silently assume 5,000 fish;
- * - the daily ceiling is already resolved through the one cap function, with
- *   the platform factor and hopper limit applied.
  */
 export interface PondFeedingSource {
 	pondId: string;
@@ -28,8 +24,6 @@ export interface PondFeedingSource {
 	feedsPerDay: number;
 	scheduleStart: Date;
 	scheduleEnd: Date;
-	/** Effective daily ceiling in grams. */
-	dailyCapG: number;
 	hopperCapacityG: number | null;
 	/** What the device will dispense; null when no feeder is paired. */
 	gramsPerFeeding: number | null;
@@ -53,7 +47,6 @@ export async function resolvePondFeeding(pondId: string): Promise<PondFeedingSou
 					id: true,
 					gramsPerFeeding: true,
 					hopperCapacityG: true,
-					dailyCapG: true,
 				},
 			},
 		},
@@ -61,10 +54,7 @@ export async function resolvePondFeeding(pondId: string): Promise<PondFeedingSou
 	if (!pond) return null;
 
 	const device = pond.energyDevices[0] ?? null;
-	const [schedule, limits] = await Promise.all([
-		resolveCurrentSchedule(pond.id, device?.id ?? null),
-		getFeedingLimits(),
-	]);
+	const schedule = await resolveCurrentSchedule(pond.id, device?.id ?? null);
 
 	const effective = schedule ?? {
 		scheduleStart: pond.scheduleStart,
@@ -82,11 +72,6 @@ export async function resolvePondFeeding(pondId: string): Promise<PondFeedingSou
 		feedsPerDay: effective.feedsPerDay,
 		scheduleStart: effective.scheduleStart,
 		scheduleEnd: effective.scheduleEnd,
-		dailyCapG: resolveDailyCapG({
-			configuredCapG: device?.dailyCapG,
-			hopperCapacityG: device?.hopperCapacityG,
-			dailyCapFactor: limits.dailyCapFactor,
-		}),
 		hopperCapacityG: device?.hopperCapacityG ?? null,
 		gramsPerFeeding: device?.gramsPerFeeding ?? null,
 	};

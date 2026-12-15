@@ -1,9 +1,10 @@
 "use client";
 
 import { Link } from "@/i18n/routing";
+import { DispenseAllButton } from "@/components/feeding/dispense-all-button";
 import { requestFeed as requestFeedAction } from "@/lib/actions/energy";
 import { toggleDevicePause } from "@/lib/actions/schedule";
-import { type FeedNowLimit, formatFeedGrams } from "@/lib/limits-core";
+import { formatFeedGrams } from "@/lib/limits-core";
 import { useFeedCommandGuard } from "@/lib/pwa/use-feed-guard";
 import { cn } from "@/lib/utils";
 import { AlertTriangle, CheckCircle2, Loader2, Pause, Play, Power } from "lucide-react";
@@ -17,8 +18,10 @@ interface ScheduleControlsProps {
 	gramsPerFeeding?: number;
 	gramsPerSecond?: number;
 	canWrite?: boolean;
-	/** Remaining daily ceiling for Feed Now (issue #387 / #398); omitted falls back to the dose. */
-	feedNowLimit?: FeedNowLimit | null;
+	/** Feed type that will be dispensed (#1046); shown before confirming. */
+	activeFeedTypeName?: string | null;
+	/** Last known hopper level; null means the device never reported one. */
+	hopperLevelPercent?: number | null;
 }
 
 export function ScheduleControls({
@@ -27,11 +30,13 @@ export function ScheduleControls({
 	gramsPerFeeding = 150,
 	gramsPerSecond,
 	canWrite = true,
-	feedNowLimit = null,
+	activeFeedTypeName = null,
+	hopperLevelPercent = null,
 }: ScheduleControlsProps) {
 	const tBtn = useTranslations("button");
 	const tSch = useTranslations("dashboard.schedule");
 	const tModal = useTranslations("dashboard.feedNowModal");
+	const tSel = useTranslations("feedSelection");
 	const { online, reason, blockIfOffline } = useFeedCommandGuard();
 	const [isPaused, setIsPaused] = useState(initialIsPaused);
 	const [isPendingPause, startPauseTransition] = useTransition();
@@ -40,7 +45,7 @@ export function ScheduleControls({
 	const [isPendingFeed, startFeedTransition] = useTransition();
 	const [feedSuccess, setFeedSuccess] = useState(false);
 
-	const dispenseGrams = Math.min(gramsPerFeeding, feedNowLimit?.effectiveG ?? gramsPerFeeding);
+	const dispenseGrams = gramsPerFeeding;
 	const feedGramsLabel = formatFeedGrams(dispenseGrams);
 	const feedDurationSeconds =
 		gramsPerSecond && gramsPerSecond > 0 && dispenseGrams > 0
@@ -145,6 +150,11 @@ export function ScheduleControls({
 						<p className="text-sm text-gray-700 font-medium mb-3 dark:text-gray-300">
 							{tSch("dispensePrompt")}
 						</p>
+						{activeFeedTypeName && (
+							<p className="mb-3 text-xs font-bold text-[#0A3D62] dark:text-[#8fc0ea]">
+								{tSel("activeFeedType", { name: activeFeedTypeName })}
+							</p>
+						)}
 						<div className="flex gap-2">
 							<button
 								type="button"
@@ -180,20 +190,6 @@ export function ScheduleControls({
 						<span>{feedSuccess ? tBtn("feedTriggered") : tBtn("feedNow")}</span>
 					</button>
 				)}
-				{feedNowLimit && (
-					<p className="mt-2 text-[11px] font-medium text-gray-500 dark:text-gray-400">
-						{tModal("limitHint", {
-							limit: formatFeedGrams(feedNowLimit.effectiveG),
-							reason: tModal("limitReasonDaily"),
-						})}{" "}
-						<Link
-							href="/dashboard/settings/pond"
-							className="font-semibold underline underline-offset-2 text-[#0A3D62] hover:text-[#E85A2A] dark:text-[#8fc0ea]"
-						>
-							{tModal("changeInSettings")}
-						</Link>
-					</p>
-				)}
 				{reason && (
 					<p className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
 						<AlertTriangle size={12} aria-hidden="true" />
@@ -208,6 +204,14 @@ export function ScheduleControls({
 						})}
 					</p>
 				)}
+				{/* #1046: empty the hopper in one action, on the same control card. */}
+				<DispenseAllButton
+					deviceId={deviceId}
+					canWrite={canWrite}
+					hopperLevelPercent={hopperLevelPercent}
+					activeFeedTypeName={activeFeedTypeName}
+					className="mt-4 w-full"
+				/>
 			</div>
 		</div>
 	);

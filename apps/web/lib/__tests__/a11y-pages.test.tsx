@@ -88,6 +88,7 @@ vi.mock("@/lib/actions/growth-target", () => ({ clearGrowthTarget: vi.fn() }));
 vi.mock("@/lib/actions/settings", () => ({
 	updatePondSettings: vi.fn(),
 	updateDeviceButtonFeed: vi.fn(),
+	updateDeviceDispensingLimits: vi.fn(),
 	updateDeviceSensorPolicy: vi.fn(),
 }));
 vi.mock("@/lib/actions/energy", () => ({
@@ -267,6 +268,13 @@ vi.mock("@/lib/prisma", () => ({
 			count: vi.fn(async () => 0),
 			groupBy: vi.fn(async () => []),
 			findMany: vi.fn(async () => []),
+		},
+		feedProfile: {
+			findMany: vi.fn(async () => []),
+			findFirst: vi.fn(async () => null),
+		},
+		feedingSchedule: {
+			findFirst: vi.fn(async () => null),
 		},
 		feedEvent: {
 			findFirst: vi.fn(async () => null),

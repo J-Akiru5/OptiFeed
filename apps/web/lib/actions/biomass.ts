@@ -15,7 +15,9 @@ import {
 } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { maxDosePerMealG } from "@/lib/settings/pond-conflicts";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
 import { Prisma } from "@prisma/client";
@@ -89,6 +91,10 @@ interface DoseDevice {
 	id: string;
 	gramsPerFeeding: number;
 	gramsPerSecond: number;
+	maxDispensesPerHour?: number | null;
+	minDispenseGapS?: number | null;
+	maxDispenseMs?: number | null;
+	motorMinPulseMs?: number | null;
 }
 
 interface DoseDeviceRow extends DoseDevice {
@@ -111,14 +117,18 @@ const DEVICE_DOSE_SELECT = {
 	id: true,
 	gramsPerFeeding: true,
 	gramsPerSecond: true,
+	maxDispensesPerHour: true,
+	minDispenseGapS: true,
+	maxDispenseMs: true,
+	motorMinPulseMs: true,
 	lastSeenAt: true,
 } as const;
 
 /**
  * Decide the dose a validated sample implies. Nothing is written here; every
  * safety gate the biomass path had before still runs in the same order:
- * configuration → feeder → live count → sanity bound → relay-time window →
- * 50% one-step deviation.
+ * configuration → feeder → live count → sanity bound →
+ * relay-time window → 50% one-step deviation.
  */
 async function decideDoseFromValidatedSample(params: {
 	pond: PondDoseSettings;
@@ -199,14 +209,24 @@ async function decideDoseFromValidatedSample(params: {
 		};
 	}
 
-	// No daily gram ceiling applies; feedGramsSchema is the 5,000 g sanity
-	// bound. The relay-time window (#430) is the next physical guard: a meal
-	// the feeder cannot finish is refused here too, so the auto-adjust can
-	// never push a dose the hardware cannot run in one relay window.
-	const feedingLimits = await getFeedingLimits();
+	// #1049: resolve the per-device limits (platform caps + gate defaults +
+	// device overrides). The daily feed ceiling was removed by #1053.
+	const [feedingLimits, firmwareGates] = await Promise.all([
+		getFeedingLimits(),
+		getFirmwareGates(),
+	]);
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: feedingLimits,
+		gates: firmwareGates,
+	});
+	// The relay-time window (#430): a meal the feeder cannot finish is
+	// refused here too, so the auto-adjust can never push a dose the
+	// hardware cannot run in one relay window. Uses the resolved per-device
+	// maxDispenseMs, not the old global platform default.
 	const maxDoseG = maxDosePerMealG({
 		gramsPerSecond: device.gramsPerSecond,
-		maxDispenseMs: feedingLimits.maxDispenseMs,
+		maxDispenseMs: resolved.maxDispenseMs,
 	});
 	if (maxDoseG !== null && newGrams > maxDoseG + 0.05) {
 		return {

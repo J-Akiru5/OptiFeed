@@ -19,6 +19,7 @@ import { reportError } from "@/lib/observability";
 import prisma from "@/lib/prisma";
 import { checkDeviceRateLimit } from "@/lib/rate-limit";
 import { getDeviceStatusSetting } from "@/lib/settings/device-status";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { getOrgHopperLowPctForDevice } from "@/lib/settings/org-hopper";
@@ -40,6 +41,11 @@ type DeviceConfig = {
 	waterTempExpected: boolean;
 	hopperExpected: boolean;
 	hopperCapacityG: number | null;
+	// #1049: optional per-device dispensing limits; null keeps the default.
+	maxDispensesPerHour: number | null;
+	minDispenseGapS: number | null;
+	maxDispenseMs: number | null;
+	motorMinPulseMs: number | null;
 	// #659: per-device hopper filter tuning; null keeps the firmware default.
 	hopperRefillMarginPct: number | null;
 	hopperRejectBelowCm: number | null;
@@ -66,10 +72,10 @@ function deviceConfig(device: DeviceConfig) {
 }
 
 /**
- * The 1.7.0 `config` object (I-100). Device values overlay the stored platform
- * gates, then every value is clamped into the envelope the firmware enforces.
- * `rev` is a hash of the whole object, so the heartbeat echo tells ops whether
- * the unit applied this exact config.
+ * The 1.7.0 `config` object (I-100). Device values and the resolved dispensing
+ * limits overlay the stored platform gates, then every value is clamped into
+ * the envelope the firmware enforces. `rev` is a hash of the whole object, so
+ * the heartbeat echo tells ops whether the unit applied this exact config.
  */
 async function firmwareConfigFor(device: DeviceConfig) {
 	const [feedingLimits, gates, deviceStatus, orgHopperLowPct] = await Promise.all([
@@ -80,6 +86,12 @@ async function firmwareConfigFor(device: DeviceConfig) {
 		// rather than aborting the whole poll response.
 		getOrgHopperLowPctForDevice(device),
 	]);
+
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: feedingLimits,
+		gates,
+	});
 
 	return buildFirmwareConfig({
 		device: {
@@ -93,7 +105,12 @@ async function firmwareConfigFor(device: DeviceConfig) {
 			hopperExpected: device.hopperExpected,
 			hopperFullCm: device.hopperFullCm,
 			hopperEmptyCm: device.hopperEmptyCm,
-			maxDispenseMs: feedingLimits.maxDispenseMs,
+			// #1049: resolved per-device limits; 0 for hourly dispenses means
+			// unlimited and must pass through to the firmware.
+			maxDispenseMs: resolved.maxDispenseMs,
+			maxDispensesPerHour: resolved.maxDispensesPerHour,
+			minDispenseGapS: resolved.minDispenseGapS,
+			motorMinPulseMs: resolved.motorMinPulseMs,
 			// #659: only the keys this device has a value for are sent; the rest
 			// keep the firmware's compile-time default.
 			hopperFilter: hopperFilterOverrides({
@@ -195,7 +212,8 @@ export const GET = withApi(
 			}
 
 			if (pendingRequest) {
-				// The 5,000 g clamp is a payload sanity bound, not a feed cap.
+				// The 5,000 g clamp is a payload sanity bound, not a feed cap: the
+				// command path re-checks the request when it is queued.
 				const calibration = pendingRequest.kind === "calibration";
 
 				return Response.json({

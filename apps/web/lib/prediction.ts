@@ -86,14 +86,6 @@ export interface PredictionInputs {
 	latestFcr: number | null;
 	currentGrams: number | null;
 	hopperCapacityG: number | null;
-	/**
-	 * @deprecated Ignored: the daily feed ceiling was removed. Kept optional so
-	 * #1046-owned callers that still pass it keep typechecking until they are
-	 * reconciled.
-	 */
-	dailyCapG?: number | null;
-	/** @deprecated Ignored: the platform daily-cap factor was removed. */
-	dailyCapFactor?: number;
 	lastSampleAt: Date | null;
 	isFallow?: boolean;
 	cycle?: PredictionCycleContext | null;

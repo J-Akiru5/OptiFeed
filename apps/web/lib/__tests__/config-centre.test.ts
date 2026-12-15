@@ -279,7 +279,7 @@ describe("setFeatureFlag", () => {
 
 describe("feeding-cap readers clamp to the hard maximum", () => {
 	it("caps a hand-edited relay time at the hard maximum", () => {
-		expect(normalizeFeedingCaps({ maxDispenseMs: 999_999 })).toEqual({
+		expect(normalizeFeedingCaps({ maxDispenseMs: 9_999_999 })).toEqual({
 			maxDispenseMs: FEEDING_CAPS_HARD_MAX.maxDispenseMs,
 			dailyCapFactor: 1,
 		});
@@ -311,7 +311,7 @@ describe("feeding-cap readers clamp to the hard maximum", () => {
 	it("accepts only values inside the writable window", () => {
 		expect(isWithinFeedingCaps(CAPS)).toBe(true);
 		expect(isWithinFeedingCaps(FEEDING_CAPS_DEFAULTS)).toBe(true);
-		expect(isWithinFeedingCaps({ maxDispenseMs: 300_001 })).toBe(false);
+		expect(isWithinFeedingCaps({ maxDispenseMs: 3_600_001 })).toBe(false);
 		expect(isWithinFeedingCaps({ maxDispenseMs: 4_999 })).toBe(false);
 	});
 });
@@ -442,7 +442,7 @@ describe("setFirmwareGates (I-100)", () => {
 	});
 
 	it("refuses a value outside the envelope", async () => {
-		const result = await setFirmwareGates({ min_dispense_gap_s: 1 }, REASON);
+		const result = await setFirmwareGates({ min_dispense_gap_s: 0 }, REASON);
 		expect(result).toEqual({ error: expect.stringContaining("min_dispense_gap_s") });
 		expect(tx.platformSetting.upsert).not.toHaveBeenCalled();
 	});

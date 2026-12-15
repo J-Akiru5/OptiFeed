@@ -66,7 +66,7 @@ type InputField =
 type LimitInputs = Record<InputField, string>;
 
 const LIMIT_RULES = {
-	maxDispensesPerHour: { min: 0, max: 3600, decimals: 0, step: 1 },
+	maxDispensesPerHour: { min: 0, max: 60, decimals: 0, step: 1 },
 	minDispenseGapS: { min: 1, max: 3600, decimals: 0, step: 1 },
 	maxDispenseSeconds: { min: 5, max: 3600, decimals: 0, step: 1 },
 	motorMinPulseMs: { min: 50, max: 2000, decimals: 0, step: 1 },

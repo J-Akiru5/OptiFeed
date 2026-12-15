@@ -48,7 +48,9 @@ describe("DispensingLimitsForm", () => {
 	it("shows default help and submits nulls for every blank field", async () => {
 		const { saveAction } = renderForm();
 
-		expect(screen.getByLabelText("Maximum dispenses per hour (0 = unlimited)")).toHaveValue(null);
+		expect(screen.getByLabelText("Maximum dispenses per hour (1-60, 0 = unlimited)")).toHaveValue(
+			null,
+		);
 		expect(screen.getByLabelText("Minimum gap between dispenses (s)")).toHaveValue(null);
 		expect(screen.getByLabelText("Maximum relay run time (s)")).toHaveValue(null);
 		expect(screen.getByLabelText("Minimum motor pulse (ms)")).toHaveValue(null);
@@ -74,9 +76,9 @@ describe("DispensingLimitsForm", () => {
 		const { saveAction } = renderForm();
 		const save = screen.getByRole("button", { name: "Save dispensing limits" });
 
-		const perHour = screen.getByLabelText("Maximum dispenses per hour (0 = unlimited)");
-		fireEvent.change(perHour, { target: { value: "3601" } });
-		expect(screen.getByRole("alert")).toHaveTextContent("Enter a value from 0 to 3600.");
+		const perHour = screen.getByLabelText("Maximum dispenses per hour (1-60, 0 = unlimited)");
+		fireEvent.change(perHour, { target: { value: "61" } });
+		expect(screen.getByRole("alert")).toHaveTextContent("Enter a value from 0 to 60.");
 		expect(perHour).toHaveAttribute("aria-invalid", "true");
 		expect(save).toBeDisabled();
 
@@ -115,7 +117,7 @@ describe("DispensingLimitsForm", () => {
 	it("accepts 0 per hour as unlimited and sends 0 rather than null", async () => {
 		const { saveAction } = renderForm();
 
-		const perHour = screen.getByLabelText("Maximum dispenses per hour (0 = unlimited)");
+		const perHour = screen.getByLabelText("Maximum dispenses per hour (1-60, 0 = unlimited)");
 		fireEvent.change(perHour, { target: { value: "0" } });
 		expect(screen.getByText(/Current setting: Unlimited\./)).toBeInTheDocument();
 
@@ -141,7 +143,9 @@ describe("DispensingLimitsForm", () => {
 			},
 		});
 
-		expect(screen.getByLabelText("Maximum dispenses per hour (0 = unlimited)")).toHaveValue(12);
+		expect(screen.getByLabelText("Maximum dispenses per hour (1-60, 0 = unlimited)")).toHaveValue(
+			12,
+		);
 		expect(screen.getByLabelText("Minimum gap between dispenses (s)")).toHaveValue(15);
 		const relay = screen.getByLabelText("Maximum relay run time (s)");
 		expect(relay).toHaveValue(120);
@@ -183,7 +187,9 @@ describe("DispensingLimitsForm", () => {
 			}),
 		);
 		await waitFor(() =>
-			expect(screen.getByLabelText("Maximum dispenses per hour (0 = unlimited)")).toHaveValue(null),
+			expect(screen.getByLabelText("Maximum dispenses per hour (1-60, 0 = unlimited)")).toHaveValue(
+				null,
+			),
 		);
 		expect(screen.getByLabelText("Minimum gap between dispenses (s)")).toHaveValue(null);
 		expect(screen.getByLabelText("Maximum relay run time (s)")).toHaveValue(null);
@@ -206,7 +212,9 @@ describe("DispensingLimitsForm", () => {
 	it("disables every field and control without write permission", () => {
 		renderForm({ canWrite: false });
 
-		expect(screen.getByLabelText("Maximum dispenses per hour (0 = unlimited)")).toBeDisabled();
+		expect(
+			screen.getByLabelText("Maximum dispenses per hour (1-60, 0 = unlimited)"),
+		).toBeDisabled();
 		expect(screen.getByLabelText("Minimum gap between dispenses (s)")).toBeDisabled();
 		expect(screen.getByLabelText("Maximum relay run time (s)")).toBeDisabled();
 		expect(screen.getByLabelText("Minimum motor pulse (ms)")).toBeDisabled();
@@ -235,7 +243,9 @@ describe("DispensingLimitsForm", () => {
 
 		expect(await screen.findByRole("button", { name: "Saving…" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Reset to defaults" })).toBeDisabled();
-		expect(screen.getByLabelText("Maximum dispenses per hour (0 = unlimited)")).toBeDisabled();
+		expect(
+			screen.getByLabelText("Maximum dispenses per hour (1-60, 0 = unlimited)"),
+		).toBeDisabled();
 
 		resolveSave({ success: true });
 		expect(await screen.findByText("Dispensing limits saved.")).toBeInTheDocument();

@@ -61,6 +61,14 @@ vi.mock("@/lib/pwa/use-feed-guard", () => ({
 }));
 
 vi.mock("@/lib/actions/energy", () => ({ requestFeed: vi.fn() }));
+vi.mock("@/lib/actions/feed-selection", () => ({
+	dispenseAllFeed: vi.fn(),
+	getDispenseAllPreview: vi.fn(),
+	getFeedRequestState: vi.fn(),
+	cancelPendingFeedRequest: vi.fn(),
+	setFeedSelectionMode: vi.fn(),
+	setManualFeedProfile: vi.fn(),
+}));
 vi.mock("@/lib/actions/schedule", () => ({
 	toggleDevicePause: vi.fn(),
 	updateScheduleCommand: vi.fn(),
@@ -117,8 +125,12 @@ vi.mock("@/lib/prisma", () => ({
 		feedRequest: { findMany: vi.fn(async () => []) },
 		feedProfile: { findMany: vi.fn(async () => []) },
 		calibrationRun: { findMany: vi.fn(async () => []) },
-		feedingSchedule: { findMany: vi.fn(async () => []) },
+		feedingSchedule: {
+			findMany: vi.fn(async () => []),
+			findFirst: vi.fn(async () => null),
+		},
 		deviceConfigVersion: { findMany: vi.fn(async () => []) },
+		deviceStateEvent: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
 	},
 }));
 

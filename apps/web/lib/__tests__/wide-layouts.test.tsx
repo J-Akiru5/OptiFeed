@@ -50,6 +50,12 @@ vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 
+vi.mock("next/navigation", () => ({
+	useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+	usePathname: () => "/dashboard/schedule",
+	useSearchParams: () => new URLSearchParams(),
+}));
+
 vi.mock("@/lib/pwa/use-feed-guard", () => ({
 	useFeedCommandGuard: () => ({ online: true, reason: undefined, blockIfOffline: () => false }),
 }));
@@ -109,6 +115,10 @@ vi.mock("@/lib/prisma", () => ({
 		biomassLog: { findMany: vi.fn(async () => []) },
 		scheduleCommand: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
 		feedRequest: { findMany: vi.fn(async () => []) },
+		feedProfile: { findMany: vi.fn(async () => []) },
+		calibrationRun: { findMany: vi.fn(async () => []) },
+		feedingSchedule: { findMany: vi.fn(async () => []) },
+		deviceConfigVersion: { findMany: vi.fn(async () => []) },
 	},
 }));
 

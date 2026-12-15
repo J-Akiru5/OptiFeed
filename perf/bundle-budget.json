@@ -130,8 +130,8 @@
 			"budgetKb": 1030.8
 		},
 		"/[locale]/(dashboard)/dashboard/schedule/page": {
-			"baselineKb": 1040.2,
-			"budgetKb": 1061.1
+			"baselineKb": 1084.4,
+			"budgetKb": 1106.1
 		},
 		"/[locale]/(dashboard)/dashboard/settings/data/page": {
 			"baselineKb": 1051.3,

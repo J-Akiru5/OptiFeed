@@ -609,6 +609,49 @@ Rules, all covered by `pio test -d firmware -e native`:
    `dose_below_min_pulse`, `daily_gram_cap_exceeded`, `too_soon`,
    `hourly_limit`, ...).
 
+### Configurable schedule schema v2 (firmware 1.12.0, issue #1043)
+
+The scalar `config` object above stays version 1. Multi-schedule / unequal
+allocation / weekday-restricted feeding is delivered by a separate versioned
+schedule payload in the `schedule-sync` response:
+
+- `requires_v2: true`, `schema_version: 2`, `config_rev`, `config_checksum`,
+  and a `config` object with `version: 2`, `rev`, `schema_version: 2`,
+  `paused`, and `schedules[]` (each schedule has `id`, `feedProfileId`,
+  `calibrationRunId`, `allocationMode`, `feedingRatePct`, `daysOfWeek`,
+  `gramsPerSecond`, `dailyFeedG`, and allocations with `timeLocal`, `grams`,
+  `durationMs`). `schedule_changed` is `false` so older firmware keeps its last
+  valid schedule and never applies a partial v2 schedule.
+- `schedule.h` validates the whole object as all-or-nothing: version/schema,
+  rev/checksum shape, paused requires no schedules, at most 8 schedules, 24
+  allocations per schedule, 48 total per day, 5,000 g/day hard envelope,
+  weekday mask 1–127, per-feed rate 0.5–50 g/s, unique valid times, and
+  positive allocations/durations within the 300 s relay envelope.
+- The last valid payload is cached in NVS (`sch_v2`, `sch_v2_rev`,
+  `sch_v2_ck`). A corrupt cache holds a safe paused state rather than
+  reactivating a legacy/default schedule. The last accepted v1 schedule is
+  still supported and replaces an active v2 config when delivered.
+- Scheduled doses still pass through the shared `DispenseGate`; per-feed
+  calibrated duration is used and the dose is bounded at that feed's rate.
+  Deterministic execution keys (`device:schedule:YYYYMMDD:HH:mm`) and the
+  farm-day fired mask (`sch_v2_run`, `ota_v2_mask`) prevent duplicate doses
+  across retries, reboots and OTA checks. Feed events carry
+  `feed_profile_id`, `feeding_schedule_id`, `calibration_run_id`,
+  `execution_key`, `target_duration_ms` and `actual_duration_ms`.
+- Negative acknowledgements (`accepted: false`) mark the server config version
+  and command failed; malformed/unsupported configs never replace the cached
+  valid configuration.
+- The device verifies the payload revision and checksum *shape* and rejects
+  inconsistent `durationMs` versus `grams / gramsPerSecond` (so a payload can
+  never run a long relay while reporting tiny grams). The SHA-256 checksum is a
+  server-side audit/revision identifier; because PostgreSQL JSONB canonicalises
+  key order, the firmware does not re-hash the content (TLS + authenticated
+  device token carry transport integrity). The cached JSON must fit the NVS
+  string bound (~3.9 KB); if a payload cannot be persisted the device sends a
+  negative ACK and keeps the last valid config.
+- Native tests: `firmware/test/test_firmware_schedule/test_schedule.cpp`
+  (`pio test -d firmware -e native`). No device was flashed in this mission.
+
 ### Motor minimum pulse (#661)
 
 A dose is one continuous relay on-time, `grams / grams_per_second × 1000`.

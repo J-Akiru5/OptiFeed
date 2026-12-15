@@ -63,8 +63,10 @@ describe("storedFcrCoverageForReport", () => {
 				deviceId: { in: ["dev-1"] },
 				eventType: "feed_dispensed",
 				grams: { gt: 0 },
-				// Same scope as the computed feed: seed/synthetic are artefacts.
+				// Same scope as the computed feed: seed/synthetic are artefacts and
+				// calibration-only dispensing is not production feed.
 				dataSource: { notIn: ["seed", "synthetic"] },
+				classification: { not: "calibration" },
 				receivedAt: { gte: SEP, lte: OCT },
 			},
 		});
@@ -117,6 +119,7 @@ describe("loadStoredFcrAssessments", () => {
 		// The bulk read uses the same artefact exclusion as the computed feed.
 		const where = mocks.feedEventFindMany.mock.calls[0][0].where;
 		expect(where.dataSource).toEqual({ notIn: ["seed", "synthetic"] });
+		expect(where.classification).toEqual({ not: "calibration" });
 		// The caller supplied the devices, so no duplicate lookup.
 		expect(mocks.energyDeviceFindMany).not.toHaveBeenCalled();
 	});

@@ -91,6 +91,16 @@ export async function updateScheduleCommand(
 			include: { pond: { select: { isFallow: true } } },
 		});
 		if (!device) return { success: false, error: "Device not found or access denied" };
+		const configurableSchedules = await prisma.feedingSchedule
+			?.findFirst({ where: { deviceId }, select: { id: true } })
+			.catch(() => null);
+		if (configurableSchedules) {
+			return {
+				success: false,
+				error:
+					"This feeder uses configurable feeding schedules. Edit them in the configurable feeding panel.",
+			};
+		}
 		if (device.pond?.isFallow) {
 			return {
 				success: false,

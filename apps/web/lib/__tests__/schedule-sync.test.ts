@@ -10,6 +10,9 @@ vi.mock("@/lib/prisma", () => ({
 			update: vi.fn(),
 			updateMany: vi.fn(),
 		},
+		deviceConfigVersion: {
+			update: vi.fn(),
+		},
 		deviceStateEvent: {
 			create: vi.fn(),
 			findFirst: vi.fn(),
@@ -31,6 +34,7 @@ import { checkDeviceRateLimit } from "@/lib/rate-limit";
 
 const mockEnergyDevice = vi.mocked(prisma.energyDevice);
 const mockScheduleCommand = vi.mocked(prisma.scheduleCommand);
+const mockDeviceConfigVersion = vi.mocked(prisma.deviceConfigVersion);
 const mockDeviceStateEvent = vi.mocked(prisma.deviceStateEvent);
 const mockPond = vi.mocked(prisma.pond);
 const mockRateLimit = vi.mocked(checkDeviceRateLimit);
@@ -65,6 +69,7 @@ describe("GET /api/schedule-sync", () => {
 		mockScheduleCommand.findFirst.mockResolvedValue(null);
 		mockScheduleCommand.update.mockResolvedValue({} as never);
 		mockScheduleCommand.updateMany.mockResolvedValue({ count: 1 } as never);
+		mockDeviceConfigVersion.update.mockResolvedValue({} as never);
 		mockDeviceStateEvent.create.mockResolvedValue({} as never);
 		mockDeviceStateEvent.findFirst.mockResolvedValue(null);
 		mockPond.findUnique.mockResolvedValue(null);
@@ -288,6 +293,110 @@ describe("GET /api/schedule-sync", () => {
 		// Clamped to FEEDS_PER_DAY_MAX (24) and FEEDING_RATE_PCT_MIN (0.1)
 		expect(body.feeds_per_day).toBe(24);
 		expect(body.feeding_rate_pct).toBe(0.1);
+	});
+
+	it("serves v1 config commands as flat legacy fields without a config object", async () => {
+		mockScheduleCommand.findFirst.mockResolvedValue({
+			id: "cmd-v1",
+			status: "pending",
+			scheduleStart: new Date("2024-01-01T06:00:00Z"),
+			scheduleEnd: new Date("2024-01-01T18:00:00Z"),
+			feedsPerDay: 2,
+			feedingRatePct: 2,
+			createdAt: new Date(),
+			configVersionId: "cv-1",
+			configVersion: {
+				id: "cv-1",
+				version: 1,
+				checksum: "abc",
+				payload: { version: 1, paused: false, schedules: [] },
+			},
+		} as never);
+
+		const res = await GET(syncRequest());
+		const body = await res.json();
+		expect(res.status).toBe(200);
+		expect(body.schedule_changed).toBe(true);
+		expect(body.schedule_start).toBe("06:00");
+		expect(body.schedule_end).toBe("18:00");
+		expect(body.feeds_per_day).toBe(2);
+		expect(body.config).toBeUndefined();
+		expect(mockDeviceConfigVersion.update).toHaveBeenCalledWith({
+			where: { id: "cv-1" },
+			data: { status: "sent" },
+		});
+	});
+
+	it("serves paused v1 commands without falling back to a legacy window", async () => {
+		mockScheduleCommand.findFirst.mockResolvedValue({
+			id: "cmd-paused",
+			status: "pending",
+			scheduleStart: new Date("2024-01-01T00:00:00Z"),
+			scheduleEnd: new Date("2024-01-01T00:00:00Z"),
+			feedsPerDay: 0,
+			feedingRatePct: 0,
+			createdAt: new Date(),
+			configVersionId: "cv-p",
+			configVersion: {
+				id: "cv-p",
+				version: 3,
+				checksum: "abc",
+				payload: { version: 1, paused: true, schedules: [] },
+			},
+		} as never);
+
+		const res = await GET(syncRequest());
+		const body = await res.json();
+		expect(body.schedule_changed).toBe(true);
+		expect(body.paused).toBe(true);
+		expect(body.schedule_start).toBeNull();
+		expect(body.schedule_end).toBeNull();
+		expect(body.feeds_per_day).toBe(0);
+		expect(body.config).toBeUndefined();
+	});
+
+	it("serves v2 payloads through config fields and never as a partial legacy schedule", async () => {
+		const payload = {
+			version: 2,
+			rev: 4,
+			schema_version: 2,
+			paused: false,
+			scheduleStart: "06:00",
+			scheduleEnd: "18:00",
+			feedsPerDay: 2,
+			feedingRatePct: 2,
+			schedules: [{ id: "sched-1", name: "Split", allocations: [] }],
+		};
+		mockScheduleCommand.findFirst.mockResolvedValue({
+			id: "cmd-v2",
+			status: "pending",
+			scheduleStart: new Date("2024-01-01T06:00:00Z"),
+			scheduleEnd: new Date("2024-01-01T18:00:00Z"),
+			feedsPerDay: 2,
+			feedingRatePct: 2,
+			createdAt: new Date(),
+			configVersionId: "cv-2",
+			configVersion: {
+				id: "cv-2",
+				version: 4,
+				checksum: "checksum-v2",
+				payload,
+			},
+		} as never);
+
+		const res = await GET(syncRequest());
+		const body = await res.json();
+		expect(res.status).toBe(200);
+		expect(body.schedule_changed).toBe(false);
+		expect(body.requires_v2).toBe(true);
+		expect(body.schema_version).toBe(2);
+		expect(body.config_rev).toBe(4);
+		expect(body.config_checksum).toBe("checksum-v2");
+		expect(body.config).toEqual(payload);
+		expect(body.schedule_start).toBeNull();
+		expect(body.schedule_end).toBeNull();
+		expect(body.feeds_per_day).toBe(0);
+		expect(body.feeding_rate_pct).toBeNull();
 	});
 
 	it("returns 503 with Retry-After when the route throws (#724)", async () => {

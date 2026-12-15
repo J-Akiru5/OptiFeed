@@ -1,6 +1,7 @@
 import { LogFeedDialog } from "@/components/LogFeedDialog";
 import { ScheduleControls } from "@/components/ScheduleControls";
 import { ScheduleEditor } from "@/components/ScheduleEditor";
+import { ConfigurableFeedingPanel } from "@/components/feeding/configurable-feeding-panel";
 import { StuckRequestBanner } from "@/components/StuckRequestBanner";
 import { TimeCalibrationForm } from "@/components/TimeCalibrationForm";
 import {
@@ -120,6 +121,33 @@ export default async function SchedulePage() {
 
 	const pendingCommand = pendingCommands.length > 0 ? pendingCommands[0] : null;
 
+	const [feedProfiles, feedCalibrations, feedingSchedules, configVersions] = await Promise.all([
+		prisma.feedProfile.findMany({
+			where: { farmId: pond.farmId },
+			orderBy: [{ name: "asc" }, { id: "asc" }],
+		}),
+		prisma.calibrationRun.findMany({
+			where: {
+				deviceId: energyDevice.id,
+				feedProfile: { farmId: pond.farmId },
+			},
+			orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+		}),
+		prisma.feedingSchedule.findMany({
+			where: { deviceId: energyDevice.id },
+			include: {
+				feedProfile: { select: { id: true, name: true, archivedAt: true } },
+				allocations: { orderBy: [{ timeLocal: "asc" }, { sortOrder: "asc" }] },
+			},
+			orderBy: { createdAt: "asc" },
+		}),
+		prisma.deviceConfigVersion.findMany({
+			where: { deviceId: energyDevice.id },
+			orderBy: { version: "desc" },
+			take: 8,
+		}),
+	]);
+
 	// A schedule command still being delivered must not flip the page to offline
 	// (#388). Only a recent command counts; a stale pending row is handled by the
 	// stuck-request banner instead of masking a genuinely silent device.
@@ -217,19 +245,78 @@ export default async function SchedulePage() {
 					<div className="order-1 scroll-mt-24 xl:order-none" id="schedule-calibration">
 						<TimeCalibrationForm deviceId={energyDevice.id} canWrite={writeAccess} />
 					</div>
-					<div className="order-4 xl:order-none">
-						<ScheduleEditor
-							pondId={pond.id}
+					<div className="order-3 xl:order-none">
+						<ConfigurableFeedingPanel
 							deviceId={energyDevice.id}
-							initialStart={currentCommand?.scheduleStart ?? fmtTime(pond.scheduleStart)}
-							initialEnd={currentCommand?.scheduleEnd ?? fmtTime(pond.scheduleEnd)}
-							initialFeedsPerDay={currentCommand?.feedsPerDay ?? pond.feedsPerDay}
-							initialFeedingRatePct={currentCommand?.feedingRatePct ?? pond.feedingRatePct}
-							pendingCommand={serializeCommand(pendingCommand)}
-							latestAppliedCommand={serializeCommand(latestAppliedCommand)}
 							canWrite={can.canManageSchedule}
+							initialProfiles={feedProfiles.map((profile) => ({
+								id: profile.id,
+								name: profile.name,
+								classification: profile.classification,
+								pelletSizeMm: profile.pelletSizeMm,
+								description: profile.description,
+								archivedAt: profile.archivedAt?.toISOString() ?? null,
+							}))}
+							initialCalibrations={feedCalibrations
+								.filter((run) => run.feedProfileId !== null)
+								.map((run) => ({
+									id: run.id,
+									feedProfileId: run.feedProfileId as string,
+									durationMs: run.durationMs,
+									measuredGrams: run.measuredGrams,
+									gramsPerSecond: run.gramsPerSecondAfter,
+									accepted: run.accepted,
+									createdAt: run.createdAt.toISOString(),
+								}))}
+							initialSchedules={feedingSchedules.map((schedule) => ({
+								id: schedule.id,
+								name: schedule.name,
+								enabled: schedule.enabled,
+								allocationMode: schedule.allocationMode,
+								feedingRatePct: schedule.feedingRatePct,
+								daysOfWeek: schedule.daysOfWeek,
+								feedProfileId: schedule.feedProfileId,
+								calibrationRunId: schedule.calibrationRunId,
+								feedProfile: {
+									id: schedule.feedProfile.id,
+									name: schedule.feedProfile.name,
+									archivedAt: schedule.feedProfile.archivedAt?.toISOString() ?? null,
+								},
+								allocations: schedule.allocations.map((allocation) => ({
+									timeLocal: allocation.timeLocal,
+									grams: allocation.grams,
+								})),
+							}))}
+							initialVersions={configVersions.map((version) => {
+								const payload = version.payload as { version?: number; paused?: boolean };
+								return {
+									id: version.id,
+									version: version.version,
+									status: version.status,
+									createdAt: version.createdAt.toISOString(),
+									acknowledgedAt: version.acknowledgedAt?.toISOString() ?? null,
+									error: version.error,
+									payloadVersion: payload.version ?? 1,
+									paused: payload.paused === true,
+								};
+							})}
 						/>
 					</div>
+					{feedingSchedules.length === 0 && (
+						<div className="order-4 xl:order-none">
+							<ScheduleEditor
+								pondId={pond.id}
+								deviceId={energyDevice.id}
+								initialStart={currentCommand?.scheduleStart ?? fmtTime(pond.scheduleStart)}
+								initialEnd={currentCommand?.scheduleEnd ?? fmtTime(pond.scheduleEnd)}
+								initialFeedsPerDay={currentCommand?.feedsPerDay ?? pond.feedsPerDay}
+								initialFeedingRatePct={currentCommand?.feedingRatePct ?? pond.feedingRatePct}
+								pendingCommand={serializeCommand(pendingCommand)}
+								latestAppliedCommand={serializeCommand(latestAppliedCommand)}
+								canWrite={can.canManageSchedule}
+							/>
+						</div>
+					)}
 				</div>
 
 				<aside

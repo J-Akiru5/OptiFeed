@@ -116,6 +116,7 @@
 #include "safety.h"
 // Dashboard-driven configuration and its absolute safety envelope (1.7.0).
 #include "config.h"
+#include "schedule.h"
 // Hardware variant <-> relay pin map; shared with the host tests (#582).
 #include "hardware.h"
 #include "status.h"
@@ -142,7 +143,7 @@
 
 // Reported at boot and in the heartbeat body so the fleet and the OTA rollout
 // can tell builds apart. Bump on every firmware change.
-#define FW_VERSION "1.11.3"
+#define FW_VERSION "1.12.0"
 // Board string the signed manifest must carry. One value for every unit this
 // firmware runs on (ESP32-WROOM-32U); a manifest for another board is refused.
 #define FW_BOARD "wroom32u"
@@ -603,6 +604,13 @@ struct ScheduledFeed {
 ScheduledFeed feedTimes[MAX_FEED_TIMES];
 int feedTimesCount = 0;
 
+// Configurable feeding schema v2 (multi-schedule / unequal allocations /
+// weekday restrictions / per-feed rate). When `scheduleConfig.active` is true
+// it is the sole source of scheduled feeds: the legacy `feedTimes` array is
+// ignored, even when the v2 configuration is paused or has no schedules.
+fw::ScheduleConfig scheduleConfig = fw::emptyScheduleConfig();
+bool legacySchedulePaused = false;
+
 // ---- Farm-local time (I-109) ----
 // The RTC runs UTC (NTP and the server clock are UTC) and the schedule stores
 // the farmer's wall-clock slot times, so every comparison converts first.
@@ -619,10 +627,17 @@ struct QueuedEvent {
   bool synced;
   uint32_t seq;          // enqueue order; the oldest unsynced entry is dropped first
   float grams;
-  char source[12];       // "scheduled" | "dashboard" | "button"
-  String requestId;      // non-empty only for dashboard-sourced feeds
+  char source[12];       // "scheduled" | "dashboard" | "button" | "calibration"
+  String requestId;      // non-empty only for dashboard/calibration-sourced feeds
   String isoTimestamp;   // best-effort; may be "unknown" if RTC unavailable
   String eventId;        // generated ONCE at enqueue; retries resend the same id
+  // Configured-feeding provenance (schema v2). Empty/zero on legacy triggers.
+  String feedProfileId;
+  String scheduleId;
+  String calibrationRunId;
+  String executionKey;
+  uint32_t targetDurationMs;
+  uint32_t actualDurationMs;
 };
 #define EVENT_QUEUE_SIZE 50
 QueuedEvent eventQueue[EVENT_QUEUE_SIZE];
@@ -662,6 +677,12 @@ unsigned long feedDurationMs = 0;
 float currentFeedGrams = 0;
 const char* currentFeedSource = "";
 String currentFeedRequestId = "";
+String currentFeedProfileId = "";
+String currentFeedScheduleId = "";
+String currentFeedCalibrationRunId = "";
+String currentFeedExecutionKey = "";
+uint32_t currentFeedTargetDurationMs = 0;
+uint32_t currentFeedActualDurationMs = 0;
 
 float cachedScheduledGrams = DEFAULT_SCHEDULED_GRAMS;
 float cachedButtonFeedGrams = DEFAULT_BUTTON_FEED_GRAMS;  // mutable — set from backend poll
@@ -681,6 +702,9 @@ unsigned long lastDailyResetMs = 0;
 // the day rollover and setup() call them earlier.
 void persistScheduleState();
 void restoreScheduleState();
+void persistScheduleFiredState();
+void clearV2ScheduleNvs();
+bool persistV2ScheduleConfig(const JsonDocument &responseDoc, const fw::ScheduleConfig &config);
 
 // Farm-local date key for an RTC instant. The RTC holds UTC, so the offset (and
 // its midnight rollover) is applied here, never at the comparison sites.
@@ -722,6 +746,14 @@ void maybeResetDailyBudgetFor(uint32_t today) {
   dailyGramsDispensed = 0.0;
   lastDailyResetMs = millis();
   for (int i = 0; i < feedTimesCount; i++) feedTimes[i].firedToday = false;
+  if (scheduleConfig.active) {
+    for (uint8_t s = 0; s < scheduleConfig.scheduleCount; s++) {
+      for (uint8_t a = 0; a < scheduleConfig.schedules[s].allocationCount; a++) {
+        scheduleConfig.schedules[s].allocations[a].firedToday = false;
+      }
+    }
+    persistScheduleFiredState();
+  }
   Serial.printf("[CAP] farm-local day %lu - daily grams reset\n", (unsigned long)today);
   persistScheduleState();
 }
@@ -2576,6 +2608,33 @@ bool otaScheduledFeedNearby() {
   DateTime now = rtc.now();
   const int nowMinute =
       fw::farmLocalMinuteOfDay(now.hour() * 60 + now.minute(), farmOffsetMinutes);
+  const fw::FarmLocalTime local =
+      fw::farmLocalTime(now.year(), now.month(), now.day(), now.hour() * 60 + now.minute(),
+                        farmOffsetMinutes);
+  if (scheduleConfig.active) {
+    if (scheduleConfig.paused) return false;
+    for (uint8_t s = 0; s < scheduleConfig.scheduleCount; s++) {
+      const fw::DeviceSchedule &schedule = scheduleConfig.schedules[s];
+      for (uint8_t a = 0; a < schedule.allocationCount; a++) {
+        const int feedMinute =
+            schedule.allocations[a].hour * 60 + schedule.allocations[a].minute;
+        int delta = feedMinute - nowMinute;
+        if (delta < -720) delta += 1440;
+        if (delta > 720) delta -= 1440;
+        const int distance = delta < 0 ? -delta : delta;
+        if (distance > (int)deviceConfig.otaFeedGuardMin) continue;
+        // A nearby feed after midnight belongs to tomorrow's weekday mask.
+        const bool nextDay = feedMinute < nowMinute;
+        const fw::FarmLocalTime target =
+            nextDay ? fw::farmLocalTime(now.year(), now.month(), now.day(),
+                                        now.hour() * 60 + now.minute() + 1440,
+                                        farmOffsetMinutes)
+                    : local;
+        if (fw::scheduleDayAllowed(schedule.daysOfWeek, target)) return true;
+      }
+    }
+    return false;
+  }
   for (int i = 0; i < feedTimesCount; i++) {
     const int feedMinute = feedTimes[i].hour * 60 + feedTimes[i].minute;
     int delta = feedMinute - nowMinute;
@@ -2594,6 +2653,16 @@ bool scheduledFeedDueNow() {
       fw::farmLocalMinuteOfDay(now.hour() * 60 + now.minute(), farmOffsetMinutes);
   const int localHour = localMinute / 60;
   const int localMinuteOfHour = localMinute % 60;
+  if (scheduleConfig.active) {
+    if (scheduleConfig.paused) return false;
+    const fw::FarmLocalTime local =
+        fw::farmLocalTime(now.year(), now.month(), now.day(), now.hour() * 60 + now.minute(),
+                          farmOffsetMinutes);
+    for (uint8_t s = 0; s < scheduleConfig.scheduleCount; s++) {
+      if (fw::scheduleDueAllocation(scheduleConfig.schedules[s], local) >= 0) return true;
+    }
+    return false;
+  }
   for (int i = 0; i < feedTimesCount; i++) {
     if (!feedTimes[i].firedToday &&
         feedTimes[i].hour == localHour && feedTimes[i].minute == localMinuteOfHour) {
@@ -2715,6 +2784,11 @@ void serviceOtaHealthCheck() {
 #define SCHED_NVS_DAILY_KEY    "sch_daily"    // dailyGramsDispensed
 #define SCHED_NVS_DAY_KEY      "sch_day"      // farm-local YYYYMMDD it belongs to
 #define SCHED_NVS_OFFSET_KEY   "sch_offset"   // farm_offset_minutes (signed)
+#define SCHED_NVS_PAUSED_KEY   "sch_pause"    // v1/legacy schedule paused marker
+#define SCHED_NVS_V2_KEY       "sch_v2"       // last valid schema-v2 config JSON
+#define SCHED_NVS_V2_REV_KEY   "sch_v2_rev"
+#define SCHED_NVS_V2_CK_KEY    "sch_v2_ck"
+#define SCHED_NVS_V2_FIRED_KEY "sch_v2_run"   // farm day + 64-bit fired mask
 
 // One NVS blob for the schedule so a power loss cannot leave a new time array
 // next to an old count.
@@ -2722,6 +2796,49 @@ struct PersistedSchedule {
   uint8_t count;
   uint8_t times[MAX_FEED_TIMES * 2];
 };
+
+struct PersistedV2Fired {
+  uint32_t day;
+  uint64_t mask;
+};
+
+void persistScheduleFiredState() {
+  const uint32_t today = currentFarmDateKey();
+  if (today == 0) return;
+  PersistedV2Fired state;
+  state.day = today;
+  state.mask = fw::scheduleFiredMask(scheduleConfig);
+  PersistedV2Fired stored;
+  if (prefs.getBytes(SCHED_NVS_V2_FIRED_KEY, &stored, sizeof(stored)) != sizeof(stored) ||
+      stored.day != state.day || stored.mask != state.mask) {
+    prefs.putBytes(SCHED_NVS_V2_FIRED_KEY, &state, sizeof(state));
+  }
+}
+
+void clearV2ScheduleNvs() {
+  if (prefs.isKey(SCHED_NVS_V2_KEY)) prefs.remove(SCHED_NVS_V2_KEY);
+  if (prefs.isKey(SCHED_NVS_V2_REV_KEY)) prefs.remove(SCHED_NVS_V2_REV_KEY);
+  if (prefs.isKey(SCHED_NVS_V2_CK_KEY)) prefs.remove(SCHED_NVS_V2_CK_KEY);
+  if (prefs.isKey(SCHED_NVS_V2_FIRED_KEY)) prefs.remove(SCHED_NVS_V2_FIRED_KEY);
+  scheduleConfig = fw::emptyScheduleConfig();
+}
+
+bool persistV2ScheduleConfig(const JsonDocument &responseDoc,
+                             const fw::ScheduleConfig &config) {
+  String json;
+  serializeJson(responseDoc["config"], json);
+  // NVS string values are bounded (~4 KB). Refuse before overwriting the last
+  // valid cache; the caller sends a negative ack so the server records why.
+  if (json.length() == 0 || json.length() > 3900 ||
+      prefs.putString(SCHED_NVS_V2_KEY, json) == 0) {
+    Serial.println("[SCHEDULE] v2 config could not be persisted to NVS");
+    return false;
+  }
+  prefs.putUInt(SCHED_NVS_V2_REV_KEY, config.rev);
+  prefs.putString(SCHED_NVS_V2_CK_KEY, config.checksum);
+  if (prefs.isKey(SCHED_NVS_V2_FIRED_KEY)) prefs.remove(SCHED_NVS_V2_FIRED_KEY);
+  return true;
+}
 
 void persistScheduleState() {
   int count = feedTimesCount;
@@ -2742,6 +2859,10 @@ void persistScheduleState() {
   if (scheduleChanged) {
     prefs.putBytes(SCHED_NVS_SCHEDULE_KEY, &schedule, sizeof(schedule));
     Serial.printf("[NVS] schedule saved (%d feed(s))\n", count);
+  }
+  if (!prefs.isKey(SCHED_NVS_PAUSED_KEY) ||
+      prefs.getBool(SCHED_NVS_PAUSED_KEY, false) != legacySchedulePaused) {
+    prefs.putBool(SCHED_NVS_PAUSED_KEY, legacySchedulePaused);
   }
 
   // Dose sizes. The 1.7.0 cfg_json blob already carries both when a `config`
@@ -2787,26 +2908,64 @@ void persistScheduleState() {
 // OTA checkpoint below, which still wins because it is written immediately
 // before an install reboot.
 void restoreScheduleState() {
-  PersistedSchedule stored;
-  if (prefs.getBytes(SCHED_NVS_SCHEDULE_KEY, &stored, sizeof(stored)) == sizeof(stored) &&
-      stored.count >= 1 && stored.count <= MAX_FEED_TIMES) {
-    bool valid = true;
-    for (int i = 0; i < stored.count; i++) {
-      if (stored.times[i * 2] > 23 || stored.times[i * 2 + 1] > 59) {
-        valid = false;
-        break;
+  const bool hasV2 = prefs.isKey(SCHED_NVS_V2_KEY);
+  if (hasV2) {
+    const String json = prefs.getString(SCHED_NVS_V2_KEY, "");
+    const uint32_t rev = prefs.getUInt(SCHED_NVS_V2_REV_KEY, 0);
+    const String checksum = prefs.getString(SCHED_NVS_V2_CK_KEY, "");
+    JsonDocument doc;
+    const DeserializationError error = deserializeJson(doc, json);
+    const char *badKey = nullptr;
+    fw::ScheduleConfig restored;
+    const fw::ScheduleParseStatus status =
+        error ? fw::ScheduleParseStatus::MALFORMED
+              : fw::restoreScheduleConfig(doc, rev, checksum.c_str(), restored, &badKey);
+    if (fw::scheduleParseStatusOk(status)) {
+      scheduleConfig = restored;
+      if (rtcAvailable) {
+        PersistedV2Fired fired;
+        if (prefs.getBytes(SCHED_NVS_V2_FIRED_KEY, &fired, sizeof(fired)) == sizeof(fired) &&
+            fired.day == currentFarmDateKey()) {
+          fw::scheduleRestoreFiredMask(scheduleConfig, fired.mask);
+        }
       }
-    }
-    if (valid) {
-      for (int i = 0; i < stored.count; i++) {
-        feedTimes[i].hour = stored.times[i * 2];
-        feedTimes[i].minute = stored.times[i * 2 + 1];
-        feedTimes[i].firedToday = false;
-      }
-      feedTimesCount = stored.count;
-      Serial.printf("[SCHEDULE] restored %d feed(s) from NVS\n", stored.count);
+      Serial.printf("[SCHEDULE] restored v2 rev %lu (%s, %u schedule(s))\n",
+                    (unsigned long)scheduleConfig.rev,
+                    scheduleConfig.paused ? "paused" : "active",
+                    (unsigned)scheduleConfig.scheduleCount);
     } else {
-      Serial.println("[SCHEDULE] persisted schedule invalid - keeping the default");
+      // A present but corrupt v2 cache must never silently reactivate a
+      // legacy/default schedule: hold paused until a valid config arrives.
+      scheduleConfig = fw::pausedScheduleConfig();
+      Serial.printf("[SCHEDULE] cached v2 config rejected (%s %s) - holding paused\n",
+                    fw::scheduleParseStatusName(status), badKey ? badKey : "");
+    }
+  } else if (prefs.getBool(SCHED_NVS_PAUSED_KEY, false)) {
+    legacySchedulePaused = true;
+    feedTimesCount = 0;
+    Serial.println("[SCHEDULE] restored paused schedule from NVS");
+  } else {
+    PersistedSchedule stored;
+    if (prefs.getBytes(SCHED_NVS_SCHEDULE_KEY, &stored, sizeof(stored)) == sizeof(stored) &&
+        stored.count >= 1 && stored.count <= MAX_FEED_TIMES) {
+      bool valid = true;
+      for (int i = 0; i < stored.count; i++) {
+        if (stored.times[i * 2] > 23 || stored.times[i * 2 + 1] > 59) {
+          valid = false;
+          break;
+        }
+      }
+      if (valid) {
+        for (int i = 0; i < stored.count; i++) {
+          feedTimes[i].hour = stored.times[i * 2];
+          feedTimes[i].minute = stored.times[i * 2 + 1];
+          feedTimes[i].firedToday = false;
+        }
+        feedTimesCount = stored.count;
+        Serial.printf("[SCHEDULE] restored %d feed(s) from NVS\n", stored.count);
+      } else {
+        Serial.println("[SCHEDULE] persisted schedule invalid - keeping the default");
+      }
     }
   }
 
@@ -2910,6 +3069,8 @@ void applyFarmOffset(JsonVariantConst value, const char *source) {
 #define OTA_NVS_FIRED_KEY      "ota_fired_mask"
 #define OTA_NVS_FEED_COUNT_KEY "ota_feed_count"
 #define OTA_NVS_FEED_TIMES_KEY "ota_feed_times"
+#define OTA_NVS_V2_FIRED_KEY   "ota_v2_mask"
+#define OTA_NVS_V2_DAY_KEY     "ota_v2_day"
 
 uint32_t dateKeyFromDateTime(const DateTime &value) {
   return (uint32_t)value.year() * 10000UL + (uint32_t)value.month() * 100UL +
@@ -2941,6 +3102,14 @@ void persistFeedingStateForOta() {
   prefs.putUInt(OTA_NVS_FIRED_KEY, firedMask);
   prefs.putUChar(OTA_NVS_FEED_COUNT_KEY, (uint8_t)count);
   prefs.putBytes(OTA_NVS_FEED_TIMES_KEY, times, sizeof(times));
+  if (scheduleConfig.active) {
+    const uint64_t v2Mask = fw::scheduleFiredMask(scheduleConfig);
+    prefs.putBytes(OTA_NVS_V2_FIRED_KEY, &v2Mask, sizeof(v2Mask));
+    prefs.putUInt(OTA_NVS_V2_DAY_KEY, currentFarmDateKey());
+  } else {
+    if (prefs.isKey(OTA_NVS_V2_FIRED_KEY)) prefs.remove(OTA_NVS_V2_FIRED_KEY);
+    if (prefs.isKey(OTA_NVS_V2_DAY_KEY)) prefs.remove(OTA_NVS_V2_DAY_KEY);
+  }
 
   Serial.printf("[OTA] state checkpointed: %.0f g, %d feed time(s), day %lu\n",
                 dailyGramsDispensed, count, (unsigned long)dateKeyFromDateTime(now));
@@ -2989,18 +3158,33 @@ void restoreFeedingStateAfterOta() {
     }
   }
 
+  if (scheduleConfig.active && rtcAvailable) {
+    const uint32_t v2Day = prefs.getUInt(OTA_NVS_V2_DAY_KEY, 0);
+    uint64_t v2Mask = 0;
+    const size_t copiedMask =
+        prefs.getBytes(OTA_NVS_V2_FIRED_KEY, &v2Mask, sizeof(v2Mask));
+    if (copiedMask == sizeof(v2Mask) && v2Day == currentFarmDateKey()) {
+      fw::scheduleRestoreFiredMask(scheduleConfig, v2Mask);
+    }
+  }
   prefs.remove(OTA_NVS_DAY_KEY);
   prefs.remove(OTA_NVS_GRAMS_KEY);
   prefs.remove(OTA_NVS_FIRED_KEY);
   prefs.remove(OTA_NVS_FEED_COUNT_KEY);
   prefs.remove(OTA_NVS_FEED_TIMES_KEY);
+  if (prefs.isKey(OTA_NVS_V2_FIRED_KEY)) prefs.remove(OTA_NVS_V2_FIRED_KEY);
+  if (prefs.isKey(OTA_NVS_V2_DAY_KEY)) prefs.remove(OTA_NVS_V2_DAY_KEY);
 }
 
 // ---- Download + install ----
 // Forward declaration: PlatformIO's prototype generator skips functions with a
 // default argument, and the button-abort path below calls dispenseFeed() before
 // its definition.
-void dispenseFeed(float grams, const char* source, const String &requestId = "", bool calibration = false);
+void dispenseFeed(float grams, const char* source, const String &requestId = "",
+                  bool calibration = false, unsigned long explicitDurationMs = 0,
+                  float rateForDose = 0.0f, const char* profileId = "",
+                  const char* scheduleId = "", const char* calibrationRunId = "",
+                  const String &executionKey = "");
 // Defined with the rest of the button handling (Tier 3). The OTA download uses
 // them to confirm that a press is real before aborting, and to dispense through
 // the same cooldown/dispense path as a normal button press.
@@ -4135,7 +4319,10 @@ bool validateServerConfig(const JsonDocument &doc) {
 
 // ==================== Shared dispense logic ====================
 
-void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration) {
+void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration,
+                  unsigned long explicitDurationMs, float rateForDose, const char* profileId,
+                  const char* scheduleId, const char* calibrationRunId,
+                  const String &executionKey) {
   // The relay write itself is instant, but a refusal report below is a network
   // call: feed the watchdog around the whole dispense decision.
   kickWatchdog();
@@ -4193,9 +4380,30 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // is the one deliberate exception: it may run up to the configured
   // calibration window (10 minutes / 5,000 g envelope) when the request carries
   // the calibration flag from the server.
-  const float rate = (gramsPerSecond > 0.0f) ? gramsPerSecond : 4.0f;
-  const unsigned long durationMs = (unsigned long)((grams / rate) * 1000.0);
+  const float rate = rateForDose > 0.0f
+                         ? rateForDose
+                         : ((gramsPerSecond > 0.0f) ? gramsPerSecond : 4.0f);
+  if (explicitDurationMs > 0 && rateForDose > 0.0f) {
+    const float expectedMs = (grams / rate) * 1000.0f;
+    if (!isfinite(expectedMs) || fabsf((float)explicitDurationMs - expectedMs) > 2.0f) {
+      Serial.printf("[FEED] refusing inconsistent duration %lums for %.2fg at %.2f g/s\n",
+                    explicitDurationMs, grams, rate);
+      reportFeedError(fw::Refusal::GRAMS_OUT_OF_RANGE, grams, source);
+      return;
+    }
+  }
+  const unsigned long durationMs =
+      explicitDurationMs > 0
+          ? explicitDurationMs
+          : (unsigned long)((grams / rate) * 1000.0);
   fw::DispenseLimits limits = dispenseGate.limits();
+  if (explicitDurationMs > 0) {
+    // A per-feed calibration can differ from the scalar device rate. Bound the
+    // dose by the same relay-time and daily envelopes at that feed's rate.
+    const float byTime = (rate * deviceConfig.maxDispenseMs) / 1000.0f;
+    limits.maxGramsPerDose =
+        deviceConfig.maxGramsPerDay < byTime ? deviceConfig.maxGramsPerDay : byTime;
+  }
   if (calibration) {
     limits.maxGramsPerDose = deviceConfig.calibrationMaxGrams;
     limits.maxDispenseMs = (unsigned long)deviceConfig.calibrationMaxDispenseMs;
@@ -4227,6 +4435,12 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   currentFeedGrams = grams;
   currentFeedSource = source;
   currentFeedRequestId = requestId;
+  currentFeedProfileId = profileId ? profileId : "";
+  currentFeedScheduleId = scheduleId ? scheduleId : "";
+  currentFeedCalibrationRunId = calibrationRunId ? calibrationRunId : "";
+  currentFeedExecutionKey = executionKey;
+  currentFeedTargetDurationMs = (uint32_t)durationMs;
+  currentFeedActualDurationMs = 0;
   dailyGramsDispensed += grams;
   kickWatchdog();
 }
@@ -4242,8 +4456,15 @@ void stopFeedCycle() {
   // actually switched off, so the quiet window follows a long or short dose.
   dispenseQuietUntilMs = millis() + (unsigned long)deviceConfig.buttonQuietAfterDispenseMs;
   Serial.printf("[FEED] complete — %.0fg via %s\n", currentFeedGrams, currentFeedSource);
+  currentFeedActualDurationMs = (uint32_t)(millis() - feedStartTime);
   enqueueEvent(currentFeedGrams, currentFeedSource, currentFeedRequestId);
   currentFeedRequestId = "";
+  currentFeedProfileId = "";
+  currentFeedScheduleId = "";
+  currentFeedCalibrationRunId = "";
+  currentFeedExecutionKey = "";
+  currentFeedTargetDurationMs = 0;
+  currentFeedActualDurationMs = 0;
   // The daily counter was incremented when the relay closed; persist the
   // completed dose so a power cycle cannot give the day its headroom back.
   persistScheduleState();
@@ -4382,6 +4603,40 @@ void handleSchedule() {
   const int localHour = localMinute / 60;
   const int localMinuteOfHour = localMinute % 60;
 
+  if (scheduleConfig.active) {
+    // Schema v2 is authoritative. A paused or empty v2 config dispenses
+    // nothing; it never falls back to the legacy/default schedule.
+    if (scheduleConfig.paused || scheduleConfig.scheduleCount == 0) return;
+    if (feederActive) return;
+    const fw::FarmLocalTime local =
+        fw::farmLocalTime(now.year(), now.month(), now.day(), now.hour() * 60 + now.minute(),
+                          farmOffsetMinutes);
+    const char *deviceKey =
+        provisionedDeviceId.length() > 0 ? provisionedDeviceId.c_str() : "device";
+    for (uint8_t s = 0; s < scheduleConfig.scheduleCount; s++) {
+      fw::DeviceSchedule &schedule = scheduleConfig.schedules[s];
+      const int allocationIndex = fw::scheduleDueAllocation(schedule, local);
+      if (allocationIndex < 0) continue;
+      fw::ScheduleAllocation &allocation = schedule.allocations[allocationIndex];
+      char key[180];
+      if (!fw::buildExecutionKey(deviceKey, schedule, local, allocation.hour,
+                                 allocation.minute, key, sizeof(key))) {
+        Serial.println("[SCHEDULE] execution key too long - slot skipped");
+        continue;
+      }
+      allocation.firedToday = true;
+      persistScheduleFiredState();
+      Serial.printf("[SCHEDULE] v2 %s %.2fg %lums (%s)\n", schedule.id, allocation.grams,
+                    (unsigned long)allocation.durationMs, key);
+      dispenseFeed(allocation.grams, "scheduled", "", false, allocation.durationMs,
+                   schedule.gramsPerSecond, schedule.feedProfileId, schedule.id,
+                   schedule.calibrationRunId, String(key));
+      break;  // one scheduled dose per pass; the shared gate owns the mutex
+    }
+    return;
+  }
+
+  if (legacySchedulePaused) return;
   for (int i = 0; i < feedTimesCount; i++) {
     if (!feedTimes[i].firedToday &&
         feedTimes[i].hour == localHour &&
@@ -4567,54 +4822,134 @@ void pollScheduleCommand() {
         applyIsoTime(serverTime, false);
       }
 
-      bool changed = doc["schedule_changed"] | false;
-      if (changed && !validateServerConfig(doc)) {
-        // N9: ignore the whole command when any pushed value is out of range.
-        Serial.println("[SCHEDULE] invalid config from server — ignoring whole command");
-        changed = false;
-      }
-      if (changed) {
-        const char* startStr = doc["schedule_start"] | "";
-        const char* endStr = doc["schedule_end"] | "";
-        int feedsPerDay = doc["feeds_per_day"] | 2;
+      const String commandId = doc["command_id"] | "";
+      const bool requiresV2 = doc["requires_v2"] | false;
+      const int schemaVersion = doc["schema_version"] | 0;
+      const bool hasConfigObject = !doc["config"].isNull();
+      const bool isV2Response =
+          requiresV2 || schemaVersion == 2 ||
+          (hasConfigObject && doc["config"]["version"].is<int>() &&
+           doc["config"]["version"].as<int>() == 2);
 
-        if (strlen(startStr) > 0 && strlen(endStr) > 0 && feedsPerDay > 0 && feedsPerDay <= MAX_FEED_TIMES) {
-          // Parse schedule_start and schedule_end into hour/minute
-          uint8_t startH, startM, endH, endM;
-          sscanf(startStr, "%hhu:%hhu", &startH, &startM);
-          sscanf(endStr, "%hhu:%hhu", &endH, &endM);
-
-          // Distribute feeds_per_day evenly between start and end
-          int totalMinutes = (endH * 60 + endM) - (startH * 60 + startM);
-          if (totalMinutes < 0) totalMinutes += 1440; // wrap past midnight
-          int intervalMinutes = (feedsPerDay > 1) ? totalMinutes / (feedsPerDay - 1) : 0;
-
-          for (int i = 0; i < feedsPerDay && i < MAX_FEED_TIMES; i++) {
-            int offset = i * intervalMinutes;
-            int m = (startH * 60 + startM + offset) % 1440;
-            feedTimes[i].hour = m / 60;
-            feedTimes[i].minute = m % 60;
-            feedTimes[i].firedToday = false;
+      if (isV2Response) {
+        // Schema v2 schedule payload: multiple schedules, unequal allocations,
+        // weekday masks and per-feed rates. It is accepted only as a whole.
+        fw::ScheduleConfig next = fw::emptyScheduleConfig();
+        const char *rejected = nullptr;
+        const fw::ScheduleParseStatus status =
+            validateServerConfig(doc)
+                ? fw::readScheduleResponse(doc, next, &rejected)
+                : fw::ScheduleParseStatus::MALFORMED;
+        const bool topRevPresent = doc["config_rev"].is<uint32_t>();
+        const uint32_t topRev = topRevPresent ? doc["config_rev"].as<uint32_t>() : 0;
+        const bool topChecksumPresent = doc["config_checksum"].is<const char *>();
+        const char *topChecksum =
+            topChecksumPresent ? doc["config_checksum"].as<const char *>() : "";
+        if (fw::scheduleParseStatusOk(status)) {
+          const bool changed =
+              !scheduleConfig.active || scheduleConfig.rev != next.rev ||
+              strcmp(scheduleConfig.checksum, next.checksum) != 0;
+          bool persisted = true;
+          if (changed) {
+            persisted = !hasConfigObject || persistV2ScheduleConfig(doc, next);
+            if (persisted) {
+              scheduleConfig = next;
+              legacySchedulePaused = false;
+              Serial.printf("[SCHEDULE] applied v2 rev %lu (%s, %u schedule(s), %u allocation(s))\n",
+                            (unsigned long)scheduleConfig.rev,
+                            scheduleConfig.paused ? "paused" : "active",
+                            (unsigned)scheduleConfig.scheduleCount,
+                            (unsigned)scheduleConfig.totalAllocations);
+            }
           }
-          feedTimesCount = feedsPerDay;
-
-          Serial.printf("[SCHEDULE] updated from backend: %d feeds from %s to %s\n",
-                        feedsPerDay, startStr, endStr);
-
-          // Also update scheduled grams if feeding_rate_pct provided. With a
-          // 1.7.0 config object in force the flat fields are ignored, so the
-          // two paths can never disagree.
-          if (!configFromServer) applyLegacyDeviceValues(doc, "schedule-sync");
-          cachedScheduledGrams = deviceConfig.gramsPerFeeding;
-          cachedButtonFeedGrams = deviceConfig.buttonFeedGrams;
-          // Persist the new schedule and any dose change (writes only on
-          // difference), so the next power cycle keeps them.
-          persistScheduleState();
-
-          // Ack the schedule change
-          String commandId = doc["command_id"] | "";
+          if (!persisted) {
+            if (commandId.length() > 0) {
+              postScheduleAck(commandId, false, 2, true, next.rev, next.checksum);
+            }
+          } else if (commandId.length() > 0) {
+            // Ack even when the rev was already applied: the server re-sends
+            // until the ack arrives, and a lost ack must recover.
+            postScheduleAck(commandId, true, 2, true, scheduleConfig.rev,
+                            scheduleConfig.checksum);
+          }
+        } else {
+          // Reject the whole object and keep the last valid configuration (or
+          // paused safe state). The explicit negative ack marks the server's
+          // config version failed instead of retrying forever.
+          Serial.printf("[SCHEDULE] v2 config rejected (%s %s) - last-good kept\n",
+                        fw::scheduleParseStatusName(status), rejected ? rejected : "");
           if (commandId.length() > 0) {
-            postScheduleAck(commandId);
+            postScheduleAck(commandId, false, 2, topRevPresent, topRev,
+                            topChecksumPresent ? topChecksum : "");
+          }
+        }
+      } else {
+        bool changed = doc["schedule_changed"] | false;
+        if (changed && !validateServerConfig(doc)) {
+          // N9: ignore the whole command when any pushed value is out of range.
+          Serial.println("[SCHEDULE] invalid config from server — ignoring whole command");
+          changed = false;
+        }
+        if (changed) {
+          const bool paused = doc["paused"] | false;
+          if (paused) {
+            // All schedules disabled. Never fall back to legacy/default feeds.
+            clearV2ScheduleNvs();
+            legacySchedulePaused = true;
+            feedTimesCount = 0;
+            persistScheduleState();
+            Serial.println("[SCHEDULE] paused - no automatic feeds");
+            if (commandId.length() > 0) {
+              postScheduleAck(commandId, true, 1, false, 0, "");
+            }
+          } else {
+            const char* startStr = doc["schedule_start"] | "";
+            const char* endStr = doc["schedule_end"] | "";
+            int feedsPerDay = doc["feeds_per_day"] | 2;
+            uint8_t startH = 0, startM = 0, endH = 0, endM = 0;
+            const bool validSchedule =
+                fw::scheduleTimeValid(startStr, startH, startM) &&
+                fw::scheduleTimeValid(endStr, endH, endM) && feedsPerDay > 0 &&
+                feedsPerDay <= MAX_FEED_TIMES;
+            if (validSchedule) {
+              // Distribute feeds_per_day evenly between start and end.
+              int totalMinutes = (endH * 60 + endM) - (startH * 60 + startM);
+              if (totalMinutes < 0) totalMinutes += 1440;  // wrap past midnight
+              int intervalMinutes =
+                  (feedsPerDay > 1) ? totalMinutes / (feedsPerDay - 1) : 0;
+
+              clearV2ScheduleNvs();
+              legacySchedulePaused = false;
+              for (int i = 0; i < feedsPerDay && i < MAX_FEED_TIMES; i++) {
+                int offset = i * intervalMinutes;
+                int m = (startH * 60 + startM + offset) % 1440;
+                feedTimes[i].hour = m / 60;
+                feedTimes[i].minute = m % 60;
+                feedTimes[i].firedToday = false;
+              }
+              feedTimesCount = feedsPerDay;
+
+              Serial.printf("[SCHEDULE] updated from backend: %d feeds from %s to %s\n",
+                            feedsPerDay, startStr, endStr);
+
+              // Also update scheduled grams if feeding_rate_pct provided. With a
+              // 1.7.0 config object in force the flat fields are ignored, so the
+              // two paths can never disagree.
+              if (!configFromServer) applyLegacyDeviceValues(doc, "schedule-sync");
+              cachedScheduledGrams = deviceConfig.gramsPerFeeding;
+              cachedButtonFeedGrams = deviceConfig.buttonFeedGrams;
+              // Persist the new schedule and any dose change (writes only on
+              // difference), so the next power cycle keeps them.
+              persistScheduleState();
+              if (commandId.length() > 0) {
+                postScheduleAck(commandId, true, 1, false, 0, "");
+              }
+            } else {
+              Serial.println("[SCHEDULE] v1 schedule invalid - last-good kept");
+              if (commandId.length() > 0) {
+                postScheduleAck(commandId, false, 1, false, 0, "");
+              }
+            }
           }
         }
       }
@@ -4625,7 +4960,8 @@ void pollScheduleCommand() {
   https.end();
 }
 
-void postScheduleAck(const String &commandId) {
+void postScheduleAck(const String &commandId, bool accepted, int schemaVersion,
+                     bool hasConfigRev, uint32_t configRev, const char* configChecksum) {
   if (!apiIdentityAvailable()) return;
   const unsigned long now = millis();
   if (!ackRetry.ready(now)) return;
@@ -4644,11 +4980,17 @@ void postScheduleAck(const String &commandId) {
 
   String eventId = generateEventId();
   JsonDocument doc;
-  doc["device_id"]   = provisionedDeviceId;
-  doc["event_type"]  = "schedule_acked";
-  doc["event_id"]    = eventId;
-  doc["command_id"]  = commandId;
-  doc["timestamp"]   = rtcAvailable ? getRTCiso8601() : "unknown";
+  doc["device_id"]      = provisionedDeviceId;
+  doc["event_type"]     = "schedule_acked";
+  doc["event_id"]       = eventId;
+  doc["command_id"]     = commandId;
+  doc["timestamp"]      = rtcAvailable ? getRTCiso8601() : "unknown";
+  doc["accepted"]       = accepted;
+  if (schemaVersion > 0) doc["schema_version"] = schemaVersion;
+  if (hasConfigRev) doc["config_rev"] = configRev;
+  if (configChecksum != nullptr && strlen(configChecksum) > 0) {
+    doc["config_checksum"] = configChecksum;
+  }
   String out;
   serializeJson(doc, out);
 
@@ -4660,7 +5002,8 @@ void postScheduleAck(const String &commandId) {
   } else {
     ackRetry.recordFailure(millis(), netJitter());
   }
-  Serial.printf("[SCHEDULE ACK] command %s -> %d\n", commandId.c_str(), code);
+  Serial.printf("[SCHEDULE ACK] command %s accepted=%d -> %d\n", commandId.c_str(),
+                accepted ? 1 : 0, code);
 }
 
 // ==================== Tier 3 — Physical button ====================
@@ -4905,6 +5248,12 @@ void enqueueEvent(float grams, const char* source, const String &requestId) {
   eventQueue[slot].requestId = requestId;
   eventQueue[slot].isoTimestamp = rtcAvailable ? getRTCiso8601() : "unknown";
   eventQueue[slot].eventId = generateEventId();  // id fixed at creation (Gap #2)
+  eventQueue[slot].feedProfileId = currentFeedProfileId;
+  eventQueue[slot].scheduleId = currentFeedScheduleId;
+  eventQueue[slot].calibrationRunId = currentFeedCalibrationRunId;
+  eventQueue[slot].executionKey = currentFeedExecutionKey;
+  eventQueue[slot].targetDurationMs = currentFeedTargetDurationMs;
+  eventQueue[slot].actualDurationMs = currentFeedActualDurationMs;
 }
 
 void flushQueuedEvents() {
@@ -4947,6 +5296,12 @@ bool postFeedEvent(QueuedEvent &ev) {
   doc["source"]          = ev.source;
   doc["feed_request_id"] = ev.requestId.length() ? ev.requestId : (char*)nullptr;
   doc["timestamp"]       = ev.isoTimestamp;
+  if (ev.feedProfileId.length() > 0) doc["feed_profile_id"] = ev.feedProfileId;
+  if (ev.scheduleId.length() > 0) doc["feeding_schedule_id"] = ev.scheduleId;
+  if (ev.calibrationRunId.length() > 0) doc["calibration_run_id"] = ev.calibrationRunId;
+  if (ev.executionKey.length() > 0) doc["execution_key"] = ev.executionKey;
+  if (ev.targetDurationMs > 0) doc["target_duration_ms"] = ev.targetDurationMs;
+  if (ev.actualDurationMs > 0) doc["actual_duration_ms"] = ev.actualDurationMs;
   String out;
   serializeJson(doc, out);
 

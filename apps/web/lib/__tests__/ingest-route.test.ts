@@ -21,11 +21,23 @@ vi.mock("@/lib/prisma", () => ({
 		},
 		pond: {
 			findUnique: vi.fn(),
+			update: vi.fn(),
 		},
 		feedRequest: {
+			findUnique: vi.fn(),
 			findMany: vi.fn(),
 			update: vi.fn(),
 			updateMany: vi.fn(),
+		},
+		feedProfile: { findUnique: vi.fn() },
+		calibrationRun: { findFirst: vi.fn() },
+		feedingSchedule: { findFirst: vi.fn() },
+		scheduleCommand: {
+			findFirst: vi.fn(),
+			update: vi.fn(),
+		},
+		deviceConfigVersion: {
+			update: vi.fn(),
 		},
 		deviceStateEvent: {
 			findFirst: vi.fn(),
@@ -56,6 +68,11 @@ const mockPond = vi.mocked(prisma.pond);
 const mockFeedRequest = vi.mocked(prisma.feedRequest);
 const mockDeviceStateEvent = vi.mocked(prisma.deviceStateEvent);
 const mockNotification = vi.mocked(prisma.notification);
+const mockScheduleCommand = vi.mocked(prisma.scheduleCommand);
+const mockDeviceConfigVersion = vi.mocked(prisma.deviceConfigVersion);
+const mockFeedProfile = vi.mocked(prisma.feedProfile);
+const mockCalibrationRun = vi.mocked(prisma.calibrationRun);
+const mockFeedingSchedule = vi.mocked(prisma.feedingSchedule);
 
 function p2002(target: string[] = ["feedRequestId"]): Prisma.PrismaClientKnownRequestError {
 	return new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
@@ -1331,5 +1348,203 @@ describe("POST /api/ingest — heartbeat Wi-Fi RSSI (I-97)", () => {
 
 		expect(res.status).toBe(204);
 		expect(wifiWrites()).toHaveLength(0);
+	});
+});
+
+describe("POST /api/ingest — configured feeding provenance and acks", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockEnergyDevice.findUnique.mockResolvedValue({
+			...DEVICE,
+			pondId: "pond-1",
+			pond: { farmId: "farm-1" },
+		} as never);
+		mockEnergyDevice.update.mockResolvedValue({} as never);
+		mockFeedEvent.findFirst.mockResolvedValue(null as never);
+		mockFeedEvent.create.mockResolvedValue({} as never);
+		mockFeedRequest.findUnique.mockResolvedValue(null as never);
+		mockFeedRequest.updateMany.mockResolvedValue({ count: 1 } as never);
+		mockFeedRequest.findMany.mockResolvedValue([] as never);
+		mockFeedProfile.findUnique.mockResolvedValue({
+			id: "profile-1",
+			name: "Grower",
+			classification: "grower",
+			pelletSizeMm: 2.5,
+		} as never);
+		mockCalibrationRun.findFirst.mockResolvedValue({
+			id: "cal-1",
+			durationMs: 10_000,
+			measuredGrams: 40,
+			gramsPerSecondAfter: 4,
+			createdAt: new Date("2026-12-15T08:00:00.000Z"),
+		} as never);
+		mockFeedingSchedule.findFirst.mockResolvedValue({ id: "sched-1" } as never);
+		mockScheduleCommand.findFirst.mockResolvedValue(null as never);
+		mockScheduleCommand.update.mockResolvedValue({} as never);
+		mockDeviceConfigVersion.update.mockResolvedValue({} as never);
+		mockDeviceStateEvent.create.mockResolvedValue({} as never);
+		mockPond.update.mockResolvedValue({} as never);
+	});
+
+	it("accepts calibration-sourced dispenses and stores immutable provenance metadata", async () => {
+		const res = await POST(
+			ingestRequest({
+				device_id: DEVICE.mac,
+				event_type: "feed_dispensed",
+				event_id: "evt-cal-0001",
+				timestamp: "2026-12-15T00:00:00+00:00",
+				grams: 42,
+				source: "calibration",
+				feed_profile_id: "profile-1",
+				feeding_schedule_id: "sched-1",
+				calibration_run_id: "cal-1",
+				execution_key: "68:09:47:25:E1:80:sched-1:20261214:06:00",
+				target_duration_ms: 10500,
+				actual_duration_ms: 10420,
+				actual_grams: 41.5,
+				device_response: "ok",
+				initiated_by_id: "user-1",
+			}),
+		);
+
+		expect(res.status).toBe(204);
+		const data = mockFeedEvent.create.mock.calls[0][0].data as Record<string, unknown>;
+		expect(data).toMatchObject({
+			source: "calibration",
+			classification: "calibration",
+			feedProfileId: "profile-1",
+			feedingScheduleId: "sched-1",
+			calibrationRunId: "cal-1",
+			executionKey: "68:09:47:25:E1:80:sched-1:20261214:06:00",
+			targetGrams: 42,
+			targetDurationMs: 10500,
+			actualDurationMs: 10420,
+			actualGrams: 41.5,
+			deviceResponse: "ok",
+			initiatedById: "user-1",
+		});
+	});
+
+	it("accepts a v2 schedule ack, acknowledges the version and skips legacy Pond projection", async () => {
+		mockScheduleCommand.findFirst.mockResolvedValue({
+			id: "cmd-1",
+			status: "sent",
+			scheduleStart: new Date("1970-01-01T00:00:00Z"),
+			scheduleEnd: new Date("1970-01-01T00:00:00Z"),
+			feedsPerDay: 0,
+			feedingRatePct: 0,
+			configVersion: {
+				id: "cv-1",
+				version: 2,
+				checksum: "checksum-v2",
+				payload: { version: 2, paused: false, schedules: [{ id: "sched-1" }] },
+			},
+		} as never);
+
+		const res = await POST(
+			ingestRequest({
+				device_id: DEVICE.mac,
+				event_type: "schedule_acked",
+				event_id: "evt-ack-0001",
+				command_id: "cmd-1",
+				timestamp: "2026-12-15T00:00:00+00:00",
+				accepted: true,
+				schema_version: 2,
+				config_rev: 2,
+				config_checksum: "checksum-v2",
+			}),
+		);
+
+		expect(res.status).toBe(204);
+		expect(mockDeviceConfigVersion.update).toHaveBeenCalledWith({
+			where: { id: "cv-1" },
+			data: expect.objectContaining({ status: "acked" }),
+		});
+		expect(mockPond.update).not.toHaveBeenCalled();
+		const applied = mockScheduleCommand.update.mock.calls.find(
+			([arg]) => (arg as { data: { status?: string } }).data.status === "applied",
+		);
+		expect(applied).toBeDefined();
+	});
+
+	it("marks a rejected v2 config failed and does not apply its schedule command", async () => {
+		mockScheduleCommand.findFirst.mockResolvedValue({
+			id: "cmd-2",
+			status: "sent",
+			scheduleStart: new Date("1970-01-01T00:00:00Z"),
+			scheduleEnd: new Date("1970-01-01T00:00:00Z"),
+			feedsPerDay: 0,
+			feedingRatePct: 0,
+			configVersion: {
+				id: "cv-2",
+				version: 5,
+				checksum: "checksum-v2",
+				payload: { version: 2, paused: false, schedules: [] },
+			},
+		} as never);
+
+		const res = await POST(
+			ingestRequest({
+				device_id: DEVICE.mac,
+				event_type: "schedule_acked",
+				event_id: "evt-ack-0002",
+				command_id: "cmd-2",
+				timestamp: "2026-12-15T00:00:00+00:00",
+				accepted: false,
+				schema_version: 2,
+				config_rev: 5,
+				config_checksum: "checksum-v2",
+			}),
+		);
+
+		expect(res.status).toBe(204);
+		expect(mockDeviceConfigVersion.update).toHaveBeenCalledWith({
+			where: { id: "cv-2" },
+			data: expect.objectContaining({ status: "failed" }),
+		});
+		expect(mockScheduleCommand.update).toHaveBeenCalledWith({
+			where: { id: "cmd-2" },
+			data: { status: "failed" },
+		});
+		expect(mockPond.update).not.toHaveBeenCalled();
+		const applied = mockScheduleCommand.update.mock.calls.find(
+			([arg]) => (arg as { data: { status?: string } }).data.status === "applied",
+		);
+		expect(applied).toBeUndefined();
+	});
+
+	it("rejects a v2 payload acknowledged without schema_version 2", async () => {
+		mockScheduleCommand.findFirst.mockResolvedValue({
+			id: "cmd-3",
+			status: "sent",
+			scheduleStart: new Date("1970-01-01T00:00:00Z"),
+			scheduleEnd: new Date("1970-01-01T00:00:00Z"),
+			feedsPerDay: 0,
+			feedingRatePct: 0,
+			configVersion: {
+				id: "cv-3",
+				version: 6,
+				checksum: "checksum-v2",
+				payload: { version: 2, paused: false, schedules: [] },
+			},
+		} as never);
+
+		const res = await POST(
+			ingestRequest({
+				device_id: DEVICE.mac,
+				event_type: "schedule_acked",
+				event_id: "evt-ack-0003",
+				command_id: "cmd-3",
+				timestamp: "2026-12-15T00:00:00+00:00",
+				accepted: true,
+			}),
+		);
+
+		expect(res.status).toBe(204);
+		expect(mockDeviceConfigVersion.update).toHaveBeenCalledWith({
+			where: { id: "cv-3" },
+			data: expect.objectContaining({ status: "failed" }),
+		});
+		expect(mockPond.update).not.toHaveBeenCalled();
 	});
 });

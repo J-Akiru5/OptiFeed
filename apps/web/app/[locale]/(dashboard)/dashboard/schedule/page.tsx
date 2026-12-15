@@ -2,6 +2,7 @@ import { LogFeedDialog } from "@/components/LogFeedDialog";
 import { ScheduleControls } from "@/components/ScheduleControls";
 import { ScheduleEditor } from "@/components/ScheduleEditor";
 import { ConfigurableFeedingPanel } from "@/components/feeding/configurable-feeding-panel";
+import { FeedSelectionCard } from "@/components/feeding/feed-selection-card";
 import { StuckRequestBanner } from "@/components/StuckRequestBanner";
 import { TimeCalibrationForm } from "@/components/TimeCalibrationForm";
 import {
@@ -17,6 +18,8 @@ import { canWrite } from "@/lib/auth/session";
 import { getDeviceHealthSafe } from "@/lib/device-health";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
 import { getFeedNowLimitForDevice } from "@/lib/feed/feed-now-limit";
+import { loadActiveFeedType } from "@/lib/feeding/feed-selection";
+import { getStandardFeedType } from "@/lib/feeding/feed-types";
 import type { ScheduleSnapshotData } from "@/lib/offline/snapshots";
 import { getActivePond } from "@/lib/pond-selection";
 import prisma from "@/lib/prisma";
@@ -63,6 +66,7 @@ export default async function SchedulePage() {
 			gramsPerSecond: true,
 			dailyCapG: true,
 			hopperCapacityG: true,
+			feedLevelPercent: true,
 			wifiRssiDbm: true,
 			wifiRssiUpdatedAt: true,
 		},
@@ -190,6 +194,24 @@ export default async function SchedulePage() {
 	// instead of letting the farmer tap a button the action will refuse (#750).
 	const [writeAccess, permissions] = await Promise.all([canWrite(), getCurrentPermissions()]);
 	const can = writeCapabilities(writeAccess, permissions);
+
+	// #1046: which feed type is active (automatic recommendation or the
+	// farmer's manual pick), loaded once so the card and every confirmation
+	// dialog below show the same answer.
+	const feedSelection = await loadActiveFeedType({
+		deviceId: energyDevice.id,
+		pondId: pond.id,
+		farmId: pond.farmId,
+		profiles: feedProfiles.map((profile) => ({
+			id: profile.id,
+			name: profile.name,
+			classification: profile.classification,
+		})),
+	});
+	const activeFeedTypeName = feedSelection.active.label;
+	const recommendedLabel = feedSelection.recommendedKey
+		? getStandardFeedType(feedSelection.recommendedKey).label
+		: null;
 
 	const scheduleSnapshot: ScheduleSnapshotData = {
 		pondName: pond.name,
@@ -346,7 +368,23 @@ export default async function SchedulePage() {
 							canResyncSchedule={can.canManageSchedule}
 						/>
 					</div>
-					<div className="order-3 xl:order-none">
+					<div className="order-3 xl:order-none space-y-4">
+						{/* #1046: mode + the feed type that will be dispensed. */}
+						<FeedSelectionCard
+							deviceId={energyDevice.id}
+							canWrite={can.canManageSchedule}
+							mode={feedSelection.selection.mode}
+							feedProfileId={feedSelection.selection.feedProfileId}
+							profiles={feedProfiles
+								.filter((profile) => profile.archivedAt === null)
+								.map((profile) => ({
+									id: profile.id,
+									name: profile.name,
+									classification: profile.classification,
+								}))}
+							active={feedSelection.active}
+							recommendedLabel={recommendedLabel}
+						/>
 						<ScheduleControls
 							deviceId={energyDevice.id}
 							initialIsPaused={energyDevice.isPaused}
@@ -354,6 +392,8 @@ export default async function SchedulePage() {
 							gramsPerSecond={energyDevice.gramsPerSecond}
 							canWrite={can.canControlFeeder}
 							feedNowLimit={feedNowLimit}
+							activeFeedTypeName={activeFeedTypeName}
+							hopperLevelPercent={energyDevice.feedLevelPercent}
 						/>
 					</div>
 				</aside>

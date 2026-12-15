@@ -17,11 +17,8 @@ import { useRouter } from "@/i18n/routing";
 import { runCalibrationTest } from "@/lib/actions/calibration";
 import { createFeedProfile, saveFeedTypeCalibration } from "@/lib/actions/feed-profiles";
 import { formatFarmDateTime } from "@/lib/date-local";
-import {
-	type FeedType,
-	type FeedTypeCalibrationDto,
-	isDispenseRateWithinEnvelope,
-} from "@/lib/feeding/profiles";
+import { isDispenseRateWithinEnvelope } from "@/lib/feeding/calibration-envelope";
+import type { FeedType, FeedTypeCalibrationDto } from "@/lib/feeding/profiles";
 import {
 	CALIBRATION_ACTUAL_GRAMS_MAX,
 	CALIBRATION_TEST_SECONDS_MAX,

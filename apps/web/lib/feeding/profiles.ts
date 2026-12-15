@@ -1,8 +1,4 @@
-import {
-	CALIBRATION_ACTUAL_GRAMS_MAX,
-	GRAMS_PER_SECOND_MAX,
-	GRAMS_PER_SECOND_MIN,
-} from "@/lib/limits";
+import { CALIBRATION_ACTUAL_GRAMS_MAX } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { z } from "zod";
 
@@ -156,9 +152,7 @@ export function summarizeFeedTypeCalibration(
  * 0.5–50 g/s bounds `config-compiler` enforces when it compiles a schedule, so
  * a value this view accepts is one feeding can actually use.
  */
-export function isDispenseRateWithinEnvelope(rate: number): boolean {
-	return Number.isFinite(rate) && rate >= GRAMS_PER_SECOND_MIN && rate <= GRAMS_PER_SECOND_MAX;
-}
+export { isDispenseRateWithinEnvelope } from "@/lib/feeding/calibration-envelope";
 
 const optionalDescriptionSchema = z
 	.string()

@@ -34,6 +34,8 @@ enum class Refusal : uint8_t {
   HOURLY_LIMIT,
   RELAY_OVERRUN,
   HARDWARE_VARIANT,
+  // #1052: no feeding on sampling days (offline schedule sampling_days list).
+  SAMPLING_DAY,
   COUNT,
 };
 
@@ -56,6 +58,7 @@ inline const char *refusalReason(Refusal reason) {
     case Refusal::HOURLY_LIMIT: return "hourly_limit";
     case Refusal::RELAY_OVERRUN: return "relay_overrun";
     case Refusal::HARDWARE_VARIANT: return "hardware_variant_mismatch";
+    case Refusal::SAMPLING_DAY: return "sampling_day";
     default: return "none";
   }
 }

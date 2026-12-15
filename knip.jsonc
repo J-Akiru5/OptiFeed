@@ -16,7 +16,11 @@
 				// Publish-guard tests: run by path with
 				// `node --test scripts/ota/__tests__/publish-release.test.mjs`
 				// (the command is in the file header). No module imports a test file.
-				"scripts/ota/__tests__/publish-release.test.mjs"
+				"scripts/ota/__tests__/publish-release.test.mjs",
+				// Offline-control self-check: run by hand from a laptop joined to the
+				// feeder hotspot (scripts/offline/README.md). A standalone CLI, so
+				// nothing imports it.
+				"scripts/offline/self-check.mjs"
 			]
 		},
 		"apps/web": {

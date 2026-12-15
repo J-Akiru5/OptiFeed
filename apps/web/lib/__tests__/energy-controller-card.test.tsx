@@ -27,6 +27,15 @@ vi.mock("@/lib/actions/energy", () => ({
 	requestFeed: actionMocks.requestFeed,
 }));
 
+vi.mock("@/lib/actions/feed-selection", () => ({
+	dispenseAllFeed: vi.fn(),
+	getDispenseAllPreview: vi.fn(),
+	getFeedRequestState: vi.fn(),
+	cancelPendingFeedRequest: vi.fn(),
+	setFeedSelectionMode: vi.fn(),
+	setManualFeedProfile: vi.fn(),
+}));
+
 import { EnergyControllerCard } from "@/components/EnergyControllerCard";
 import { createTranslator } from "./helpers/messages";
 

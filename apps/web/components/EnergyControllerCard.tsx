@@ -6,6 +6,7 @@ import {
 	useElapsedNow,
 } from "@/components/status/last-seen-value";
 import { Link } from "@/i18n/routing";
+import { DispenseAllButton } from "@/components/feeding/dispense-all-button";
 import { requestFeed as requestFeedAction } from "@/lib/actions/energy";
 import { type FeedNowLimit, MAX_ACCEPTED_FEED_GRAMS, formatFeedGrams } from "@/lib/limits-core";
 import { useFeedCommandGuard } from "@/lib/pwa/use-feed-guard";
@@ -42,6 +43,10 @@ interface EnergyControllerCardProps {
 	recalibrationDaysOverdue?: number;
 	/** Effective Feed Now ceiling (issue #387). */
 	feedNowLimit?: FeedNowLimit | null;
+	/** Feed type that will be dispensed (#1046); shown before confirming. */
+	activeFeedTypeName?: string | null;
+	/** Last known hopper level; null means the device never reported one. */
+	hopperLevelPercent?: number | null;
 }
 
 /**
@@ -63,6 +68,8 @@ export function EnergyControllerCard({
 	recalibrationDue = false,
 	recalibrationDaysOverdue = 0,
 	feedNowLimit = null,
+	activeFeedTypeName = null,
+	hopperLevelPercent = null,
 }: EnergyControllerCardProps) {
 	const initialFeedGrams =
 		Number.isFinite(gramsPerFeeding) && gramsPerFeeding > 0 ? gramsPerFeeding : 150;
@@ -80,6 +87,7 @@ export function EnergyControllerCard({
 	const { online, reason, blockIfOffline } = useFeedCommandGuard();
 	const tViewer = useTranslations("dashboard.feederViewer");
 	const tLimit = useTranslations("dashboard.feedNowModal");
+	const tSel = useTranslations("feedSelection");
 
 	// #891: "2h ago" must become "3d ago" without a reload, so the banner reads
 	// from a minute tick instead of a value frozen at first render.
@@ -338,6 +346,13 @@ export function EnergyControllerCard({
 							{reason}
 						</p>
 					)}
+					{/* #1046: the one-action hopper empty, beside the dose control. */}
+					<DispenseAllButton
+						deviceId={deviceId}
+						canWrite={canWrite}
+						hopperLevelPercent={hopperLevelPercent}
+						activeFeedTypeName={activeFeedTypeName}
+					/>
 				</div>
 			</div>
 
@@ -374,6 +389,11 @@ export function EnergyControllerCard({
 								<p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
 									Send {feedGrams}g to {label} now? The feeder will dispense immediately.
 								</p>
+								{activeFeedTypeName && (
+									<p className="mt-1 text-sm font-bold text-[var(--ofd-base)]">
+										{tSel("activeFeedType", { name: activeFeedTypeName })}
+									</p>
+								)}
 							</div>
 						</div>
 						<div className="mt-5 flex gap-3">

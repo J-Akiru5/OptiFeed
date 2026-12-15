@@ -277,13 +277,16 @@ library code this repository does not patch. Any other warning is a regression.
 | `otadata` | `0xe000` | 8 KB |
 | `app0` (OTA) | `0x10000` | 1,966,080 B (1.875 MB) |
 | `app1` (OTA) | `0x1F0000` | 1,966,080 B (1.875 MB) |
-| `spiffs` | — | unused (the firmware stores nothing in SPIFFS) |
+| `spiffs` | `0x3D0000` | 131,072 B (128 KiB) — mounted as **LittleFS** by offline control (#1052); label stays `spiffs` |
+| `coredump` | `0x3F0000` | 64 KB |
 
-The image that ships with this build uses **56.9 %** of a slot (1,118,369 B on
-the reference `esp32dev-gpio25` build), leaving room for future signed updates.
-A partition table can never be changed
-over the air, which is why T-12a needs one last USB flash (decision OTA-1,
-`docs/firmware-ota-plan.md` §6).
+The image that ships with this build uses about **62 %** of a slot (1.2 MB on
+the reference `esp32dev-gpio25` build) after adding the embedded offline
+dashboard and rules, leaving room for future signed updates. A partition table
+can never be changed over the air, which is why T-12a needs one last USB flash
+(decision OTA-1, `docs/firmware-ota-plan.md` §6). Offline control adds no
+partition-table change: `min_spiffs.csv`'s existing 128 KiB `spiffs` partition
+is mounted as LittleFS with the same partition label.
 
 ### Bootstrap USB flash (one per unit, the last manual flash)
 
@@ -808,8 +811,15 @@ The setup access point starts when:
 - NVS has no usable `wifi_ssid` (first boot, erased NVS, or the SSID still equals
   `DEFAULT_WIFI_SSID`), or
 - NVS has no usable `device_id` **and** `device_token` (first-time setup or a factory reset), or
-- five consecutive station join attempts fail (for example, the router is off or the
-  saved password changed).
+- five consecutive station join attempts fail on an unprovisioned unit (for
+  example, the router is off or the saved password changed).
+
+On a **provisioned** unit five failed joins open the offline control hotspot
+`PakaonAI-Feeder` instead (issue #1052); the same setup form remains available
+at `http://192.168.4.1/setup`, and holding the Wi-Fi reset button (GPIO 17) for
+5 s still reboots into the normal `PakaonAI-XXXX` setup portal. A 2-5 s hold of
+GPIO 17 toggles the offline hotspot manually (see **Offline control hotspot**
+below).
 
 ### Registering a new unit (platform admin)
 
@@ -892,7 +902,13 @@ the radio; type the 2.4 GHz SSID by hand if the router hides it.
 | GET | `/status` | JSON: `state` (`connecting`/`connected`/`failed`), `ssid`, `ip`, `rssi`, `restartInMs`, `detail` and `message` on failure. Never contains a password or token |
 | GET | `/scan` | JSON: `scanning`, `networks[]` (`ssid`, `rssi`, `secure`), `count`, `rawCount`, `error` |
 | POST | `/scan` | Start an asynchronous rescan (409 while a join is being tested) |
-| any other | — | Captive-portal 302 to `/` |
+| GET | `/control` | Embedded offline-control dashboard (#1052, same page as `/` on `PakaonAI-Feeder`) |
+| GET/PUT/POST | `/api/*` | Offline control API (#1052): status, history, feed, stop, schedule, time |
+| any other | - | Captive-portal 302 to `/` |
+
+The setup page footer also shows the unit's local offline control key
+(`offline_key`, generated at first boot) so an operator can enter it in the
+dashboard; `/api/*` is available on both AP modes on the same WebServer.
 
 ### Dependencies
 
@@ -922,7 +938,9 @@ Hold the physical feed button (**GPIO 23**, wired to GND) during boot for at lea
 
 - While the portal is active, local scheduled feeds, the physical button and the
   relay keep working; backend polling and telemetry are paused, and an unprovisioned unit
-  makes no API calls at all.
+  makes no API calls at all. On the offline hotspot (`PakaonAI-Feeder`) scheduled
+  feeding also pauses if the RTC clock is not set, and no feeding happens on a
+  sampling day (see **Offline control hotspot**).
 - The portal AP is open (no password), local-only (`192.168.4.1`, no internet uplink),
   and exists only for provisioning. Provision the device somewhere you trust, and do not
   leave it in setup mode in public.
@@ -932,6 +950,244 @@ Hold the physical feed button (**GPIO 23**, wired to GND) during boot for at lea
   serial or included in telemetry. It is sent to the backend only as the
   `X-Device-Token` header, and is never rendered back into the setup page.
 - The `provisioned` NVS flag is set after a successful full save (WiFi + identity).
+
+## Offline control hotspot (Plan A, issue #1052)
+
+The ESP32 serves an **offline control hotspot** named **`PakaonAI-Feeder`**
+at `http://192.168.4.1` with a small JSON API and one embedded dashboard HTML
+page. No app, internet connection or filesystem upload is needed; the page
+(CSS and JS included) is compiled into the firmware image and the persisted
+data lives in LittleFS.
+
+### Answer to the plan's open question
+
+| Item | Current feeder |
+|---|---|
+| Motor / control | 12 V auger motor switched by a relay on **GPIO 25** (`esp32dev-gpio25`, reference board) or **GPIO 5** (`esp32dev-gpio5`, CICT field unit). Active HIGH by default (`RELAY_ACTIVE_LOW=0`), boot forces `RELAY_OFF`, door is normally open. |
+| Level sensor | **HC-SR04 ultrasonic** distance sensor: `TRIG` GPIO 27, `ECHO` GPIO 14 (5 V echo needs a divider). Distance is filtered by `filters.h` (`5 cm` full .. `30 cm` empty default) to a 0-100 % hopper level. There is no load-cell or motor-current sensor. |
+| Clock | **DS3231 RTC** on I²C GPIO 21 (SDA) / GPIO 22 (SCL), already present since earlier firmware. The RTC holds **UTC**; schedule slots are farm-local using `farm_offset_minutes` (default UTC+8). |
+| Grams-to-ms calibration | `milliseconds = grams / gramsPerSecond × 1000`. `gramsPerSecond` is dashboard-driven (default **4.0 g/s**, envelope 0.5-50 g/s), persisted in NVS (`cal_gps` and the `cfg_json` blob). A dose also has a motor minimum pulse floor (`motor_min_pulse_ms`, default 250 ms). |
+
+### Hotspot mode and the provisioning portal
+
+The ESP32 has one SoftAP interface and one `WebServer` on port 80, so the
+offline hotspot **shares both** with the existing setup portal instead of
+creating a second server or AP:
+
+| Mode | AP SSID | `/` | Other routes |
+|---|---|---|---|
+| Provisioning portal (unprovisioned unit, boot reset, or 5 s Wi-Fi reset) | `PakaonAI-XXXX` | existing setup page | `/save`, `/status`, `/scan`, `/setup`, `/control`, `/api/*` |
+| Offline control hotspot | `PakaonAI-Feeder` | embedded dashboard | `/setup` still renders the setup form, `/control` alias, `/api/*` |
+
+How the offline hotspot is entered and left:
+
+- **Automatic:** a provisioned unit that fails five consecutive station join
+  attempts opens `PakaonAI-Feeder` instead of the setup AP. (An unprovisioned
+  unit still opens the `PakaonAI-XXXX` setup portal as before.)
+- **Manual toggle:** hold the Wi-Fi reset button (GPIO 17) for **2-5 s** and
+  release. A tap (< 2 s) still acknowledges faults; holding to 5 s still clears
+  Wi-Fi and reboots into the setup portal.
+- The setup form remains reachable at `http://192.168.4.1/setup` while the
+  offline hotspot is active, and the 5 s Wi-Fi reset / factory reset buttons
+  behave as before.
+- While the offline hotspot is active, cloud polling (ingest, feed-command,
+  schedule-sync, event flush) and OTA checks are paused and background station
+  reconnects are disabled, so the local WebServer answers quickly and `/api/stop`
+  is never queued behind a blocking HTTPS timeout. Restarting, toggling the
+  hotspot off (2 s hold) or a Wi-Fi reset returns to normal station operation.
+  The trade-off is that the hotspot is an **open AP** (no WPA password; the
+  device key protects every write), and activating it manually while online
+  pauses cloud sync until it is toggled off or the unit reboots.
+
+The dashboard is also available at `http://192.168.4.1/control` while the setup
+portal is active (useful for an unprovisioned demo unit); its API routes are
+always registered on the shared WebServer.
+
+### Offline HTTP API contract
+
+All JSON responses include `Cache-Control: no-store`. `Content-Type:
+application/json` is required for POST/PUT bodies. The local key header is
+**`X-Device-Key`**; it is required on **every POST and PUT** (the dashboard
+stores it in browser `localStorage`, Plan B stores it on the device, never in
+the repository).
+
+| Method | Path | Key? | Purpose |
+|---|---|---|---|
+| GET | `/api/status` | no | Feeder state, hopper level, clock, limits, schedule summary, faults/storage flags |
+| GET | `/api/history` | no | Saved feeding log (`entries`, newest first) |
+| POST | `/api/feed` | **yes** | Dispense grams with a unique `request_id` |
+| POST | `/api/stop` | **yes** | Stop the motor now |
+| GET | `/api/schedule` | no | Read feeding times, grams, pause flag, sampling days, hopper capacity, clock/schedule status |
+| PUT | `/api/schedule` | **yes** | Patch schedule fields (all-or-nothing validation) |
+| POST | `/api/time` | **yes** | Set the DS3231 clock from the phone/laptop (UTC ISO-8601 or epoch) |
+
+**`POST /api/feed`**
+
+```json
+{ "grams": 150, "request_id": "550e8400-e29b-41d4-a716-446655440000" }
+```
+
+`request_id` is 1-64 printable non-space characters (`requestId` / `id` are
+accepted aliases for convenience). A new accepted request answers `200`:
+
+```json
+{ "ok": true, "accepted": true, "duplicate": false, "request_id": "...", "grams": 150, "duration_ms": 37500 }
+```
+
+A repeated request ID **always** answers `200` with `"duplicate": true, "feeds": 0`
+and the stored original outcome; it never feeds twice, including after a
+reboot. Rejections answer `400`/`409` with
+`{"ok":false,"error":"feed_refused","reason":"<reason>","detail":"..."}`.
+Reasons reuse the firmware vocabulary (`grams_out_of_range`,
+`dose_time_exceeds_cap`, `daily_gram_cap_exceeded`, `too_soon`, `hourly_limit`,
+`dose_below_min_pulse`, `safe_mode`, `brownout_hold`, `busy`,
+`ota_in_progress`, `ota_pending_verify`, `hardware_variant_mismatch`) plus
+`sampling_day`. Missing/wrong key is `401 {"ok":false,"error":"unauthorized","reason":"invalid_key"}`.
+When LittleFS is unavailable, writes fail closed with `503 storage_unavailable`.
+
+**`POST /api/stop`** answers `{"ok":true,"stopped":true|false,"feeder_active":false}`.
+It calls the same `stopFeedCycle()` path as the relay safety stop, records a
+stopped history entry and responds immediately even while the relay is on.
+
+**`GET /api/schedule`** returns:
+
+```json
+{
+  "ok": true,
+  "schedule": {
+    "version": 1, "override": true, "source": "offline",
+    "paused": false, "times": ["06:00", "19:00"],
+    "grams_per_feeding": 150, "allocations": [{"time":"06:00","grams":150}],
+    "sampling_days": ["2026-12-18"], "hopper_capacity_g": 1200,
+    "farm_offset_minutes": 480,
+    "clock_set": true, "clock_required": true, "paused_clock_not_set": false,
+    "sampling_today": false, "effective_paused": false, "daily_limit_g": 1200
+  }
+}
+```
+
+`PUT /api/schedule` accepts a partial patch of `times` (array of `"HH:MM"`,
+1-24 unique), `grams_per_feeding` (1-1000 g), `paused` (bool),
+`sampling_days` (array of farm-local `"YYYY-MM-DD"` dates, max 32),
+`hopper_capacity_g` (0/null clears, otherwise 1-50000 g) and
+`farm_offset_minutes` (-720..840). A bad field rejects the whole patch and
+returns `400 {"ok":false,"error":"invalid_schedule","reason":"invalid_schedule","detail":"<field>"}`.
+A schedule edit becomes a local override (`"source":"offline"`) until a valid
+server `schedule-sync` arrives; metadata-only edits (`sampling_days`,
+`hopper_capacity_g`, `farm_offset_minutes`) leave an active server v2 schedule
+untouched. When a server v2 schedule is active, `source` is `"server_v2"` and
+`allocations[]` lists the server allocations.
+
+**`POST /api/time`** accepts `{"time":"2026-12-15T08:00:00.000Z"}` (UTC
+ISO-8601, years 2024-2100) or `{"epoch":1765785600}`. It writes the DS3231 and
+system time, records drift in `lastRtcDriftS`, and answers with `epoch`,
+`utc` and `drift_s`. If no DS3231 answers, it returns `503 rtc_unavailable`
+(honest failure; scheduled feeding stays paused). The dashboard's "Set clock"
+button sends `new Date().toISOString()`.
+
+**`GET /api/status`** includes (non-exhaustive): `feeder` (`active`, `state`,
+`grams`, `source`, `request_id`, `duration_ms`, `elapsed_ms`, `remaining_ms`),
+`hopper` (`valid`, `level_percent`, `level_cm`, `low`, `capacity_g`),
+`clock` (`valid`, `rtc_present`, `utc`, `epoch`, `farm_local`,
+`farm_offset_minutes`), `limits` (`max_grams_per_request`: 1000,
+`max_dispense_ms` and `max_grams_per_day` from the active device config,
+`effective_daily_limit_g` (the configured daily cap lowered by the local
+hopper capacity when finite), `daily_unlimited` (true when the configured
+daily cap is 0), `daily_grams_dispensed`, `daily_remaining_g` (a finite
+50,000 g sanity bound when unlimited), `grams_per_second`,
+`min_dispense_gap_s`, `max_dispenses_per_hour`, `min_pulse_ms`), `schedule`,
+`faults`, `safe_mode`, `storage_ready` and `firmware_version`.
+
+**CORS for Plan B (laptop Device mode):** if the request `Origin` is
+`http://localhost` or `http://127.0.0.1` (optionally with `:port`), every API
+response echoes that origin in `Access-Control-Allow-Origin` with
+`Vary: Origin`, `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and
+`Access-Control-Allow-Headers: Content-Type, X-Device-Key`. `OPTIONS /api/*`
+answers `204` with the same headers. Other origins (including HTTPS or remote
+hosts) get no CORS allow headers. The Android app is expected to use native
+HTTP, so no wildcard origin is needed. Plan B implementation is **not** part of
+this change.
+
+### Device key
+
+- Generated on first boot from 128 bits of `esp_random()` (32 lowercase hex
+  characters) and stored only in NVS namespace `optifeed`, key `offline_key`.
+- The operator obtains it from the serial boot line
+  `[OFFLINE] Local control key: <key>` or from the setup page footer shown on
+  `PakaonAI-XXXX` / `/setup`. It is never in the repository or telemetry.
+- Checked on every POST/PUT with a length-checked constant-time comparison
+  (`fw::offlineKeyEquals`); missing/wrong key returns `401`.
+- A factory reset (GPIO 16, 10 s) removes `offline_key`; the next boot generates
+  a new key. A Wi-Fi reset or firmware upload keeps it. LittleFS history/queue
+  files are intentionally left alone by factory reset.
+
+### Firmware-enforced rules and how they compose
+
+| Rule | Implementation |
+|---|---|
+| Key on every POST/PUT | `offlineRequireKey()` in the feed, stop, schedule-PUT and time handlers (`X-Device-Key`, 401). |
+| Relay-time cap per dispense | Offline precheck `offlineCheckFeed()` rejects `grams / gramsPerSecond × 1000 > max_dispense_ms` as `dose_time_exceeds_cap`, using the active `deviceConfig.maxDispenseMs` (Plan A default 300,000 ms; #1049 configurable 5,000-3,600,000 ms). The shared `DispenseGate` enforces the same configured cap. |
+| 1,000 g per request | Offline precheck rejects >1,000 g as `grams_out_of_range`; `PUT /api/schedule` caps `grams_per_feeding` at 1,000 g. **Conflict resolved:** the server/button/calibration path keeps its #1049/E38 envelope (no fixed 1,000 g per-dose cap; bounded by the configured daily cap and relay time); the 1,000 g cap remains the Plan A offline request limit. |
+| Daily cap (default 5,000 g) or hopper capacity if lower | `fw::offlineEffectiveDailyLimitG(maxGramsPerDay, hopperCapacityG)` follows #1049: a configured `max_grams_per_day` of `0` is the explicit unlimited sentinel and stays `0` (the default and local hopper capacity never re-impose a cap); a positive configured cap up to 50,000 g is honored and lowered by the optional local `hopper_capacity_g` when that is set; a missing/invalid cap falls back to the Plan A default 5,000 g. `applyConfigToRuntime()` installs the result as `DispenseGate.maxGramsPerDay` so **all** sources respect it. The server `max_grams_per_day` is already resolved from the device row/hopper by `/api/feed-command`; offline there was no hopper-capacity-g setting in firmware, so Plan A adds optional `hopper_capacity_g` on the offline schedule (persisted in LittleFS, default unset = configured cap). |
+| Repeated request ID never feeds twice | Bounded `OfflineRequestLog` (48 entries) in RAM + `/offline_requests.json`, written **before** the relay closes; duplicates return the stored result and `feeds: 0`. The log survives reboots. |
+| No feeding on sampling days | Current firmware had no sampling-day concept (server does not send one). Plan A represents sampling days as a list of farm-local calendar dates `sampling_days[]` in the offline schedule (`PUT /api/schedule`, LittleFS `/offline_schedule.json`). `dispenseFeed()` refuses every source (`schedule`, `button`, `dashboard`, `offline`) with reason `sampling_day`; `handleSchedule()` also returns before marking slots fired. Requires a valid clock to know today's farm-local date; without a clock scheduled feeding is paused and manual feeding is allowed (there is no date to compare). |
+| Scheduled feeding pauses if clock not set | `offlineClockValidNow()` requires `rtcAvailable` and RTC year 2024-2100 (a lost-power DS3231 reads 2000). `handleSchedule()` and `scheduledFeedDueNow()` return early when invalid; `GET /api/status`/`/api/schedule` report `clock.valid: false`, `paused_clock_not_set: true`, `effective_paused: true`. `/api/time` sets the clock. |
+| Non-blocking feed and stop | `dispenseFeed()` already only closes the relay and returns; `loop()` calls `serviceDispenseSafety()` to open it at the expected end. Offline handlers run in the shared WebServer `handleClient()` at the top of each loop pass; backend polling is skipped while the hotspot is active or the relay is on, so `POST /api/stop` calls `stopFeedCycle()` and answers within one pass while the motor runs. `/api/status` uses the cached HC-SR04 reading during a dose and never waits on the ~200 ms live ping. |
+
+Sampling days are not supplied by the existing server; Plan B/cloud sync can
+later send them or manage them through the same `/api/schedule` field. Manual
+`/api/feed` and physical button feeds are blocked on sampling days too.
+
+### LittleFS storage design
+
+The existing `min_spiffs.csv` partition table is kept unchanged. Its `spiffs`
+partition is **0x20000 = 128 KiB** at `0x3D0000` (the "190 KB SPIFFS" label in
+Arduino IDE refers to a different table; this repo's CSV is 128 KiB). LittleFS
+mounts that partition by its existing label `spiffs`:
+
+```cpp
+LittleFS.begin(false, "/littlefs", 10, "spiffs")  // else begin(true, ...) formats once
+```
+
+The app slots remain 1.875 MB each; the reference image uses about **62 %** of a
+slot after adding the embedded dashboard and offline code (see the partition
+table below). No partition-table change and no filesystem upload is required:
+`pio run -t upload` and signed OTA write only the app slot, so LittleFS
+survives.
+
+| File | Contents | Bound |
+|---|---|---|
+| `/offline_history.jsonl` | `GET /api/history` feeding log (id, request_id, source, grams, actual_grams, duration_ms, target_ms, stopped, overrun, timestamp, epoch) | Rotates to the newest 64 lines; file size checked after each append (>16 KB triggers rotation) |
+| `/offline_schedule.json` | Offline schedule (`times`, `grams_per_feeding`, `paused`, `override`), `sampling_days[]` (max 32), `hopper_capacity_g`, `farm_offset_minutes` | ~1-2 KB max |
+| `/offline_queue.jsonl` | Existing `eventQueue` (`feed_dispensed` events waiting for cloud `/api/ingest`), incl. request/schedule/profile IDs, durations and event IDs | Existing 50-event cap; snapshot cap 30 KB; atomic temp-file rewrite |
+| `/offline_requests.json` | Idempotency log: up to 48 processed request IDs with accepted/refused reason, grams, epoch | ~6-8 KB max |
+| `/offline_state.json` | Daily gram total + farm-local YYYYMMDD day, written when a dose starts and at day rollover | <100 bytes |
+
+Worst-case data footprint is about 55-60 KB inside the 128 KiB partition,
+leaving room for LittleFS metadata and partial-write recovery.
+
+- **First boot / erased partition:** `LittleFS.begin(false)` fails, the second
+  call formats the partition once, and the schedule file is written from the
+  current (default or NVS-restored) schedule. Missing files stay optional:
+  history/queue/requests simply start empty; daily state starts at 0.
+- **Corrupt file:** a malformed schedule/state/request-log JSON is logged
+  (`[OFFLINE] ... rejected/ignored`) and falls back to defaults/empty without
+  overwriting a valid NVS schedule or crashing. History and queue readers skip
+  unparseable lines (e.g. a power cut mid-append). Atomic writes use
+  `<path>.tmp` then rename.
+- **Daily total:** restored from LittleFS if the stored farm-local day matches
+  today and the stored grams are higher than the NVS copy, clamped to the
+  effective daily limit when that limit is finite (an unlimited `0` cap
+  restores the stored total as-is). Power loss during a dose therefore cannot
+  refund the day's budget.
+
+### Self-check script
+
+`scripts/offline/self-check.mjs` (zero dependencies, Node ≥ 22.5) runs on a
+laptop joined to `PakaonAI-Feeder` with the motor disconnected/hopper empty and
+verifies the issue's checklist (status < 2 s, key rejection, 1,001 g rejection,
+duplicate request ID, stop, daily limit, history across restart). See
+`scripts/offline/README.md` for the two-step restart check and safety notes.
 
 ## Remote updates over the air (OTA)
 

@@ -55,3 +55,9 @@ regexes = ['''sk-live-abcdefgh1234''', '''sk-bad-key-0000''']
 description = "Growth-default column name, not a credential. The generic-api-key rule reads the `key: \"densityAdvisoryPerM2\"` object literal in the pond defaults form as a key/value pair (apps/web/components/settings/pond-growth-defaults-form.tsx, #828). The descriptor was renamed to avoid the heuristic; this entry keeps the already-pushed commit scanable."
 targetRules = ["generic-api-key"]
 regexes = ['''densityAdvisoryPerM2''']
+
+[[allowlists]]
+description = "Test-only device key fixture in the offline-control native test (firmware/test/test_firmware_offline/test_offline.cpp:24, #1052). The value is a repeating sequential hex pattern ('0123456789abcdef' twice), not a credential; the working tree now builds the key at runtime, and this entry keeps the already-pushed commits bd210ea and 1005da9 scanable. Scoped to that exact file and the generic-api-key rule."
+targetRules = ["generic-api-key"]
+paths = ['''firmware/test/test_firmware_offline/test_offline\.cpp''']
+regexes = ['''0123456789abcdef''']

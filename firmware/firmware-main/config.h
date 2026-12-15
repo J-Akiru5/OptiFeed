@@ -323,8 +323,15 @@ inline ConfigStatus applyConfigPatch(const ConfigPatch &patch, const DeviceConfi
 inline float effectiveMaxGramsPerDoseAtRate(const DeviceConfig &config, float rate) {
   const float safeRate = rate > 0.0f ? rate : 0.0f;
   const float byTime = (config.maxDispenseMs / 1000.0f) * safeRate;
+#ifdef DEMO_UNLIMITED_DISPENSE
+  // Demo/bench image: the daily gram ceiling does not bound a single dose.
+  // Applied here so both the scalar path and the per-feed explicit-duration
+  // path (dispenseFeed) share the bypass; the relay-time envelope still does.
+  return byTime;
+#else
   if (config.maxGramsPerDay <= 0.0f) return byTime;
   return config.maxGramsPerDay < byTime ? config.maxGramsPerDay : byTime;
+#endif
 }
 
 inline float effectiveMaxGramsPerDose(const DeviceConfig &config) {

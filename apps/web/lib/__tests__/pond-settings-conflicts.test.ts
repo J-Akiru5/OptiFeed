@@ -99,6 +99,16 @@ describe("buildPondDeviceConstraints", () => {
 		expect(caps.effectiveDailyCapG).toBe(2000);
 		expect(caps.dailyCapSource).toBe("device");
 	});
+
+	it("treats configured 0 as unlimited even with a platform factor or hopper", () => {
+		const caps = constraints({
+			configuredDailyCapG: 0,
+			dailyCapFactor: 0.5,
+			hopperCapacityG: 1200,
+		});
+		expect(caps.effectiveDailyCapG).toBe(0);
+		expect(caps.dailyCapSource).toBe("device");
+	});
 });
 
 describe("detectPondDeviceConflicts", () => {
@@ -201,6 +211,16 @@ describe("maxDosePerMealG and detectDoseViolation (#430)", () => {
 
 	it("reports nothing for a dose that fits both limits", () => {
 		expect(detectDoseViolation({ grams: 923, feedsPerDay: 4, constraints: limits })).toBeNull();
+	});
+
+	it("treats effectiveDailyCapG 0 as unlimited, not 0 g allowed", () => {
+		expect(
+			detectDoseViolation({
+				grams: 923,
+				feedsPerDay: 48,
+				constraints: { ...window, effectiveDailyCapG: 0 },
+			}),
+		).toBeNull();
 	});
 });
 

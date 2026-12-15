@@ -22,6 +22,20 @@
 			"selected": "Selected",
 			"saveSuccess": "Feed profile saved.",
 			"archiveSuccess": "Feed profile archived. Historical feeds keep their link.",
+			"createSuccess": "Feed type created.",
+			"managerHint": "Feed types are editable. Rename them, change their growth band, or delete them.",
+			"minAvgWeight": "Minimum average fish weight (g)",
+			"maxAvgWeight": "Maximum average fish weight (g)",
+			"noUpperLimit": "No upper limit",
+			"bandHint": "Leave both growth-band fields blank to use this type only manually or in a schedule.",
+			"growthBand": "{min} - {max} g average",
+			"delete": "Delete",
+			"deleteType": "Delete feed type",
+			"deleteConfirm": "Confirm delete",
+			"deleteSuccess": "Feed type deleted.",
+			"deleteArchived": "Feed type has history, so it was archived instead.",
+			"restore": "Restore",
+			"restoreSuccess": "Feed type restored.",
 			"error": "Could not save feed profile."
 		},
 		"calibrations": {
@@ -1209,7 +1223,9 @@
 			"hopperLow": "Hopper level is low ({level}%). Consider refilling soon.",
 			"hopperCritical": "Hopper level is critically low ({level}%)! Refill to avoid missed feedings.",
 			"limitHint": "Feed Now limit: {limit} g ({reason}).",
+			"limitHintUnlimited": "Feed Now has no daily gram ceiling (unlimited).",
 			"limitInputHint": "Enter at most {limit} g — today's remaining daily ceiling.",
+			"limitInputHintUnlimited": "Enter the dose to dispense - no daily ceiling is configured.",
 			"limitReasonDaily": "remaining daily ceiling",
 			"changeInSettings": "Change it in Settings > Pond or the device daily ceiling in Settings > Hardware.",
 			"limitClamped": "Sending {grams}, capped by today's remaining daily ceiling.",
@@ -2344,12 +2360,33 @@
 			"hopperCalibration": "Hopper Calibration",
 			"hopperCalibrationDesc": "Set the ultrasonic sensor distances for your hopper. Used to calculate feed level percent and days-remaining estimates.",
 			"dailyCeiling": "Daily feed ceiling",
-			"dailyCeilingDesc": "The most feed this feeder may dispense in one Asia/Manila day. 2,000 g is the default; the 5,000 g guard cannot be exceeded.",
+			"dailyCeilingDesc": "The most feed this feeder may dispense in one Asia/Manila day. 2,000 g is the default; tick Unlimited to remove the daily limit (stored as 0).",
 			"dailyCeilingLabel": "Ceiling (g/day)",
-			"dailyCeilingHint": "Default 2000 g. Range 500-5000 g.",
+			"dailyCeilingHint": "Default 2000 g. Range 1-50000 g, or tick Unlimited for no daily limit.",
 			"dailyCeilingSave": "Save ceiling",
 			"dailyCeilingSaved": "Daily ceiling saved.",
 			"dailyCeilingError": "Could not save the daily ceiling.",
+			"dailyCeilingUnlimited": "Unlimited (no daily limit)",
+			"dispensingLimits": "Dispensing limits",
+			"dispensingLimitsDesc": "Set optional per-device guards for hourly doses, minimum gap, relay time and motor pulse. Leave a field blank to use the platform/firmware default.",
+			"dispensingLimitsMaxPerHourLabel": "Maximum dispenses per hour (1-60, 0 = unlimited)",
+			"dispensingLimitsMaxPerHourHint": "1-60 whole dispenses per hour. Leave blank to use the default.",
+			"dispensingLimitsMinGapLabel": "Minimum gap between dispenses (s)",
+			"dispensingLimitsMinGapHint": "Whole seconds from 1 to 3600. Leave blank to use the default.",
+			"dispensingLimitsMaxRelayLabel": "Maximum relay run time (s)",
+			"dispensingLimitsMaxRelayHint": "Whole seconds from 5 to 3600 for one dose. Leave blank to use the default.",
+			"dispensingLimitsMotorPulseLabel": "Minimum motor pulse (ms)",
+			"dispensingLimitsMotorPulseHint": "Whole milliseconds from 50 to 2000. Leave blank to use the default.",
+			"dispensingLimitsSave": "Save dispensing limits",
+			"dispensingLimitsReset": "Reset to defaults",
+			"dispensingLimitsSaved": "Dispensing limits saved.",
+			"dispensingLimitsError": "Could not save the dispensing limits.",
+			"dispensingLimitsUsingDefault": "Currently using default: {value}.",
+			"dispensingLimitsUsingValue": "Current setting: {value}.",
+			"dispensingLimitsPerHourValue": "{value} per hour",
+			"dispensingLimitsSecondsValue": "{value} s",
+			"dispensingLimitsMillisecondsValue": "{value} ms",
+			"dispensingLimitsUnlimited": "Unlimited",
 			"buttonFeed": "Button feed amount",
 			"buttonFeedDesc": "How much feed one press of the feeder's physical button dispenses. The device applies a new amount on its next poll.",
 			"buttonFeedLabel": "Dose per press (g)",
@@ -3393,6 +3430,64 @@
 			"densityHint": "Above this stocking density the cycle form shows an aeration warning. Blank uses 20/m².",
 			"growthDefaultsHint": "Resolution order: pond override → farm default → system default. Clearing a field falls back to the next layer.",
 			"noSystemDefault": "No default"
+		},
+		"adminCalibration": {
+			"title": "Feed calibration",
+			"description": "Calibrate each feed type so every dispense uses a measured rate.",
+			"feedTypesTitle": "Feed types",
+			"feedTypesDesc": "Create, rename, change the growth band, or delete feed types. The calibration below follows the selected type.",
+			"noFeedTypes": "No feed types yet. Create one above, then calibrate it.",
+			"settingsDesc": "Current calibration parameters for SMASS, Starter, Finisher and Grower, plus a calibration test you can run and save.",
+			"open": "Open the Calibration page",
+			"backToSettings": "Back to settings",
+			"sectionTitle": "Feed types",
+			"sectionDesc": "Each feed type reads its calibration from the farm profile it matches. Saving a test only adds a calibration run for that profile.",
+			"noteTitle": "How a calibration is used",
+			"noteBody": "A saved calibration becomes the dispense rate feeding uses for that feed type. Rates outside the supported range are rejected, and a feed type with no profile or no accepted test is flagged until it is calibrated.",
+			"feedTypeLabel": "Feed type",
+			"status": {
+				"calibrated": "Calibrated",
+				"uncalibrated": "Not calibrated",
+				"missing_profile": "Profile missing"
+			},
+			"statusNote": {
+				"uncalibrated": "This feed type has no accepted calibration test yet. Run a test and save the measured rate before feeding.",
+				"missing_profile": "No active feed profile matches this feed type on this farm. Create the profile before saving a calibration."
+			},
+			"rateLabel": "Dispense rate",
+			"lastCalibratedLabel": "Last calibrated",
+			"never": "Never",
+			"testBasisLabel": "Test basis",
+			"testBasis": "{grams} g over {seconds} s",
+			"coverageLabel": "Feeders calibrated",
+			"coverage": "{calibrated} of {total}",
+			"pendingLabel": "Tests awaiting review",
+			"pending": "{count}",
+			"feederLabel": "Feeder",
+			"durationLabel": "Test duration",
+			"durationHelp": "Seconds the test dose runs, {min}–{max} s.",
+			"gramsLabel": "Measured output",
+			"gramsHelp": "Weighed output of the test dose, up to {max} g.",
+			"ratePreview": "Measured rate: {rate} g/s",
+			"rateOutOfRange": "Measured rate {rate} g/s is outside the supported range. Check the weighed output and test duration.",
+			"invalidDuration": "Enter a test duration between {min} and {max} seconds.",
+			"invalidGrams": "Enter a measured output greater than zero and at most {max} g.",
+			"runTest": "Run test dose",
+			"runTestHint": "Queue a fixed test dose on the selected feeder, weigh the output, enter it above, then save.",
+			"runQueued": "Test dose queued: {grams} g over {seconds} s.",
+			"save": "Save calibration",
+			"saved": "{feedType} calibrated at {rate} g/s.",
+			"createProfile": "Create feed type profile",
+			"profileCreated": "Created the {name} feed profile. Run a calibration test to set its rate.",
+			"noFeeders": "No feeder is available on this farm. Claim a feeder before running a calibration test.",
+			"manageNote": "You need the schedule permission to run or save a calibration test.",
+			"actionFailed": "The action could not be completed. Try again.",
+			"feedTypes": {
+				"SMASS": "SMASS",
+				"Starter": "Starter",
+				"Finisher": "Finisher",
+				"Grower": "Grower"
+			}
 		},
 		"adminBackup": {
 			"title": "Backup",
@@ -4515,12 +4610,12 @@
 			},
 			"safety": {
 				"title": "Feeding safety caps",
-				"description": "Server-side ceilings for every feed command. They can only be lowered below the hard-coded maximum, never raised.",
+				"description": "Server-side ceilings for every feed command. They can be tightened inside the compiled firmware envelope, never raised beyond it.",
 				"maxDispenseLabel": "Maximum relay time (ms)",
 				"maxDispenseHint": "Whole milliseconds from {min} to {max}.",
 				"dailyCapLabel": "Daily allowance factor",
 				"dailyCapHint": "A fraction from {min} to {max} of the hard daily cap.",
-				"hardMaxNote": "Hard-coded maximum: {ms} ms per dose and a factor of {factor}. The reader always uses the lower of this setting and the hard maximum.",
+				"hardMaxNote": "Fixed envelope: {ms} ms per dose, and a factor of {factor} applied only to a finite daily cap.",
 				"save": "Save safety caps",
 				"saved": "Feeding safety caps saved.",
 				"invalid": "Check both values: they must be inside the allowed range."
@@ -4596,15 +4691,15 @@
 			},
 			"firmwareGates": {
 				"title": "Firmware safety gates",
-				"description": "The limits the feeder firmware enforces in the field. Every value stays inside a fixed safety envelope: a value can be tightened or relaxed within it, but no setting here can disable a guard.",
+				"description": "The limits the feeder firmware enforces in the field. Every value stays inside a fixed safety envelope; 0 means unlimited only for daily grams and hourly dispenses, while the minimum gap, relay, motor floor and physical interlocks stay enforced.",
 				"fields": {
 					"min_dispense_gap_s": {
 						"label": "Minimum gap between doses (s)",
-						"hint": "Whole seconds from {min} to {max}. The firmware never accepts less than 10 s."
+						"hint": "Whole seconds from {min} to {max}. The firmware never accepts less than 1 s."
 					},
 					"max_dispenses_per_hour": {
 						"label": "Maximum doses per rolling hour",
-						"hint": "Whole number from {min} to {max}. The firmware never accepts more than 6."
+						"hint": "Whole number from {min} to {max}. 0 means unlimited. Otherwise the firmware accepts at most 60."
 					},
 					"brownout_hold_s": {
 						"label": "Hold after a brownout (s)",
@@ -4639,7 +4734,7 @@
 				"saved": "Firmware safety gates saved. Devices apply them on their next poll.",
 				"invalidField": "{field} must be between {min} and {max}.",
 				"failed": "The firmware safety gates could not be saved.",
-				"note": "Devices apply a change on their next poll (about every 5 s). The absolute envelope — relay on-time, the 5,000 g daily hard guard, the relay overrun trip and the pins — is compiled into the firmware and can never be raised from here."
+				"note": "Devices apply a change on their next poll (about every 5 s). The compiled envelope - 1 s minimum gap, up to 3,600,000 ms relay time, 50,000 g/day or 60 doses/hour - plus the relay-overrun, safe-mode, brownout and pin guards cannot be escaped from here. 0 means unlimited only for daily grams and hourly doses."
 			},
 			"otaPolicy": {
 				"title": "OTA rollout policy",
@@ -4662,12 +4757,12 @@
 						"hint": "Whole minutes from {min} to {max}. No dose is scheduled this close to an update."
 					},
 					"ota_window_start_min": {
-						"label": "Quiet window start (minute of day)",
-						"hint": "Whole minutes from {min} to {max}, counted from midnight. Must be before the window end."
+						"label": "OTA window start (minutes after midnight)",
+						"hint": "Whole minutes from {min} to {max}. 600 = 10:00 and 900 = 15:00. Must be before the window end."
 					},
 					"ota_window_end_min": {
-						"label": "Quiet window end (minute of day)",
-						"hint": "Whole minutes from {min} to {max}, counted from midnight. Must be after the window start."
+						"label": "OTA window end (minutes after midnight)",
+						"hint": "Whole minutes from {min} to {max}. 600 = 10:00 and 900 = 15:00. Must be after the window start."
 					},
 					"ota_min_free_heap_bytes": {
 						"label": "Minimum free heap before an update (bytes)",
@@ -5404,7 +5499,7 @@
 			"exceptionsTitle": "Actions without step-up",
 			"exceptionsDescription": "These change platform-wide settings with a written reason and a before/after audit entry. They are reversible and reach no tenant data, so they do not ask for the password again.",
 			"notes": {
-				"feedingCaps": "Dispense time and daily feed volume can only be lowered below the hard maximum. Reversible, reason required, audited.",
+				"feedingCaps": "Dispense time and daily feed volume stay inside the compiled firmware envelope. Reversible, reason required, audited.",
 				"featureFlag": "Enables or disables a platform feature. Reversible, reason required, audited.",
 				"firmwareGates": "Sets the minimum firmware a device may run. Reversible, reason required, audited.",
 				"otaPolicy": "Moves the OTA check, signal, window and timeout limits inside the firmware envelope. Reversible, reason required, audited.",
@@ -5620,6 +5715,8 @@
 			"schedule-editor": "Set the window the feeder may run in and how many meals fall inside it. The summary underneath shows the interval between meals.",
 			"schedule-save": "Save changes sends the new schedule to the device. Nothing changes until the device confirms it.",
 			"schedule-controls": "Pause stops scheduled feedings without deleting the schedule; Resume puts it back. The feed button here dispenses one dose now.",
+			"schedule-feed-selection": "Automatic picks the feed type from the pond's latest validated weight. Manual lets you choose it yourself. The active feed type is always shown above the feed controls.",
+			"schedule-dispense-all": "Dispense All empties the remaining pellets in the hopper into the pond in one guided action. It shows the amount, asks for confirmation, and can be stopped while it runs; the feeder's safety limits still apply.",
 			"schedule-clock": "The clock inside the feeder drifts. If meals land at the wrong time, set the device time from this browser.",
 			"schedule-pending": "A pending command has been sent but not yet confirmed by the device. Refreshing the page shows the latest state.",
 			"biomass-form": "Choose Average mode for a weighed group, or Individual mode to enter every fish. The form saves to the active pond.",
@@ -5643,7 +5740,8 @@
 			"settings-pond": "Pond settings hold the feeding rate, meals per day, sampling interval and pond size. Saving queues the change to the feeder.",
 			"settings-calibration": "Rate calibration dispenses a measured dose and corrects grams per second. A target check dispenses a dose you weigh, and repeats until the error is within five percent.",
 			"settings-hopper": "Hopper calibration turns the sensor's distance reading into grams, using the full and empty heights, the tank diameter and the feed density. Enter the tank diameter once and the app computes the capacity.",
-			"settings-daily-ceiling": "The daily ceiling is the most feed this feeder may dispense in one farm day. It starts at 2,000 g and can be raised to the 5,000 g safety guard.",
+			"settings-daily-ceiling": "The daily ceiling is the most feed this feeder may dispense in one farm day. It starts at 2,000 g, can be raised to 50,000 g, or set to Unlimited.",
+			"settings-dispensing-limits": "Dispensing limits set the optional per-device hourly cap, minimum gap, maximum relay run time and motor pulse. Leave a field blank to use the platform default; 0 hourly means unlimited.",
 			"settings-recalibration": "Set how often a feeder should be recalibrated. The app flags the device as overdue when the interval passes.",
 			"settings-password": "Change your password here. You will stay signed in on this device.",
 			"settings-notifications": "Notification settings choose which alerts arrive in the app and which also go by email.",
@@ -5705,6 +5803,53 @@
 			"userFallback": "User",
 			"appearance": "Appearance",
 			"help": "Help"
+		}
+	},
+	"feedSelection": {
+		"title": "Feed selection",
+		"activeLabel": "Active feed type",
+		"sourceGrowth": "Recommended from the latest growth sample",
+		"sourceManual": "Your manual selection",
+		"sourceSchedule": "From your feeding schedule",
+		"sourceDefault": "Default until a growth sample is logged",
+		"recommendedLabel": "Recommended now: {name}",
+		"modeLabel": "How the feed type is chosen",
+		"automatic": "Automatic",
+		"manual": "Manual",
+		"automaticDesc": "The feeder picks the feed type from the latest hito growth sample.",
+		"manualDesc": "You pick the feed type; your choice is used until you change it.",
+		"selectLabel": "Feed type to dispense",
+		"selectPrompt": "Choose a feed type",
+		"noProfiles": "Create a feed profile first.",
+		"saving": "Saving…",
+		"error": "Could not update the feed selection.",
+		"activeFeedType": "Active feed type: {name}",
+		"quickAdd": "Add standard feed type",
+		"dispenseAll": {
+			"label": "Dispense All",
+			"submitting": "Preparing…",
+			"statePending": "Queued…",
+			"stateDispatching": "Dispensing…",
+			"completed": "Dispensed",
+			"stopped": "Cancelled",
+			"retry": "Dispense All — retry",
+			"dispatchingHint": "The feeder is emptying its hopper now.",
+			"pendingHint": "Waiting for the feeder to pick this up.",
+			"stop": "Stop",
+			"completedHint": "Dispense All finished.",
+			"stoppedHint": "Dispense All cancelled before the feeder started.",
+			"refused": "The feeder refused this dispense.",
+			"error": "Could not dispense all feed.",
+			"emptyHint": "The hopper is empty — refill it to dispense all feed.",
+			"activeFeed": "Feed type: {name}",
+			"confirmTitle": "Dispense all feed?",
+			"confirmDesc": "The feeder will empty its hopper into the pond, capped to what is left of today's allowance.",
+			"previewGrams": "Up to {grams} g will be dispensed.",
+			"previewUnknown": "The server caps the amount to the feed left in the hopper and today's allowance.",
+			"cancel": "Cancel",
+			"confirm": "Dispense all",
+			"queued": "Dispense All queued ({grams} g)",
+			"alreadyQueued": "A feed is already pending — watching its progress."
 		}
 	}
 }

@@ -263,6 +263,65 @@ void test_dispense_gate_daily_cap_and_absolute_limits(void) {
   TEST_ASSERT_TRUE(gate.evaluate(1000, 100.0f, 25000UL, 4900.0f) == Refusal::NONE);
 }
 
+void test_dispense_gate_zero_daily_and_hourly_are_unlimited(void) {
+  DispenseGate gate;
+  DispenseLimits limits;
+  limits.minGapMs = 1000UL;  // the widened 1 s minimum gap
+  limits.maxPerHour = 0;     // 0 = unlimited
+  limits.maxGramsPerDose = 14400.0f;
+  limits.maxGramsPerDay = 0.0f;  // 0 = unlimited
+  limits.maxDispenseMs = 3600000UL;
+  limits.minPulseMs = 250UL;
+  gate.configure(limits);
+
+  // Daily and hourly checks are skipped; a long relay up to the configured cap
+  // is accepted even with a huge day already dispensed.
+  TEST_ASSERT_EQUAL_INT((int)Refusal::NONE,
+                        (int)gate.evaluate(1000, 14400.0f, 3600000UL, 1000000.0f));
+  TEST_ASSERT_EQUAL_INT((int)Refusal::DOSE_TOO_LONG,
+                        (int)gate.evaluate(1000, 14400.0f, 3600001UL, 1000000.0f));
+  TEST_ASSERT_EQUAL_INT((int)Refusal::DOSE_TOO_SHORT,
+                        (int)gate.evaluate(1000, 100.0f, 249UL, 1000000.0f));
+
+  // min gap always applies, even with both limits unlimited.
+  for (int i = 0; i < 10; i++) gate.recordStart(1000 + (unsigned long)i * 1000UL);
+  TEST_ASSERT_EQUAL_INT((int)Refusal::TOO_SOON,
+                        (int)gate.evaluate(10999, 100.0f, 25000UL, 1000000.0f));
+  TEST_ASSERT_EQUAL_INT((int)Refusal::NONE,
+                        (int)gate.evaluate(11000, 100.0f, 25000UL, 1000000.0f));
+}
+
+void test_dispense_gate_hourly_ceiling_up_to_sixty(void) {
+  DispenseGate gate;
+  DispenseLimits limits;
+  limits.minGapMs = 0;
+  limits.maxPerHour = 60;
+  limits.maxGramsPerDose = 1000.0f;
+  limits.maxGramsPerDay = 5000.0f;
+  limits.maxDispenseMs = 300000UL;
+  gate.configure(limits);
+  TEST_ASSERT_EQUAL_UINT16(60, limits.maxPerHour);
+
+  // 60 starts inside one rolling hour are accepted, the 61st is refused.
+  for (int i = 0; i < 60; i++) {
+    const unsigned long now = 1000 + (unsigned long)i * 50000UL;
+    TEST_ASSERT_EQUAL_INT((int)Refusal::NONE,
+                          (int)gate.evaluate(now, 50.0f, 12500UL, 0.0f));
+    gate.recordStart(now);
+  }
+  const unsigned long lastStart = 1000 + 59UL * 50000UL;
+  TEST_ASSERT_EQUAL_UINT16(60, gate.dispensesLastHour(lastStart));
+  TEST_ASSERT_EQUAL_INT((int)Refusal::HOURLY_LIMIT,
+                        (int)gate.evaluate(lastStart + 1000UL, 50.0f, 12500UL, 0.0f));
+
+  // The history covers the whole 60-dose envelope: after the first start
+  // leaves the rolling hour, one new dose is allowed again.
+  const unsigned long later = 1000 + 3600000UL;
+  TEST_ASSERT_EQUAL_UINT16(59, gate.dispensesLastHour(later));
+  TEST_ASSERT_EQUAL_INT((int)Refusal::NONE,
+                        (int)gate.evaluate(later, 50.0f, 12500UL, 0.0f));
+}
+
 void test_dispense_gate_calibration_exception(void) {
   DispenseGate gate;
   DispenseLimits normal;
@@ -698,6 +757,8 @@ int main(int, char **) {
   RUN_TEST(test_dispense_gate_gap_between_any_two_dispenses);
   RUN_TEST(test_dispense_gate_hourly_ceiling);
   RUN_TEST(test_dispense_gate_daily_cap_and_absolute_limits);
+  RUN_TEST(test_dispense_gate_zero_daily_and_hourly_are_unlimited);
+  RUN_TEST(test_dispense_gate_hourly_ceiling_up_to_sixty);
   RUN_TEST(test_dispense_gate_calibration_exception);
   RUN_TEST(test_refusal_reasons_match_the_server_contract);
 

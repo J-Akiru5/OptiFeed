@@ -120,4 +120,19 @@ describe("checkScheduleAgainstCap", () => {
 			overCap: true,
 		});
 	});
+
+	it("never flags a 0 unlimited ceiling as over cap", async () => {
+		prisma.energyDevice.findFirst.mockResolvedValue({
+			dailyCapG: 0,
+			hopperCapacityG: 500,
+			gramsPerFeeding: 150,
+		});
+
+		expect(await checkScheduleAgainstCap("farm-1", 24)).toEqual({
+			feedsPerDay: 24,
+			dailyG: 3600,
+			capG: 0,
+			overCap: false,
+		});
+	});
 });

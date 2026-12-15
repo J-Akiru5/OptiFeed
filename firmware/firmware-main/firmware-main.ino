@@ -1330,9 +1330,10 @@ void loadPersistedConfig() {
 void applyConfigToRuntime() {
   fw::DispenseLimits limits;
   limits.minGapMs = (unsigned long)(deviceConfig.minDispenseGapS * 1000.0f);
-  limits.maxPerHour = (uint8_t)deviceConfig.maxDispensesPerHour;
+  limits.maxPerHour = (uint16_t)deviceConfig.maxDispensesPerHour;
   // E38: no per-dose gram cap. The daily ceiling bounds a dose, and the relay
   // time envelope bounds the rest (grams / gramsPerSecond <= maxDispenseMs).
+  // maxGramsPerDay == 0 means unlimited, so the relay time is the only bound.
   limits.maxGramsPerDose = fw::effectiveMaxGramsPerDose(deviceConfig);
   // #1052: the Plan A offline daily ceiling is 5,000 g or the hopper capacity
   // when lower, composed with the server-resolved max_grams_per_day.
@@ -3264,9 +3265,11 @@ void restoreScheduleState() {
   const float grams = prefs.getFloat(SCHED_NVS_DAILY_KEY, 0.0f);
   if (!isfinite(grams) || grams < 0.0f) {
     Serial.println("[CAP] persisted daily grams invalid - starting at 0");
-  } else if (grams > deviceConfig.maxGramsPerDay) {
+  } else if (deviceConfig.maxGramsPerDay > 0.0f &&
+             grams > deviceConfig.maxGramsPerDay) {
     // Never restore more headroom than the cap allows: an over-cap copy means
-    // the day is already spent, not that it is free again.
+    // the day is already spent, not that it is free again. A zero cap means
+    // unlimited, so the persisted counter is restored as-is.
     dailyGramsDispensed = deviceConfig.maxGramsPerDay;
     Serial.printf("[CAP] persisted daily grams %.0f over the cap - holding at %.0f g\n",
                   grams, dailyGramsDispensed);
@@ -5145,10 +5148,9 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   fw::DispenseLimits limits = dispenseGate.limits();
   if (explicitDurationMs > 0) {
     // A per-feed calibration can differ from the scalar device rate. Bound the
-    // dose by the same relay-time and daily envelopes at that feed's rate.
-    const float byTime = (rate * deviceConfig.maxDispenseMs) / 1000.0f;
-    limits.maxGramsPerDose =
-        deviceConfig.maxGramsPerDay < byTime ? deviceConfig.maxGramsPerDay : byTime;
+    // dose by the same relay-time and daily envelopes at that feed's rate
+    // (daily 0 = unlimited, so the relay-time bound is the only one).
+    limits.maxGramsPerDose = fw::effectiveMaxGramsPerDoseAtRate(deviceConfig, rate);
   }
   if (calibration) {
     limits.maxGramsPerDose = deviceConfig.calibrationMaxGrams;

@@ -8,13 +8,18 @@ const { db, mocks } = vi.hoisted(() => {
 			findFirst: vi.fn(),
 			create: vi.fn(),
 			update: vi.fn(),
+			delete: vi.fn(),
 		},
 		calibrationRun: {
 			findMany: vi.fn(),
 			findFirst: vi.fn(),
 			create: vi.fn(),
 			update: vi.fn(),
+			count: vi.fn(),
 		},
+		feedingSchedule: { count: vi.fn() },
+		feedEvent: { count: vi.fn() },
+		feedRequest: { count: vi.fn() },
 		energyDevice: { findFirst: vi.fn() },
 		deviceStateEvent: { create: vi.fn() },
 		$transaction: vi.fn(),
@@ -34,6 +39,7 @@ const { db, mocks } = vi.hoisted(() => {
 
 vi.mock("@/lib/prisma", () => ({ default: db }));
 vi.mock("@/lib/auth/permissions", () => ({ requirePermission: mocks.requirePermission }));
+vi.mock("@/lib/auth/tenant-admin", () => ({ requireTenantAdmin: vi.fn() }));
 vi.mock("@/lib/auth/session", () => ({
 	getCurrentPondOwnerId: mocks.getCurrentPondOwnerId,
 	getCurrentUser: mocks.getCurrentUser,
@@ -46,9 +52,11 @@ import {
 	archiveFeedProfile,
 	createCalibrationRun,
 	createFeedProfile,
+	deleteFeedProfile,
 	getLatestAcceptedCalibration,
 	listCalibrationRuns,
 	listFeedProfiles,
+	restoreFeedProfile,
 	updateFeedProfile,
 } from "@/lib/actions/feed-profiles";
 import type { CalibrationRunRecord, FeedProfileRecord } from "@/lib/feeding/profiles";
@@ -62,6 +70,8 @@ function profileRecord(overrides: Partial<FeedProfileRecord> = {}): FeedProfileR
 		farmId: "farm-1",
 		name: "Grower pellets",
 		classification: "grower",
+		minAvgWeightG: 100,
+		maxAvgWeightG: 500,
 		pelletSizeMm: 2.5,
 		description: "For the current crop.",
 		archivedAt: null,
@@ -113,10 +123,15 @@ beforeEach(() => {
 	db.feedProfile.findFirst.mockResolvedValue(null);
 	db.feedProfile.create.mockResolvedValue(profileRecord());
 	db.feedProfile.update.mockResolvedValue(profileRecord({ archivedAt: ARCHIVED }));
+	db.feedProfile.delete.mockResolvedValue({});
 	db.calibrationRun.findMany.mockResolvedValue([]);
 	db.calibrationRun.findFirst.mockResolvedValue(null);
 	db.calibrationRun.create.mockResolvedValue(calibrationRecord());
 	db.calibrationRun.update.mockResolvedValue(calibrationRecord({ accepted: true }));
+	db.calibrationRun.count.mockResolvedValue(0);
+	db.feedingSchedule.count.mockResolvedValue(0);
+	db.feedEvent.count.mockResolvedValue(0);
+	db.feedRequest.count.mockResolvedValue(0);
 	db.deviceStateEvent.create.mockResolvedValue({});
 });
 
@@ -153,6 +168,8 @@ describe("feed profile actions", () => {
 				farmId: "farm-1",
 				name: "Grower pellets",
 				classification: "grower",
+				minAvgWeightG: null,
+				maxAvgWeightG: null,
 				pelletSizeMm: 2.5,
 				description: "For the current crop.",
 			},
@@ -216,6 +233,8 @@ describe("feed profile actions", () => {
 			data: {
 				name: "Finisher pellets",
 				classification: "finisher",
+				minAvgWeightG: null,
+				maxAvgWeightG: null,
 				pelletSizeMm: 2.5,
 				description: "For the current crop.",
 			},
@@ -467,6 +486,59 @@ describe("feed-specific calibration actions", () => {
 			},
 			orderBy: [{ createdAt: "desc" }, { id: "desc" }],
 			select: expect.any(Object),
+		});
+	});
+});
+
+describe("feed type delete and restore", () => {
+	it("restores an archived profile and records the audit event", async () => {
+		db.feedProfile.findFirst.mockResolvedValue(profileRecord({ archivedAt: ARCHIVED }));
+		db.feedProfile.update.mockResolvedValue(profileRecord({ archivedAt: null }));
+
+		const result = await restoreFeedProfile("profile-1", "device-1");
+
+		expect(result.success).toBe(true);
+		expect(db.feedProfile.update).toHaveBeenCalledWith({
+			where: { id: "profile-1" },
+			data: { archivedAt: null },
+			select: expect.any(Object),
+		});
+		expect(db.deviceStateEvent.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({ eventType: "feed_profile_restored" }),
+		});
+	});
+
+	it("hard-deletes an unused type and audits it", async () => {
+		db.feedProfile.findFirst.mockResolvedValue(profileRecord());
+
+		const result = await deleteFeedProfile("profile-1", "device-1");
+
+		expect(result).toEqual({
+			success: true,
+			deleted: true,
+			archived: false,
+			profile: null,
+		});
+		expect(db.feedProfile.delete).toHaveBeenCalledWith({ where: { id: "profile-1" } });
+		expect(db.deviceStateEvent.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({ eventType: "feed_profile_deleted" }),
+		});
+	});
+
+	it("archives instead of deleting a type with history", async () => {
+		db.feedProfile.findFirst.mockResolvedValue(profileRecord());
+		db.calibrationRun.count.mockResolvedValue(2);
+		db.feedProfile.update.mockResolvedValue(profileRecord({ archivedAt: ARCHIVED }));
+
+		const result = await deleteFeedProfile("profile-1", "device-1");
+
+		expect(result).toMatchObject({ success: true, deleted: false, archived: true });
+		expect(db.feedProfile.delete).not.toHaveBeenCalled();
+		expect(db.deviceStateEvent.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({
+				eventType: "feed_profile_archived",
+				metadata: expect.objectContaining({ reason: "delete_requested_with_history" }),
+			}),
 		});
 	});
 });

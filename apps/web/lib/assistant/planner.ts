@@ -121,7 +121,7 @@ CURRENT POND:
 - Current grams per meal: ${context.currentGrams ?? "unknown"}
 - Meals per day: ${context.currentFeedsPerDay ?? "unknown"}
 - Feeding rate: ${context.currentRatePct ?? "unknown"}% of body weight/day
-- Daily feed ceiling: ${context.currentDailyCapG === null ? "not set" : `${context.currentDailyCapG} g/day`}
+- Daily feed ceiling: ${context.currentDailyCapG === null ? "not set" : context.currentDailyCapG === 0 ? "Unlimited (no daily limit)" : `${context.currentDailyCapG} g/day`}
 - Feeder: ${context.deviceLabel ?? "not linked"}
 - Feeder online: ${context.deviceOnline === null ? "unknown" : context.deviceOnline ? "yes" : "no"}
 - Feeder paused: ${context.devicePaused === null ? "unknown" : context.devicePaused ? "yes" : "no"}

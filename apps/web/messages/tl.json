@@ -22,6 +22,20 @@
 			"selected": "Napili",
 			"saveSuccess": "Na-save ang feed profile.",
 			"archiveSuccess": "Na-archive ang feed profile. May link pa rin ang mga nakaraang feed.",
+			"createSuccess": "Feed type created.",
+			"managerHint": "Feed types are editable. Rename them, change their growth band, or delete them.",
+			"minAvgWeight": "Minimum average fish weight (g)",
+			"maxAvgWeight": "Maximum average fish weight (g)",
+			"noUpperLimit": "No upper limit",
+			"bandHint": "Leave both growth-band fields blank to use this type only manually or in a schedule.",
+			"growthBand": "{min} - {max} g average",
+			"delete": "Delete",
+			"deleteType": "Delete feed type",
+			"deleteConfirm": "Confirm delete",
+			"deleteSuccess": "Feed type deleted.",
+			"deleteArchived": "Feed type has history, so it was archived instead.",
+			"restore": "Restore",
+			"restoreSuccess": "Feed type restored.",
 			"error": "Hindi ma-save ang feed profile."
 		},
 		"calibrations": {
@@ -547,12 +561,33 @@
 			"hopperCalibration": "Kalibrasyon ng Hopper",
 			"hopperCalibrationDesc": "Itakda ang mga distansya ng ultrasonic sensor para sa iyong hopper. Ginagamit para kalkulahin ang porsyento ng antas ng pakain at ang tantiyang natitirang araw.",
 			"dailyCeiling": "Pang-araw-araw na hangganan ng pakain",
-			"dailyCeilingDesc": "Ang pinakamaraming pakain na maaaring ilabas ng feeder na ito sa isang araw sa Asia/Manila. 2,000 g ang default; hindi maaaring lumampas sa 5,000 g na guard.",
+			"dailyCeilingDesc": "Ang pinakamaraming pakain na maaaring ilabas ng feeder na ito sa isang araw sa Asia/Manila. 2,000 g ang default; i-check ang Unlimited para alisin ang daily limit (naka-store bilang 0).",
 			"dailyCeilingLabel": "Hangganan (g/araw)",
-			"dailyCeilingHint": "Default na 2000 g. Saklaw 500-5000 g.",
+			"dailyCeilingHint": "Default na 2000 g. Saklaw 1-50000 g, o i-check ang Unlimited para walang daily limit.",
 			"dailyCeilingSave": "I-save ang hangganan",
 			"dailyCeilingSaved": "Na-save ang pang-araw-araw na hangganan.",
 			"dailyCeilingError": "Hindi ma-save ang pang-araw-araw na hangganan.",
+			"dailyCeilingUnlimited": "Unlimited (walang daily limit)",
+			"dispensingLimits": "Mga limitasyon sa pagdispense",
+			"dispensingLimitsDesc": "Magtakda ng opsyonal na per-device na guard para sa hourly doses, minimum gap, relay time at motor pulse. Iwanang blangko ang field para gamitin ang platform/firmware default.",
+			"dispensingLimitsMaxPerHourLabel": "Pinakamaraming dispense kada oras (1-60, 0 = unlimited)",
+			"dispensingLimitsMaxPerHourHint": "1-60 na buong dispense kada oras. Iwanang blangko para gamitin ang default.",
+			"dispensingLimitsMinGapLabel": "Pinakamaikling agwat sa pagitan ng dispense (s)",
+			"dispensingLimitsMinGapHint": "Buong segundo mula 1 hanggang 3600. Iwanang blangko para gamitin ang default.",
+			"dispensingLimitsMaxRelayLabel": "Pinakamahabang oras ng relay bawat dose (s)",
+			"dispensingLimitsMaxRelayHint": "Buong segundo mula 5 hanggang 3600 para sa isang dose. Iwanang blangko para gamitin ang default.",
+			"dispensingLimitsMotorPulseLabel": "Pinakamaikling motor pulse (ms)",
+			"dispensingLimitsMotorPulseHint": "Buong milliseconds mula 50 hanggang 2000. Iwanang blangko para gamitin ang default.",
+			"dispensingLimitsSave": "I-save ang dispensing limits",
+			"dispensingLimitsReset": "I-reset sa defaults",
+			"dispensingLimitsSaved": "Na-save ang dispensing limits.",
+			"dispensingLimitsError": "Hindi ma-save ang dispensing limits.",
+			"dispensingLimitsUsingDefault": "Ginagamit ngayon ang default: {value}.",
+			"dispensingLimitsUsingValue": "Kasalukuyang setting: {value}.",
+			"dispensingLimitsPerHourValue": "{value} kada oras",
+			"dispensingLimitsSecondsValue": "{value} s",
+			"dispensingLimitsMillisecondsValue": "{value} ms",
+			"dispensingLimitsUnlimited": "Unlimited",
 			"buttonFeed": "Dami ng pakain sa button",
 			"buttonFeedDesc": "Kung gaano karaming pakain ang inilalabas sa isang pindot ng physical button ng feeder. Ipinapadala ito sa device sa susunod na poll.",
 			"buttonFeedLabel": "Dose bawat pindot (g)",
@@ -2206,7 +2241,9 @@
 			"hopperLow": "Mababa na ang laman ng hopper ({level}%). Isiping magdagdag ng pakain sa lalong madaling panahon.",
 			"hopperCritical": "Kritikal na ang baba ng laman ng hopper ({level}%)! Magdagdag ng pakain para maiwasan ang makaligtaang pagpapakain.",
 			"limitHint": "Hangganan ng Magpakain Ngayon: {limit} g ({reason}).",
+			"limitHintUnlimited": "Walang pang-araw-araw na hangganan ng gramo ang Feed Now (unlimited).",
 			"limitInputHint": "Maglagay ng hindi hihigit sa {limit} g — natitirang pang-araw-araw na hangganan ngayon.",
+			"limitInputHintUnlimited": "Maglagay ng dose na ilalabas - walang nakatakdang daily ceiling.",
 			"limitReasonDaily": "natitirang pang-araw-araw na hangganan",
 			"changeInSettings": "Palitan ito sa Mga Setting > Pond o ang pang-araw-araw na hangganan ng device sa Mga Setting > Hardware.",
 			"limitClamped": "Ipinapadala ang {grams}, nilimitahan ng natitirang pang-araw-araw na hangganan ngayon.",
@@ -3072,6 +3109,64 @@
 				"status": "Kalagayan",
 				"attention": "Kailangan ng atensyon",
 				"hint": "Naaapektuhan ng pagkakasunod at mga filter ang mga item sa page na ito."
+			}
+		},
+		"adminCalibration": {
+			"title": "Kalibrasyon ng Pakain",
+			"description": "Ikalibrasyon ang bawat uri ng pakain upang gamitin ang sukat na rate sa bawat dispense.",
+			"feedTypesTitle": "Feed types",
+			"feedTypesDesc": "Create, rename, change the growth band, or delete feed types. The calibration below follows the selected type.",
+			"noFeedTypes": "No feed types yet. Create one above, then calibrate it.",
+			"settingsDesc": "Kasalukuyang mga parameter ng kalibrasyon para sa SMASS, Starter, Finisher at Grower, at ang pagsubok ng kalibrasyon na maaaring patakbuhin at i-save.",
+			"open": "Buksan ang pahina ng Kalibrasyon",
+			"backToSettings": "Bumalik sa mga setting",
+			"sectionTitle": "Mga uri ng pakain",
+			"sectionDesc": "Bawat uri ng pakain ay kumukuha ng kalibrasyon nito mula sa profile ng farm na tumutugma rito. Ang pag-save ng isang pagsubok ay nagdadagdag lamang ng run ng kalibrasyon para sa profile na iyon.",
+			"noteTitle": "Kung paano ginagamit ang kalibrasyon",
+			"noteBody": "Ang na-save na kalibrasyon ang magiging dispense rate na gagamitin ng pagpapakain para sa uri ng pakain. Tinatanggihan ang mga rate na wala sa suportadong saklaw, at minamarkahan ang uri ng pakain na walang profile o walang tinanggap na pagsubok hanggang maikalibrasyon ito.",
+			"feedTypeLabel": "Uri ng pakain",
+			"status": {
+				"calibrated": "Kalibrado",
+				"uncalibrated": "Hindi pa kalibrado",
+				"missing_profile": "Walang profile"
+			},
+			"statusNote": {
+				"uncalibrated": "Wala pang natanggap na pagsubok ng kalibrasyon para sa uri ng pakain na ito. Magpatakbo ng pagsubok at i-save ang sukat na rate bago magpakain.",
+				"missing_profile": "Walang aktibong profile ng pakain na tumutugma sa uri ng pakain sa farm na ito. Gumawa ng profile bago mag-save ng kalibrasyon."
+			},
+			"rateLabel": "Dispense rate",
+			"lastCalibratedLabel": "Huling kalibrasyon",
+			"never": "Wala pa",
+			"testBasisLabel": "Batayan ng pagsubok",
+			"testBasis": "{grams} g sa {seconds} s",
+			"coverageLabel": "Mga feeder na kalibrado",
+			"coverage": "{calibrated} sa {total}",
+			"pendingLabel": "Mga pagsubok na naghihintay",
+			"pending": "{count}",
+			"feederLabel": "Feeder",
+			"durationLabel": "Tagal ng pagsubok",
+			"durationHelp": "Mga segundong tumatakbo ang test dose, {min}–{max} s.",
+			"gramsLabel": "Sinukat na output",
+			"gramsHelp": "Ang timbang na output ng test dose, hanggang {max} g.",
+			"ratePreview": "Sinukat na rate: {rate} g/s",
+			"rateOutOfRange": "Ang sukat na rate na {rate} g/s ay wala sa suportadong saklaw. Suriin ang timbang na output at ang tagal ng pagsubok.",
+			"invalidDuration": "Maglagay ng tagal ng pagsubok sa pagitan ng {min} at {max} segundo.",
+			"invalidGrams": "Maglagay ng output na mas malaki sa zero at hindi hihigit sa {max} g.",
+			"runTest": "Patakbuhin ang test dose",
+			"runTestHint": "Magpatakbo ng nakatakdang test dose sa napiling feeder, timbangin ang output, ipasok ito sa itaas, pagkatapos i-save.",
+			"runQueued": "Nakatakda ang test dose: {grams} g sa {seconds} s.",
+			"save": "I-save ang kalibrasyon",
+			"saved": "Na-kalibrado ang {feedType} sa {rate} g/s.",
+			"createProfile": "Gumawa ng profile ng uri ng pakain",
+			"profileCreated": "Nagawa ang {name} na profile ng pakain. Magpatakbo ng pagsubok ng kalibrasyon upang itakda ang rate nito.",
+			"noFeeders": "Walang available na feeder sa farm na ito. Kunin muna ang feeder bago magpatakbo ng pagsubok ng kalibrasyon.",
+			"manageNote": "Kailangan mo ng schedule permission upang patakbuhin o i-save ang pagsubok ng kalibrasyon.",
+			"actionFailed": "Hindi maisagawa ang aksyon. Subukan muli.",
+			"feedTypes": {
+				"SMASS": "SMASS",
+				"Starter": "Starter",
+				"Finisher": "Finisher",
+				"Grower": "Grower"
 			}
 		},
 		"adminBackup": {
@@ -4378,12 +4473,12 @@
 			},
 			"safety": {
 				"title": "Mga safety cap sa pagpapakain",
-				"description": "Mga ceiling sa server side para sa bawat feed command. Mabababa lang ang mga ito kaysa sa hard-coded maximum, hindi kailanman maiaangat.",
+				"description": "Mga ceiling sa server side para sa bawat feed command. Maaaring higpitan sa loob ng naka-compile na firmware envelope, pero hindi maaaring itaas lampas dito.",
 				"maxDispenseLabel": "Maximum na relay time (ms)",
 				"maxDispenseHint": "Buong millisecond mula {min} hanggang {max}.",
 				"dailyCapLabel": "Factor ng pang-araw-araw na allowance",
 				"dailyCapHint": "Isang fraction mula {min} hanggang {max} ng hard daily cap.",
-				"hardMaxNote": "Hard-coded maximum: {ms} ms bawat dose at factor na {factor}. Palaging ginagamit ng reader ang mas mababa sa setting na ito at sa hard maximum.",
+				"hardMaxNote": "Fixed envelope: {ms} ms bawat dose, at factor na {factor} na ginagamit lamang sa finite na daily cap.",
 				"save": "I-save ang mga safety cap",
 				"saved": "Na-save ang mga safety cap sa pagpapakain.",
 				"invalid": "Suriin ang dalawang value: dapat nasa loob ng pinapayagang range ang mga ito."
@@ -4459,15 +4554,15 @@
 			},
 			"firmwareGates": {
 				"title": "Mga safety gate ng firmware",
-				"description": "Ang mga limit na ipinapatupad ng firmware ng feeder sa field. Nananatili ang bawat value sa loob ng fixed na safety envelope: maaaring higpitan o luwagan ang isang value sa loob nito, pero walang setting dito na makakapag-disable ng guard.",
+				"description": "Ang mga limit na ipinapatupad ng firmware ng feeder sa field. Nananatili ang bawat value sa loob ng fixed na safety envelope; ang 0 ay unlimited lamang para sa daily grams at hourly dispenses, habang nananatiling active ang minimum gap, relay, motor floor at physical interlocks.",
 				"fields": {
 					"min_dispense_gap_s": {
 						"label": "Pinakamababang agwat sa pagitan ng mga dose (s)",
-						"hint": "Buong segundo mula {min} hanggang {max}. Hindi kailanman tumatanggap ang firmware ng mas mababa sa 10 s."
+						"hint": "Buong segundo mula {min} hanggang {max}. Hindi kailanman tumatanggap ang firmware ng mas mababa sa 1 s."
 					},
 					"max_dispenses_per_hour": {
 						"label": "Pinakamataas na bilang ng dose bawat rolling hour",
-						"hint": "Buong numero mula {min} hanggang {max}. Hindi kailanman tumatanggap ang firmware ng higit sa 6."
+						"hint": "Buong numero mula {min} hanggang {max}. 0 ang ibig sabihin ay unlimited. Kung hindi 0, hindi kailanman tumatanggap ang firmware ng higit sa 60."
 					},
 					"brownout_hold_s": {
 						"label": "Paghinto pagkatapos ng brownout (s)",
@@ -4502,7 +4597,7 @@
 				"saved": "Na-save ang mga safety gate ng firmware. Ipapataw ng mga device sa susunod nilang poll.",
 				"invalidField": "Dapat nasa pagitan ng {min} at {max} ang {field}.",
 				"failed": "Hindi ma-save ang mga safety gate ng firmware.",
-				"note": "Ipapataw ng mga device ang pagbabago sa susunod nilang poll (mga kada 5 s). Ang absolute envelope — relay on-time, ang 5,000 g daily hard guard, ang relay overrun trip at ang mga pin — ay naka-compile sa firmware at hindi kailanman maaaring itaas mula rito."
+				"note": "Ipapataw ng mga device ang pagbabago sa susunod nilang poll (mga kada 5 s). Ang naka-compile na envelope - 1 s minimum gap, hanggang 3,600,000 ms relay, 50,000 g/araw o 60 dose/oras - kasama ang relay-overrun, safe-mode, brownout at pin guards, ay hindi malalampasan mula rito. Ang 0 ay unlimited lamang para sa daily grams at hourly doses."
 			},
 			"otaPolicy": {
 				"title": "Patakaran sa OTA rollout",
@@ -4525,12 +4620,12 @@
 						"hint": "Buong minuto mula {min} hanggang {max}. Walang dose na naka-iskedyul nang ganito kalapit sa update."
 					},
 					"ota_window_start_min": {
-						"label": "Simula ng quiet window (minuto ng araw)",
-						"hint": "Buong minuto mula {min} hanggang {max}, binibilang mula hatinggabi. Dapat bago ang katapusan ng window."
+						"label": "Simula ng OTA window (minuto pagkatapos ng hatinggabi)",
+						"hint": "Buong minuto mula {min} hanggang {max}. 600 = 10:00 at 900 = 15:00. Dapat bago ang katapusan ng window."
 					},
 					"ota_window_end_min": {
-						"label": "Katapusan ng quiet window (minuto ng araw)",
-						"hint": "Buong minuto mula {min} hanggang {max}, binibilang mula hatinggabi. Dapat pagkatapos ng simula ng window."
+						"label": "Katapusan ng OTA window (minuto pagkatapos ng hatinggabi)",
+						"hint": "Buong minuto mula {min} hanggang {max}. 600 = 10:00 at 900 = 15:00. Dapat pagkatapos ng simula ng window."
 					},
 					"ota_min_free_heap_bytes": {
 						"label": "Pinakamababang libreng heap bago mag-update (bytes)",
@@ -4977,7 +5072,7 @@
 			"exceptionsTitle": "Mga aksyong walang step-up",
 			"exceptionsDescription": "Binabago nito ang setting ng buong platform na may nakasulat na dahilan at audit na may bago/pagkatapos. Naibabalik ito at wala itong hinahawakang datos ng tenant, kaya hindi na ito humihingi ng password muli.",
 			"notes": {
-				"feedingCaps": "Ang oras ng dispense at arawang dami ng pagkain ay maaari lamang ibaba sa ilalim ng hard maximum. Naibabalik, kailangan ang dahilan, may audit.",
+				"feedingCaps": "Ang oras ng dispense at arawang dami ng pagkain ay nananatili sa loob ng naka-compile na firmware envelope. Naibabalik, kailangan ang dahilan, may audit.",
 				"featureFlag": "Binubuksan o pinapatay ang feature ng platform. Naibabalik, kailangan ang dahilan, may audit.",
 				"firmwareGates": "Nagtatakda ng pinakamababang firmware na maaaring patakbuhin ng device. Naibabalik, kailangan ang dahilan, may audit.",
 				"otaPolicy": "Ginagalaw ang OTA check, signal, window at timeout limits sa loob ng envelope ng firmware. Nabe-revert, kailangan ang dahilan, may audit.",
@@ -5628,6 +5723,8 @@
 			"schedule-editor": "Itakda ang agwat ng oras na maaaring tumakbo ang feeder at kung ilang pagpapakain ang kasya rito. Ipinapakita ng buod sa ibaba ang agwat sa pagitan ng mga pagpapakain.",
 			"schedule-save": "Ang I-save ay nagpapadala ng bagong iskedyul sa device. Walang magbabago hanggang kumpirmahin ito ng device.",
 			"schedule-controls": "Pinipigilan ng I-pause ang naka-iskedyul na pagpapakain nang hindi binubura ang iskedyul; ibinabalik ito ng Ipagpatuloy. Ang feed button dito ay naglalabas ng isang dose ngayon.",
+			"schedule-feed-selection": "Awtomatikong pinipili ng Auto ang feed type mula sa pinakabagong validated na timbang ng pond. Pinipili mo naman ito mismo sa Manual. Palaging nakikitang ipinapakita ang aktibong feed type sa itaas ng mga feed control.",
+			"schedule-dispense-all": "Inilalabas ng Dispense All ang lahat ng natitirang pellets sa hopper papunta sa pond sa isang hakbang. Ipinapakita nito ang dami, humihingi ng kumpirmasyon, at maaaring ihinto habang tumatakbo; nananatili pa rin ang mga limitasyon sa kaligtasan ng feeder.",
 			"schedule-clock": "Nag-drift ang orasan sa loob ng feeder. Kung mali ang oras ng mga pagpapakain, itakda ang oras ng device mula sa browser na ito.",
 			"schedule-pending": "May pending na command na naipadala na pero hindi pa kinukumpirma ng device. Ipinapakita ng pag-refresh ng pahina ang pinakabagong estado.",
 			"biomass-form": "Piliin ang Average mode para sa tinimbang na grupo, o ang Individual mode para ilagay ang bawat isda. Nagse-save ang form sa aktibong pond.",
@@ -5651,7 +5748,8 @@
 			"settings-pond": "Naglalaman ang mga setting ng pond ng rate ng pagpapakain, bilang ng pagpapakain kada araw, agwat ng sampling at laki ng pond. Ang pag-save ay nagpapa-queue ng pagbabago sa feeder.",
 			"settings-calibration": "Ang rate calibration ay naglalabas ng may sukat na dose at nagwawasto ng gram kada segundo. Ang target check ay naglalabas ng dose na iyong titimbangin, at inuulit hanggang ang error ay nasa loob ng limang porsyento.",
 			"settings-hopper": "Ginagawang gramo ng hopper calibration ang reading ng distansya ng sensor, gamit ang taas kapag puno at walang laman, diyametro ng tangke at densidad ng feed. Ilagay ang diyametro ng tangke nang isang beses at ang app na ang magkuwenta ng kapasidad.",
-			"settings-daily-ceiling": "Ang pang-araw-araw na hangganan ang pinakamaraming pakain na maaaring ilabas ng feeder na ito sa isang araw ng bukid. Nagsisimula ito sa 2,000 g at maaaring itaas hanggang sa 5,000 g na safety guard.",
+			"settings-daily-ceiling": "Ang pang-araw-araw na hangganan ang pinakamaraming pakain na maaaring ilabas ng feeder na ito sa isang araw ng bukid. Nagsisimula ito sa 2,000 g, maaaring itaas hanggang 50,000 g, o itakda sa Unlimited.",
+			"settings-dispensing-limits": "Ang dispensing limits ay nagtatakda ng opsyonal na per-device na hourly cap, minimum gap, maximum relay run time at motor pulse. Iwanang blangko ang field para gamitin ang platform default; ang 0 hourly ay unlimited.",
 			"settings-recalibration": "Itakda kung gaano kadalas dapat i-recalibrate ang feeder. Minamarkahan ng app ang device bilang overdue kapag lumampas ang agwat.",
 			"settings-password": "Palitan ang iyong password dito. Mananatili kang naka-sign in sa device na ito.",
 			"settings-notifications": "Pinipili ng mga setting ng abiso kung aling alerto ang dumarating sa app at alin ang ipinapadala rin sa email.",
@@ -5705,6 +5803,53 @@
 			"userFallback": "Gumagamit",
 			"appearance": "Itsura",
 			"help": "Tulong"
+		}
+	},
+	"feedSelection": {
+		"title": "Pagpili ng feed",
+		"activeLabel": "Aktibong uri ng feed",
+		"sourceGrowth": "Inirerekomenda mula sa huling sample ng paglaki",
+		"sourceManual": "Ang iyong manwal na pagpili",
+		"sourceSchedule": "Mula sa iyong iskedyul ng pagpapakain",
+		"sourceDefault": "Default hanggang mag-log ng sample ng paglaki",
+		"recommendedLabel": "Inirerekomenda ngayon: {name}",
+		"modeLabel": "Kung paano pinipili ang uri ng feed",
+		"automatic": "Awomatiko",
+		"manual": "Manwal",
+		"automaticDesc": "Ang feeder ang pumipili ng uri ng feed batay sa huling sample ng paglaki ng hito.",
+		"manualDesc": "Ikaw ang pumipili ng uri ng feed; magagamit ang iyong pagpili hanggang baguhin mo ito.",
+		"selectLabel": "Uri ng feed na ipapakawala",
+		"selectPrompt": "Pumili ng uri ng feed",
+		"noProfiles": "Gumawa muna ng feed profile.",
+		"saving": "Sinasave…",
+		"error": "Hindi na-update ang pagpili ng feed.",
+		"activeFeedType": "Aktibong uri ng feed: {name}",
+		"quickAdd": "Magdagdag ng pamantayang uri ng feed",
+		"dispenseAll": {
+			"label": "Dispense All",
+			"submitting": "Inihahanda…",
+			"statePending": "Nasa pila…",
+			"stateDispatching": "Nagpapakawala…",
+			"completed": "Naipakawala na",
+			"stopped": "Kanselado",
+			"retry": "Dispense All — subukan muli",
+			"dispatchingHint": "Nilalabasan ng feeder ang hopper nito ngayon.",
+			"pendingHint": "Naghihintay na sunduin ng feeder ang kahilingan.",
+			"stop": "Itigil",
+			"completedHint": "Tapos ang Dispense All.",
+			"stoppedHint": "Kanselado ang Dispense All bago nag-umpisa ang feeder.",
+			"refused": "Tinanggihan ng feeder ang pagpapakawalang ito.",
+			"error": "Hindi naipakawala ang lahat ng feed.",
+			"emptyHint": "Walang laman ang hopper — punan upang maipakawala ang lahat.",
+			"activeFeed": "Uri ng feed: {name}",
+			"confirmTitle": "Ipakawala ang lahat ng feed?",
+			"confirmDesc": "Lalabasin ng feeder ang hopper nito sa pond, hanggang sa natitira ng pang-araw-araw na allowance.",
+			"previewGrams": "Hanggang {grams} g ang ipapakawala.",
+			"previewUnknown": "Sasabihin ng server ang tamang dami batay sa laman ng hopper at sa allowance ngayon.",
+			"cancel": "Kanselahin",
+			"confirm": "Ipakawala ang lahat",
+			"queued": "Nakapila ang Dispense All ({grams} g)",
+			"alreadyQueued": "May nakapending na feed — binabantayan ang estado nito."
 		}
 	}
 }

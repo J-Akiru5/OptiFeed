@@ -22,6 +22,7 @@ export const DEFAULT_DEVICE_SETTINGS_TAB: DeviceSettingsTab = "overview";
 export const DEVICE_SETTINGS_ANCHOR_TABS: Readonly<Record<string, DeviceSettingsTab>> = {
 	"device-status": "overview",
 	"daily-ceiling": "feeding",
+	"dispensing-limits": "feeding",
 	"hopper-calibration": "calibration",
 	"hopper-filter": "calibration",
 	calibration: "calibration",

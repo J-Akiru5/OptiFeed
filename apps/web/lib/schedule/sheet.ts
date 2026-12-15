@@ -38,7 +38,7 @@ export interface ScheduleCapCheck {
 	feedsPerDay: number;
 	/** What the feeder would dispense in a day: meals times the current dose. */
 	dailyG: number;
-	/** The pond's daily feed ceiling, the only gram cap. */
+	/** The pond's daily feed ceiling; 0 = unlimited (no daily limit). */
 	capG: number;
 	overCap: boolean;
 }
@@ -64,5 +64,6 @@ export async function checkScheduleAgainstCap(
 		dailyCapFactor: limits.dailyCapFactor,
 	});
 	const dailyG = feedsPerDay * device.gramsPerFeeding;
-	return { feedsPerDay, dailyG, capG, overCap: dailyG > capG };
+	// capG 0 is the unlimited sentinel, not a zero-gram allowance.
+	return { feedsPerDay, dailyG, capG, overCap: capG > 0 && dailyG > capG };
 }

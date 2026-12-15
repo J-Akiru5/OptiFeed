@@ -12,11 +12,12 @@ import {
 	fishSampleRowSchema,
 	fishSamplesSchema,
 	formatZodError,
-	resolveDailyCapG,
 } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { maxDosePerMealG } from "@/lib/settings/pond-conflicts";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
 import { Prisma } from "@prisma/client";
@@ -92,6 +93,10 @@ interface DoseDevice {
 	gramsPerSecond: number;
 	dailyCapG: number | null;
 	hopperCapacityG: number | null;
+	maxDispensesPerHour?: number | null;
+	minDispenseGapS?: number | null;
+	maxDispenseMs?: number | null;
+	motorMinPulseMs?: number | null;
 }
 
 interface DoseDeviceRow extends DoseDevice {
@@ -116,6 +121,10 @@ const DEVICE_DOSE_SELECT = {
 	gramsPerSecond: true,
 	dailyCapG: true,
 	hopperCapacityG: true,
+	maxDispensesPerHour: true,
+	minDispenseGapS: true,
+	maxDispenseMs: true,
+	motorMinPulseMs: true,
 	lastSeenAt: true,
 } as const;
 
@@ -204,17 +213,20 @@ async function decideDoseFromValidatedSample(params: {
 		};
 	}
 
-	// The daily ceiling is the only gram cap. feedGramsSchema is just the
-	// 5,000 g sanity bound, so a within-schema dose still has to fit the
-	// pond's daily allowance before it may move the device.
-	const feedingLimits = await getFeedingLimits();
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor: feedingLimits.dailyCapFactor,
+	// #1049: resolve the per-device limits (platform caps + gate defaults +
+	// device overrides). dailyCapG 0 means unlimited/no daily limit.
+	const [feedingLimits, firmwareGates] = await Promise.all([
+		getFeedingLimits(),
+		getFirmwareGates(),
+	]);
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: feedingLimits,
+		gates: firmwareGates,
 	});
+	const dailyCapG = resolved.dailyCapG;
 	const scheduledDailyG = newGrams * pond.feedsPerDay;
-	if (scheduledDailyG > dailyCapG + 0.05) {
+	if (dailyCapG > 0 && scheduledDailyG > dailyCapG + 0.05) {
 		return {
 			status: "rejected_out_of_range",
 			calculatedGrams: newGrams,
@@ -232,10 +244,11 @@ async function decideDoseFromValidatedSample(params: {
 
 	// The relay-time window (#430): a meal the feeder cannot finish is
 	// refused here too, so the auto-adjust can never push a dose the
-	// hardware cannot run in one relay window.
+	// hardware cannot run in one relay window. Uses the resolved per-device
+	// maxDispenseMs, not the old global platform default.
 	const maxDoseG = maxDosePerMealG({
 		gramsPerSecond: device.gramsPerSecond,
-		maxDispenseMs: feedingLimits.maxDispenseMs,
+		maxDispenseMs: resolved.maxDispenseMs,
 	});
 	if (maxDoseG !== null && newGrams > maxDoseG + 0.05) {
 		return {

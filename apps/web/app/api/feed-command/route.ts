@@ -14,12 +14,12 @@ import {
 	TEMP_OFFSET_C_MAX,
 	TEMP_OFFSET_C_MIN,
 	clamp,
-	resolveDailyCapG,
 } from "@/lib/limits";
 import { reportError } from "@/lib/observability";
 import prisma from "@/lib/prisma";
 import { checkDeviceRateLimit } from "@/lib/rate-limit";
 import { getDeviceStatusSetting } from "@/lib/settings/device-status";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { getOrgHopperLowPctForDevice } from "@/lib/settings/org-hopper";
@@ -42,6 +42,11 @@ type DeviceConfig = {
 	hopperExpected: boolean;
 	hopperCapacityG: number | null;
 	dailyCapG: number | null;
+	// #1049: optional per-device dispensing limits; null keeps the default.
+	maxDispensesPerHour: number | null;
+	minDispenseGapS: number | null;
+	maxDispenseMs: number | null;
+	motorMinPulseMs: number | null;
 	// #659: per-device hopper filter tuning; null keeps the firmware default.
 	hopperRefillMarginPct: number | null;
 	hopperRejectBelowCm: number | null;
@@ -83,10 +88,10 @@ async function firmwareConfigFor(device: DeviceConfig) {
 		getOrgHopperLowPctForDevice(device),
 	]);
 
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor: feedingLimits.dailyCapFactor,
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: feedingLimits,
+		gates,
 	});
 
 	return buildFirmwareConfig({
@@ -101,8 +106,13 @@ async function firmwareConfigFor(device: DeviceConfig) {
 			hopperExpected: device.hopperExpected,
 			hopperFullCm: device.hopperFullCm,
 			hopperEmptyCm: device.hopperEmptyCm,
-			dailyCapG,
-			maxDispenseMs: feedingLimits.maxDispenseMs,
+			// #1049: resolved per-device limits; 0 for daily grams or hourly
+			// dispenses means unlimited and must pass through to the firmware.
+			dailyCapG: resolved.dailyCapG,
+			maxDispenseMs: resolved.maxDispenseMs,
+			maxDispensesPerHour: resolved.maxDispensesPerHour,
+			minDispenseGapS: resolved.minDispenseGapS,
+			motorMinPulseMs: resolved.motorMinPulseMs,
 			// #659: only the keys this device has a value for are sent; the rest
 			// keep the firmware's compile-time default.
 			hopperFilter: hopperFilterOverrides({

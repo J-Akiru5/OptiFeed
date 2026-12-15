@@ -88,6 +88,7 @@ vi.mock("@/lib/actions/growth-target", () => ({ clearGrowthTarget: vi.fn() }));
 vi.mock("@/lib/actions/settings", () => ({
 	updatePondSettings: vi.fn(),
 	updateDeviceDailyCap: vi.fn(),
+	updateDeviceDispensingLimits: vi.fn(),
 	updateDeviceButtonFeed: vi.fn(),
 	updateDeviceSensorPolicy: vi.fn(),
 }));
@@ -97,6 +98,14 @@ vi.mock("@/lib/actions/energy", () => ({
 	saveHopperFilterSettings: vi.fn(),
 	saveTemperatureCalibration: vi.fn(),
 	saveDurationCalibration: vi.fn(),
+}));
+vi.mock("@/lib/actions/feed-selection", () => ({
+	dispenseAllFeed: vi.fn(),
+	getDispenseAllPreview: vi.fn(),
+	getFeedRequestState: vi.fn(),
+	cancelPendingFeedRequest: vi.fn(),
+	setFeedSelectionMode: vi.fn(),
+	setManualFeedProfile: vi.fn(),
 }));
 vi.mock("@/lib/actions/calibration", () => ({
 	getCalibrationTestStatus: vi.fn(),
@@ -275,6 +284,11 @@ vi.mock("@/lib/prisma", () => ({
 			aggregate: vi.fn(async () => ({ _sum: { grams: 0 } })),
 		},
 		deviceStateEvent: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+		feedProfile: { findMany: vi.fn(async () => []) },
+		feedingSchedule: {
+			findMany: vi.fn(async () => []),
+			findFirst: vi.fn(async () => null),
+		},
 		biomassLog: {
 			findFirst: vi.fn(async () => null),
 			findMany: vi.fn(async () => []),

@@ -13,6 +13,7 @@ const { db, mocks } = vi.hoisted(() => ({
 		getCurrentPondOwnerId: vi.fn(),
 		getFeedNowLimitForDevice: vi.fn(),
 		getFeedingLimits: vi.fn(),
+		getFirmwareGates: vi.fn(),
 		createManualFeedRequest: vi.fn(),
 		revalidatePath: vi.fn(),
 	},
@@ -29,6 +30,9 @@ vi.mock("@/lib/feed/feed-now-limit", () => ({
 }));
 vi.mock("@/lib/settings/feeding-caps", () => ({
 	getFeedingLimits: mocks.getFeedingLimits,
+}));
+vi.mock("@/lib/settings/firmware-gates", () => ({
+	getFirmwareGates: mocks.getFirmwareGates,
 }));
 vi.mock("@/lib/feed/commands", () => ({
 	createManualFeedRequest: mocks.createManualFeedRequest,
@@ -58,12 +62,14 @@ beforeEach(() => {
 	mocks.requirePermission.mockResolvedValue(undefined);
 	mocks.getCurrentPondOwnerId.mockResolvedValue("farm-1");
 	mocks.getFeedNowLimitForDevice.mockResolvedValue({
+		unlimited: false,
 		effectiveG: 2_000,
 		dailyCapG: 2_000,
 		usedTodayG: 0,
 		remainingDailyG: 2_000,
 	});
 	mocks.getFeedingLimits.mockResolvedValue({ maxDispenseMs: 300_000, dailyCapFactor: 1 });
+	mocks.getFirmwareGates.mockResolvedValue({});
 	db.energyDevice.findFirst.mockResolvedValue(DEVICE);
 	db.deviceStateEvent.findFirst.mockResolvedValue(null);
 	db.deviceStateEvent.create.mockResolvedValue({});
@@ -111,6 +117,35 @@ describe("dispenseAllFeed", () => {
 		const result = await dispenseAllFeed("other-device");
 		expect(result.success).toBe(false);
 		expect(mocks.createManualFeedRequest).not.toHaveBeenCalled();
+	});
+
+	it("honours a per-device relay override instead of the platform ceiling", async () => {
+		db.energyDevice.findFirst.mockResolvedValueOnce({
+			...DEVICE,
+			hopperCapacityG: 20_000,
+			maxDispenseMs: 600_000,
+		});
+		mocks.getFeedNowLimitForDevice.mockResolvedValueOnce({
+			unlimited: true,
+			effectiveG: 50_000,
+			dailyCapG: 0,
+			usedTodayG: 0,
+			remainingDailyG: 50_000,
+		});
+		mocks.getFeedingLimits.mockResolvedValueOnce({
+			maxDispenseMs: 3_600_000,
+			dailyCapFactor: 1,
+		});
+
+		const result = await dispenseAllFeed("dev-1");
+
+		// 10 g/s x 600 s = 6,000 g, above the 300,000 ms default but inside
+		// the device override. The platform ceiling itself is 1 hour here.
+		expect(result).toMatchObject({ success: true, grams: 6_000 });
+		expect(mocks.createManualFeedRequest).toHaveBeenCalledWith(
+			db,
+			expect.objectContaining({ grams: 6_000 }),
+		);
 	});
 
 	it("surfaces the command path's refusal (offline, safe mode, daily cap)", async () => {

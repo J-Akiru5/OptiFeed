@@ -283,7 +283,6 @@ export const feedTypeCalibrationSeriesInputSchema = z.object({
 });
 
 export type FeedTypeCalibrationSeriesInput = z.input<typeof feedTypeCalibrationSeriesInputSchema>;
-export type FeedTypeCalibrationSeriesValues = z.output<typeof feedTypeCalibrationSeriesInputSchema>;
 
 export type FeedProfileInput = z.input<typeof feedProfileInputSchema>;
 export type CalibrationRunInput = z.input<typeof calibrationRunInputSchema>;

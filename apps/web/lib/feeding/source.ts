@@ -1,6 +1,6 @@
-import { resolveDailyCapG } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { resolveCurrentSchedule } from "@/lib/schedule/resolve-current";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 
 /**
@@ -82,11 +82,13 @@ export async function resolvePondFeeding(pondId: string): Promise<PondFeedingSou
 		feedsPerDay: effective.feedsPerDay,
 		scheduleStart: effective.scheduleStart,
 		scheduleEnd: effective.scheduleEnd,
-		dailyCapG: resolveDailyCapG({
-			configuredCapG: device?.dailyCapG,
-			hopperCapacityG: device?.hopperCapacityG,
-			dailyCapFactor: limits.dailyCapFactor,
-		}),
+		dailyCapG: resolveDispensingLimits({
+			device: {
+				dailyCapG: device?.dailyCapG,
+				hopperCapacityG: device?.hopperCapacityG,
+			},
+			feedingCaps: limits,
+		}).dailyCapG,
 		hopperCapacityG: device?.hopperCapacityG ?? null,
 		gramsPerFeeding: device?.gramsPerFeeding ?? null,
 	};

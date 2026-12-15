@@ -4,60 +4,23 @@ import { z } from "zod";
 
 const MAX_DATABASE_INT = 2_147_483_647;
 
-// ─── Feed-type catalog (issue #1047) ─────────────────────────────────────────
+// ─── Feed types (issue #1055) ────────────────────────────────────────────────
 //
-// The four feed types the admin calibration view manages. They are catalogue
-// values, not schema values: a feed type maps to a `FeedProfile` row on the
-// farm (matched by name, then classification, case-insensitively), so the
-// four types are ordinary data rows and calibrating one can never rewrite
-// another — each save only appends a `CalibrationRun` for the matched profile.
+// Feed types are `FeedProfile` rows. The four historical names are only seed
+// defaults in `lib/feeding/feed-types.ts`; the database is the source of truth
+// and every name, classification and growth band is editable. Calibration is
+// always keyed by the profile id, never by a fixed type name.
 
-export const FEED_TYPES = ["SMASS", "Starter", "Finisher", "Grower"] as const;
-
-export type FeedType = (typeof FEED_TYPES)[number];
-
-export const feedTypeSchema = z.enum(FEED_TYPES);
-
-export function isFeedType(value: unknown): value is FeedType {
-	return typeof value === "string" && (FEED_TYPES as readonly string[]).includes(value);
-}
-
-/** `" grower "` → `"Grower"`; anything that is not a catalogue name → `null`. */
-export function matchFeedType(name: string): FeedType | null {
-	const normalized = name.trim().toLowerCase();
-	for (const feedType of FEED_TYPES) {
-		if (feedType.toLowerCase() === normalized) return feedType;
-	}
-	return null;
-}
-
-/**
- * Pick the farm profile a feed type calibrates. An exact (case-insensitive)
- * name match wins so a profile literally named `Grower` is never shadowed by a
- * classification-only match; otherwise a matching `classification` counts.
- * Callers pass active profiles only — an archived profile is not a target.
- */
-export function selectProfileForFeedType(
-	profiles: readonly FeedProfileDto[],
-	feedType: FeedType,
-): FeedProfileDto | null {
-	const wanted = feedType.toLowerCase();
-	const byName = profiles
-		.filter((profile) => profile.name.trim().toLowerCase() === wanted)
-		.sort((a, b) => a.id.localeCompare(b.id));
-	if (byName.length > 0) return byName[0];
-	const byClassification = profiles
-		.filter((profile) => profile.classification.trim().toLowerCase() === wanted)
-		.sort((a, b) => a.id.localeCompare(b.id));
-	return byClassification[0] ?? null;
-}
+/** Display label for a feed type. The profile id is the stable identity. */
+export type FeedType = string;
 
 /** One feed type's calibration state as the admin view renders it. */
 export type FeedTypeCalibrationStatus = "calibrated" | "uncalibrated" | "missing_profile";
 
 export interface FeedTypeCalibrationDto {
+	feedProfileId: string;
 	feedType: FeedType;
-	/** `null` when the farm has no active profile for this feed type. */
+	/** `null` only for a legacy/missing row; normal rows always have a profile. */
 	profile: FeedProfileDto | null;
 	status: FeedTypeCalibrationStatus;
 	/** Rate of the newest accepted run, or `null` when uncalibrated/invalid. */
@@ -76,6 +39,7 @@ export interface FeedTypeCalibrationDto {
 }
 
 export interface FeedTypeCalibrationSummaryInput {
+	feedProfileId: string;
 	feedType: FeedType;
 	profile: FeedProfileDto | null;
 	/** Accepted runs for the profile, newest first (as `loadCalibrationRuns` orders). */
@@ -95,6 +59,7 @@ export function summarizeFeedTypeCalibration(
 	input: FeedTypeCalibrationSummaryInput,
 ): FeedTypeCalibrationDto {
 	const base = {
+		feedProfileId: input.feedProfileId,
 		feedType: input.feedType,
 		profile: input.profile,
 		calibratedDeviceCount: 0,
@@ -179,9 +144,41 @@ export const feedProfileInputSchema = z.object({
 		.trim()
 		.min(1, "Feed classification is required.")
 		.max(80, "Feed classification must be 80 characters or fewer."),
+	minAvgWeightG: z
+		.number("Minimum average weight must be a number.")
+		.finite("Minimum average weight must be finite.")
+		.min(0, "Minimum average weight cannot be negative.")
+		.max(100_000, "Minimum average weight is too large.")
+		.nullish()
+		.transform((value) => value ?? null),
+	maxAvgWeightG: z
+		.number("Maximum average weight must be a number.")
+		.finite("Maximum average weight must be finite.")
+		.min(0, "Maximum average weight cannot be negative.")
+		.max(100_000, "Maximum average weight is too large.")
+		.nullish()
+		.transform((value) => value ?? null),
 	pelletSizeMm: optionalPelletSizeSchema,
 	description: optionalDescriptionSchema,
 });
+
+/**
+ * A growth band is optional, but if one edge is supplied both must be, and the
+ * maximum must be strictly greater than the minimum. Null/null means the type
+ * is only used manually or by a schedule.
+ */
+export function validateGrowthBand(
+	minAvgWeightG: number | null,
+	maxAvgWeightG: number | null,
+): string | null {
+	if (minAvgWeightG === null && maxAvgWeightG !== null) {
+		return "Set both growth-band values or leave both blank.";
+	}
+	if (minAvgWeightG !== null && maxAvgWeightG !== null && maxAvgWeightG <= minAvgWeightG) {
+		return "Maximum average weight must be greater than the minimum.";
+	}
+	return null;
+}
 
 export const calibrationRunInputSchema = z.object({
 	deviceId: z.string("Feeder is required.").trim().min(1, "Feeder is required."),
@@ -209,7 +206,7 @@ export const calibrationHistoryFilterSchema = z.object({
  * rejection message can name the measured rate.
  */
 export const feedTypeCalibrationInputSchema = z.object({
-	feedType: feedTypeSchema,
+	feedProfileId: z.string("Feed type is required.").trim().min(1, "Feed type is required."),
 	durationMs: z
 		.number("Calibration duration must be a number.")
 		.int("Calibration duration must be a whole number of milliseconds.")
@@ -237,6 +234,8 @@ export interface FeedProfileRecord {
 	farmId: string;
 	name: string;
 	classification: string;
+	minAvgWeightG: number | null;
+	maxAvgWeightG: number | null;
 	pelletSizeMm: number | null;
 	description: string | null;
 	archivedAt: Date | null;
@@ -249,6 +248,8 @@ export interface FeedProfileDto {
 	farmId: string;
 	name: string;
 	classification: string;
+	minAvgWeightG: number | null;
+	maxAvgWeightG: number | null;
 	pelletSizeMm: number | null;
 	description: string | null;
 	archivedAt: string | null;
@@ -285,6 +286,8 @@ export const feedProfileSelect = {
 	farmId: true,
 	name: true,
 	classification: true,
+	minAvgWeightG: true,
+	maxAvgWeightG: true,
 	pelletSizeMm: true,
 	description: true,
 	archivedAt: true,

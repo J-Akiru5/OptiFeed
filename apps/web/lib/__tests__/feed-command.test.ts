@@ -247,6 +247,42 @@ describe("GET /api/feed-command", () => {
 		expect(body.config.max_dispenses_per_hour).toBe(3);
 	});
 
+	it("sends per-device #1049 overrides and passes 0 unlimited through", async () => {
+		mockEnergyDevice.findUnique.mockResolvedValue({
+			...DEVICE,
+			dailyCapG: 0,
+			maxDispensesPerHour: 0,
+			minDispenseGapS: 1,
+			maxDispenseMs: 1_800_000,
+			motorMinPulseMs: 50,
+		} as never);
+
+		const body = await (await GET(pollRequest("test-token"))).json();
+		expect(body.config).toMatchObject({
+			max_grams_per_day: 0,
+			max_dispenses_per_hour: 0,
+			min_dispense_gap_s: 1,
+			max_dispense_ms: 1_800_000,
+			motor_min_pulse_ms: 50,
+		});
+	});
+
+	it("clamps a per-device relay override to the platform feeding ceiling", async () => {
+		mockEnergyDevice.findUnique.mockResolvedValue({
+			...DEVICE,
+			maxDispenseMs: 1_800_000,
+		} as never);
+		mockPlatformSetting.findUnique.mockImplementation((async (args: { where: { key: string } }) => {
+			if (args.where.key === "feeding.limits") {
+				return { value: { maxDispenseMs: 600_000, dailyCapFactor: 1 } };
+			}
+			return null;
+		}) as never);
+
+		const body = await (await GET(pollRequest("test-token"))).json();
+		expect(body.config.max_dispense_ms).toBe(600_000);
+	});
+
 	it("#456: sends the organization hopper threshold in the idle poll", async () => {
 		mockOrgSetting.findMany.mockResolvedValue([{ orgId: "org-1", hopperLowPct: 30 }] as never);
 
@@ -357,8 +393,8 @@ describe("GET /api/feed-command", () => {
 		const body = await res.json();
 		expect(body.feed_requested).toBe(true);
 		expect(body.feed_request_id).toBe("req-1");
-		// Clamped to the 5,000 g payload sanity bound, not a feed cap.
-		expect(body.grams).toBe(5000);
+		// Clamped to the 50,000 g payload sanity bound, not a feed cap (#1049).
+		expect(body.grams).toBe(50000);
 		// #670: the claim is a status-guarded update, not an update by id alone.
 		expect(mockFeedRequest.updateMany).toHaveBeenCalledWith({
 			where: { id: "req-1", status: "pending" },

@@ -126,11 +126,11 @@ describe("schema range", () => {
 		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 
-	it("rejects absurd input above the 5,000 g sanity bound", async () => {
-		const result = await applyPredictedGrams("dev-1", 5001);
+	it("rejects absurd input above the 50,000 g sanity bound (#1049)", async () => {
+		const result = await applyPredictedGrams("dev-1", 50001);
 
 		expect(result.success).toBe(false);
-		expect(result.error).toContain("5000 g");
+		expect(result.error).toContain("50000 g");
 		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 
@@ -301,15 +301,15 @@ describe("successful apply", () => {
 		await applyPredictedGrams("dev-1", 150, {
 			source: "human" as never,
 			confidence: "certain" as never,
-			// Above the 5,000 g sanity bound the client must not be trusted.
-			baselineGrams: 9_000,
+			// Above the 50,000 g sanity bound (#1049) the client must not be trusted.
+			baselineGrams: 60_000,
 		});
 
 		const metadata = tx.deviceStateEvent.create.mock.calls[0][0].data.metadata;
 		expect(metadata).toMatchObject({
 			predictionSource: null,
 			predictionConfidence: null,
-			predictionBaselineGrams: 5000,
+			predictionBaselineGrams: 50_000,
 		});
 	});
 

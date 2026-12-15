@@ -17,10 +17,11 @@ import {
 	feedsPerDaySchema,
 	formatZodError,
 	populationSchema,
-	resolveDailyCapG,
 } from "@/lib/limits";
 import prisma from "@/lib/prisma";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { ORG_SETTINGS_DEFAULTS, getOrgSettings } from "@/lib/settings/org";
 import { detectDoseViolation } from "@/lib/settings/pond-conflicts";
 import type { PondStatus, Prisma } from "@prisma/client";
@@ -447,9 +448,16 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 			gramsPerSecond: true,
 			hopperCapacityG: true,
 			dailyCapG: true,
+			maxDispensesPerHour: true,
+			minDispenseGapS: true,
+			maxDispenseMs: true,
+			motorMinPulseMs: true,
 		},
 	});
-	const feedingLimits = await getFeedingLimits();
+	const [feedingLimits, firmwareGates] = await Promise.all([
+		getFeedingLimits(),
+		getFirmwareGates(),
+	]);
 	// The dose the feeders will run after this edit (#430): the derived one when
 	// the pond has a sample, otherwise the dose they run today. Checking the
 	// stored dose alone let this path write a dose the feeder cannot run.
@@ -459,18 +467,20 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 		population: data.population ?? null,
 	});
 	for (const device of devices) {
-		const dailyCapG = resolveDailyCapG({
-			configuredCapG: device.dailyCapG,
-			hopperCapacityG: device.hopperCapacityG,
-			dailyCapFactor: feedingLimits.dailyCapFactor,
+		const resolved = resolveDispensingLimits({
+			device,
+			feedingCaps: feedingLimits,
+			gates: firmwareGates,
 		});
+		const dailyCapG = resolved.dailyCapG;
+		const maxDispenseMs = resolved.maxDispenseMs;
 		const effectiveGrams = derived.grams ?? device.gramsPerFeeding;
 		const violation = detectDoseViolation({
 			grams: effectiveGrams,
 			feedsPerDay: data.feedsPerDay,
 			constraints: {
 				gramsPerSecond: device.gramsPerSecond,
-				maxDispenseMs: feedingLimits.maxDispenseMs,
+				maxDispenseMs,
 				effectiveDailyCapG: dailyCapG,
 			},
 		});
@@ -482,7 +492,7 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 		}
 		if (violation === "relay-time") {
 			return {
-				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${feedingLimits.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
+				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
 			};
 		}
 	}

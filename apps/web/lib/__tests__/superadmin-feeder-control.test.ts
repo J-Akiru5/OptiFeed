@@ -135,13 +135,13 @@ describe("remoteFeedDevice", () => {
 		expect(tx.platformAuditLog.create).not.toHaveBeenCalled();
 	});
 
-	it("refuses absurd input above the 5,000 g sanity bound, never a queued feed", async () => {
+	it("refuses absurd input above the 50,000 g sanity bound, never a queued feed", async () => {
 		allowDevice();
 
-		const result = await remoteFeedDevice({ deviceId: DEVICE_ID, grams: 5001, reason: REASON });
+		const result = await remoteFeedDevice({ deviceId: DEVICE_ID, grams: 50001, reason: REASON });
 
 		expect(result).toMatchObject({ success: false, code: "feed_refused" });
-		expect(result).toHaveProperty("error", expect.stringContaining("5000"));
+		expect(result).toHaveProperty("error", expect.stringContaining("50000"));
 		expect(tx.feedRequest.create).not.toHaveBeenCalled();
 
 		const row = auditRows()[0];
@@ -153,7 +153,7 @@ describe("remoteFeedDevice", () => {
 			reason: REASON,
 			stepUpAt: STEP_UP_AT,
 		});
-		expect(row.after).toMatchObject({ grams: 5001, code: "invalid_grams" });
+		expect(row.after).toMatchObject({ grams: 50001, code: "invalid_grams" });
 	});
 
 	it("enforces the daily cap through the shared tenant command path", async () => {

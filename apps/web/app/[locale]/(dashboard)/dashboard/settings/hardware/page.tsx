@@ -27,10 +27,12 @@ import {
 	DeviceSettingsTabs,
 	type DeviceSwitcherOption,
 } from "@/components/settings/device-settings-tabs";
+import { DispensingLimitsForm } from "@/components/settings/DispensingLimitsForm";
 import { saveHopperFilterSettings } from "@/lib/actions/energy";
 import {
 	updateDeviceButtonFeed,
 	updateDeviceDailyCap,
+	updateDeviceDispensingLimits,
 	updateDeviceSensorPolicy,
 } from "@/lib/actions/settings";
 import { getCurrentPermissions, writeCapabilities } from "@/lib/auth/permissions";
@@ -277,6 +279,10 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					gramsPerFeeding: true,
 					buttonFeedGrams: true,
 					dailyCapG: true,
+					maxDispensesPerHour: true,
+					minDispenseGapS: true,
+					maxDispenseMs: true,
+					motorMinPulseMs: true,
 					lastCalibratedAt: true,
 					recalibrationIntervalDays: true,
 					tempOffsetC: true,
@@ -771,6 +777,28 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 										deviceId={energyDevice.id}
 										currentCapG={energyDevice.dailyCapG}
 										saveAction={updateDeviceDailyCap}
+										canWrite={can.canControlFeeder}
+									/>
+								</DashboardSection>
+							)}
+
+							{/* Per-device dispensing limits (#1049) */}
+							{energyDevice && (
+								<DashboardSection
+									id="dispensing-limits"
+									title={t("dispensingLimits")}
+									description={t("dispensingLimitsDesc")}
+									icon={Timer}
+								>
+									<DispensingLimitsForm
+										deviceId={energyDevice.id}
+										initial={{
+											maxDispensesPerHour: energyDevice.maxDispensesPerHour,
+											minDispenseGapS: energyDevice.minDispenseGapS,
+											maxDispenseMs: energyDevice.maxDispenseMs,
+											motorMinPulseMs: energyDevice.motorMinPulseMs,
+										}}
+										saveAction={updateDeviceDispensingLimits}
 										canWrite={can.canControlFeeder}
 									/>
 								</DashboardSection>

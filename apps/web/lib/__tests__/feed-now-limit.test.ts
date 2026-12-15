@@ -11,6 +11,7 @@ describe("resolveFeedNowLimitG", () => {
 		const limit = resolveFeedNowLimitG({ dailyCapG: 2000, usedTodayG: 0 });
 
 		expect(limit).toEqual({
+			unlimited: false,
 			effectiveG: 2000,
 			dailyCapG: 2000,
 			usedTodayG: 0,
@@ -21,8 +22,23 @@ describe("resolveFeedNowLimitG", () => {
 	it("does not cap a large configured daily ceiling at 1,000 g", () => {
 		const limit = resolveFeedNowLimitG({ dailyCapG: 5000, usedTodayG: 0 });
 
+		expect(limit.unlimited).toBe(false);
 		expect(limit.effectiveG).toBe(5000);
 		expect(limit.remainingDailyG).toBe(5000);
+	});
+
+	it("represents dailyCapG 0 as unlimited without NaN or Infinity", () => {
+		const limit = resolveFeedNowLimitG({ dailyCapG: 0, usedTodayG: 100 });
+
+		expect(limit).toEqual({
+			unlimited: true,
+			effectiveG: 50000,
+			dailyCapG: 0,
+			usedTodayG: 100,
+			remainingDailyG: 50000,
+		});
+		expect(Number.isFinite(limit.effectiveG)).toBe(true);
+		expect(Number.isFinite(limit.remainingDailyG)).toBe(true);
 	});
 
 	it("lowers the limit to what is left of the daily allowance", () => {
@@ -42,6 +58,7 @@ describe("resolveFeedNowLimitG", () => {
 	it("falls back to the standard daily cap for a malformed input", () => {
 		const limit = resolveFeedNowLimitG({ dailyCapG: Number.NaN });
 
+		expect(limit.unlimited).toBe(false);
 		expect(limit.dailyCapG).toBe(2000);
 		expect(limit.remainingDailyG).toBe(2000);
 	});
@@ -71,6 +88,12 @@ describe("feedNowLimitMessage", () => {
 		);
 
 		expect(message).toContain("0 g left of 2000 g");
+	});
+
+	it("does not quote a 0 g ceiling when the device is unlimited", () => {
+		const message = feedNowLimitMessage(resolveFeedNowLimitG({ dailyCapG: 0, usedTodayG: 50 }));
+
+		expect(message).toContain("no daily feed ceiling");
 	});
 });
 

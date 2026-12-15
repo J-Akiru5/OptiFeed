@@ -10,7 +10,6 @@ import {
 	type CalibrationRunInput,
 	type FeedProfileDto,
 	type FeedProfileInput,
-	type FeedType,
 	type FeedTypeCalibrationDto,
 	type FeedTypeCalibrationInput,
 	calculateGramsPerSecond,
@@ -24,11 +23,10 @@ import {
 	loadCalibrationRuns,
 	loadFeedProfiles,
 	loadLatestAcceptedCalibration,
-	selectProfileForFeedType,
 	summarizeFeedTypeCalibration,
 	toCalibrationRunDto,
 	toFeedProfileDto,
-	FEED_TYPES,
+	validateGrowthBand,
 } from "@/lib/feeding/profiles";
 import { formatZodError, GRAMS_PER_SECOND_MAX, GRAMS_PER_SECOND_MIN } from "@/lib/limits";
 import prisma from "@/lib/prisma";
@@ -67,7 +65,18 @@ export type FeedTypeCalibrationListResult =
 	  }
 	| ActionFailure;
 export type FeedTypeCalibrationSaveResult =
-	| { success: true; calibration: CalibrationRunDto; feedType: FeedType; rateGPerSecond: number }
+	| { success: true; calibration: CalibrationRunDto; feedType: string; rateGPerSecond: number }
+	| ActionFailure;
+
+export type FeedProfileDeleteResult =
+	| {
+			success: true;
+			/** True when the row was physically deleted; false when archived instead. */
+			deleted: boolean;
+			/** True when the row still exists with archivedAt set. */
+			archived: boolean;
+			profile: FeedProfileDto | null;
+	  }
 	| ActionFailure;
 
 async function resolveFarmId(ownerId: string): Promise<string | null> {
@@ -132,6 +141,8 @@ function auditProfile(profile: FeedProfileDto) {
 		feedProfileId: profile.id,
 		name: profile.name,
 		classification: profile.classification,
+		minAvgWeightG: profile.minAvgWeightG,
+		maxAvgWeightG: profile.maxAvgWeightG,
 		pelletSizeMm: profile.pelletSizeMm,
 		description: profile.description,
 		archivedAt: profile.archivedAt,
@@ -162,6 +173,8 @@ export async function createFeedProfile(
 	const parsed = feedProfileMutationSchema.safeParse(input);
 	if (!parsed.success) return { success: false, error: formatZodError(parsed.error) };
 	const { deviceId, ...values } = parsed.data;
+	const bandError = validateGrowthBand(values.minAvgWeightG, values.maxAvgWeightG);
+	if (bandError) return { success: false, error: bandError };
 
 	try {
 		const [device, duplicate] = await Promise.all([
@@ -217,6 +230,8 @@ export async function updateFeedProfile(
 	const parsed = feedProfileMutationSchema.safeParse(input);
 	if (!parsed.success) return { success: false, error: formatZodError(parsed.error) };
 	const { deviceId, ...values } = parsed.data;
+	const bandError = validateGrowthBand(values.minAvgWeightG, values.maxAvgWeightG);
+	if (bandError) return { success: false, error: bandError };
 	if (!feedProfileId.trim()) return { success: false, error: "Feed profile not found." };
 
 	try {
@@ -321,6 +336,143 @@ export async function archiveFeedProfile(
 	} catch (error) {
 		console.error("Failed to archive feed profile:", error);
 		return { success: false, error: "Could not archive feed profile." };
+	}
+}
+
+export async function restoreFeedProfile(
+	feedProfileId: string,
+	deviceId?: string,
+): Promise<FeedProfileActionResult> {
+	await requireWriteAccess();
+	await requirePermission("manage_schedule");
+	const { ownerId, farmId, actorId } = await writeContext();
+	if (!farmId) return { success: false, error: "Farm not found." };
+	if (!feedProfileId.trim()) return { success: false, error: "Feed profile not found." };
+
+	try {
+		const [device, existing] = await Promise.all([
+			findAuditDevice(prisma, ownerId, deviceId?.trim()),
+			findOwnedProfile(prisma, farmId, feedProfileId),
+		]);
+		if (!device) return { success: false, error: "Feeder not found for this farm." };
+		if (!existing) return { success: false, error: "Feed profile not found." };
+		if (!existing.archivedAt) return { success: true, profile: toFeedProfileDto(existing) };
+
+		const profile = await prisma.$transaction(async (tx) => {
+			const restored = await tx.feedProfile.update({
+				where: { id: existing.id },
+				data: { archivedAt: null },
+				select: feedProfileSelect,
+			});
+			const dto = toFeedProfileDto(restored);
+			await tx.deviceStateEvent.create({
+				data: {
+					deviceId: device.id,
+					eventType: "feed_profile_restored",
+					source: "user",
+					actorId,
+					farmId,
+					metadata: auditProfile(dto),
+				},
+			});
+			return dto;
+		});
+
+		revalidateFeedProfiles();
+		return { success: true, profile };
+	} catch (error) {
+		console.error("Failed to restore feed profile:", error);
+		return { success: false, error: "Could not restore feed profile." };
+	}
+}
+
+/**
+ * Delete a feed type. A type with calibration/schedule/feed history is archived
+ * instead of physically deleted so the historical rows keep their label; an
+ * unused type is removed permanently. The caller gets an explicit flag for
+ * which path happened, so the UI can explain it.
+ */
+export async function deleteFeedProfile(
+	feedProfileId: string,
+	deviceId?: string,
+): Promise<FeedProfileDeleteResult> {
+	await requireWriteAccess();
+	await requirePermission("manage_schedule");
+	const { ownerId, farmId, actorId } = await writeContext();
+	if (!farmId) return { success: false, error: "Farm not found." };
+	if (!feedProfileId.trim()) return { success: false, error: "Feed profile not found." };
+
+	try {
+		const [device, existing] = await Promise.all([
+			findAuditDevice(prisma, ownerId, deviceId?.trim()),
+			findOwnedProfile(prisma, farmId, feedProfileId),
+		]);
+		if (!device) return { success: false, error: "Feeder not found for this farm." };
+		if (!existing) return { success: false, error: "Feed profile not found." };
+
+		const [calibrations, schedules, feedEvents, feedRequests] = await Promise.all([
+			prisma.calibrationRun.count({ where: { feedProfileId: existing.id } }),
+			prisma.feedingSchedule.count({ where: { feedProfileId: existing.id } }),
+			prisma.feedEvent.count({ where: { feedProfileId: existing.id } }),
+			prisma.feedRequest.count({ where: { feedProfileId: existing.id } }),
+		]);
+		const hasHistory = calibrations + schedules + feedEvents + feedRequests > 0;
+
+		if (hasHistory) {
+			if (existing.archivedAt) {
+				return {
+					success: true,
+					deleted: false,
+					archived: true,
+					profile: toFeedProfileDto(existing),
+				};
+			}
+			const archived = await prisma.$transaction(async (tx) => {
+				const row = await tx.feedProfile.update({
+					where: { id: existing.id },
+					data: { archivedAt: new Date() },
+					select: feedProfileSelect,
+				});
+				const dto = toFeedProfileDto(row);
+				await tx.deviceStateEvent.create({
+					data: {
+						deviceId: device.id,
+						eventType: "feed_profile_archived",
+						source: "user",
+						actorId,
+						farmId,
+						metadata: {
+							...auditProfile(dto),
+							reason: "delete_requested_with_history",
+						},
+					},
+				});
+				return dto;
+			});
+			revalidateFeedProfiles();
+			return { success: true, deleted: false, archived: true, profile: archived };
+		}
+
+		await prisma.$transaction(async (tx) => {
+			await tx.feedProfile.delete({ where: { id: existing.id } });
+			await tx.deviceStateEvent.create({
+				data: {
+					deviceId: device.id,
+					eventType: "feed_profile_deleted",
+					source: "user",
+					actorId,
+					farmId,
+					metadata: auditProfile(toFeedProfileDto(existing)),
+				},
+			});
+		});
+
+		revalidateFeedProfiles();
+		revalidateFeedTypeCalibration();
+		return { success: true, deleted: true, archived: false, profile: null };
+	} catch (error) {
+		console.error("Failed to delete feed profile:", error);
+		return { success: false, error: "Could not delete feed profile." };
 	}
 }
 
@@ -560,11 +712,10 @@ function revalidateFeedTypeCalibration(): void {
 }
 
 /**
- * The four feed types with each one's current calibration parameters: the
- * matched profile (or a `missing_profile` flag), the accepted rate, the test
- * basis, the last-calibrated timestamp, feeder coverage and pending tests.
- * One farm-level row per catalogue entry, so the view can show uncalibrated
- * types before an operator dispenses with them.
+ * Every active feed type with its current calibration parameters: the accepted
+ * rate, the test basis, the last-calibrated timestamp, feeder coverage and
+ * pending tests. One row per editable profile, so custom types appear here
+ * without a code change.
  */
 export async function listFeedTypeCalibrations(): Promise<FeedTypeCalibrationListResult> {
 	try {
@@ -582,51 +733,38 @@ export async function listFeedTypeCalibrations(): Promise<FeedTypeCalibrationLis
 		]);
 		const deviceIds = devices.map((device) => device.id);
 
-		const rows: FeedTypeCalibrationDto[] = [];
-		for (const feedType of FEED_TYPES) {
-			const profile = selectProfileForFeedType(profiles, feedType);
-			if (!profile) {
-				rows.push(
-					summarizeFeedTypeCalibration({
-						feedType,
-						profile: null,
-						runs: [],
-						pendingCount: 0,
-						deviceCount: deviceIds.length,
+		const rows: FeedTypeCalibrationDto[] = await Promise.all(
+			profiles.map(async (profile) => {
+				const [runs, pendingCount] = await Promise.all([
+					prisma.calibrationRun.findMany({
+						where: {
+							feedProfileId: profile.id,
+							accepted: true,
+							deviceId: { in: deviceIds },
+							device: { pond: { ownerId } },
+						},
+						orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+						select: calibrationRunSelect,
 					}),
-				);
-				continue;
-			}
-			const [runs, pendingCount] = await Promise.all([
-				prisma.calibrationRun.findMany({
-					where: {
-						feedProfileId: profile.id,
-						accepted: true,
-						deviceId: { in: deviceIds },
-						device: { pond: { ownerId } },
-					},
-					orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-					select: calibrationRunSelect,
-				}),
-				prisma.calibrationRun.count({
-					where: {
-						feedProfileId: profile.id,
-						accepted: false,
-						deviceId: { in: deviceIds },
-						device: { pond: { ownerId } },
-					},
-				}),
-			]);
-			rows.push(
-				summarizeFeedTypeCalibration({
-					feedType,
+					prisma.calibrationRun.count({
+						where: {
+							feedProfileId: profile.id,
+							accepted: false,
+							deviceId: { in: deviceIds },
+							device: { pond: { ownerId } },
+						},
+					}),
+				]);
+				return summarizeFeedTypeCalibration({
+					feedProfileId: profile.id,
+					feedType: profile.name,
 					profile,
 					runs: runs.map(toCalibrationRunDto),
 					pendingCount,
 					deviceCount: deviceIds.length,
-				}),
-			);
-		}
+				});
+			}),
+		);
 		return { success: true, rows, devices };
 	} catch (error) {
 		rethrowIfNavigationError(error);
@@ -640,11 +778,10 @@ export async function listFeedTypeCalibrations(): Promise<FeedTypeCalibrationLis
 /**
  * Save one measured calibration test for one feed type.
  *
- * The feed type resolves to exactly one active profile on the caller's farm
- * (`selectProfileForFeedType`), and the save is a single INSERT of a new
- * accepted `CalibrationRun` for that profile — no existing run and no other
- * profile is ever updated, which is what keeps saving SMASS from touching the
- * Grower calibration. The computed rate must land inside the same 0.5–50 g/s
+ * The feed type is the selected active profile on the caller's farm, and the
+ * save is a single INSERT of a new accepted `CalibrationRun` for that profile —
+ * no existing run and no other profile is ever updated, which is what keeps
+ * saving one type from touching another. The computed rate must land inside the same 0.5–50 g/s
  * envelope `config-compiler` enforces, so every value this action accepts is a
  * value feeding can compile; zero, negative and out-of-range inputs are
  * rejected with the measured rate in the message.
@@ -682,12 +819,11 @@ export async function saveFeedTypeCalibration(
 			};
 		}
 
-		const profiles = await loadFeedProfiles(farmId, false);
-		const profile = selectProfileForFeedType(profiles, values.feedType);
+		const profile = await findOwnedProfile(prisma, farmId, values.feedProfileId, true);
 		if (!profile) {
 			return {
 				success: false,
-				error: `No active ${values.feedType} feed profile exists on this farm. Create the feed type profile before saving a calibration.`,
+				error: "Feed type not found or archived. Create or restore it before saving a calibration.",
 			};
 		}
 
@@ -735,7 +871,7 @@ export async function saveFeedTypeCalibration(
 					metadata: {
 						calibrationRunId: created.id,
 						feedProfileId: profile.id,
-						feedType: values.feedType,
+						feedType: profile.name,
 						sessionId,
 						durationMs: values.durationMs,
 						measuredGrams: values.measuredGrams,
@@ -755,7 +891,7 @@ export async function saveFeedTypeCalibration(
 		return {
 			success: true,
 			calibration,
-			feedType: values.feedType,
+			feedType: profile.name,
 			rateGPerSecond: rate,
 		};
 	} catch (error) {

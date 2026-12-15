@@ -74,6 +74,7 @@ describe("DeviceDailyCapForm", () => {
 		const decrease = screen.getByRole("button", { name: "Decrease Ceiling (g/day)" });
 
 		expect(input).toHaveAttribute("step", "50");
+		expect(input).toHaveAttribute("max", "50000");
 		expect(input).toHaveAttribute("inputMode", "numeric");
 
 		fireEvent.click(increase);
@@ -88,28 +89,32 @@ describe("DeviceDailyCapForm", () => {
 		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 1050));
 	});
 
-	it("enforces the 500-5,000 g window and links the message", () => {
+	it("enforces the 1-50,000 g finite window and links the message", () => {
 		const { saveAction } = renderForm({ currentCapG: 2000 });
 
 		const input = screen.getByLabelText("Ceiling (g/day)");
 		const save = screen.getByRole("button", { name: "Save ceiling" });
 
-		fireEvent.change(input, { target: { value: "499" } });
+		fireEvent.change(input, { target: { value: "0" } });
 		const belowMin = screen.getByRole("alert");
-		expect(belowMin).toHaveTextContent("Enter a value from 500 to 5000.");
+		expect(belowMin).toHaveTextContent("Enter a value from 1 to 50000.");
 		expect(input).toHaveAttribute("aria-invalid", "true");
 		expect(input.getAttribute("aria-describedby")).toContain(belowMin.id);
 		expect(save).toBeDisabled();
 
-		fireEvent.change(input, { target: { value: "5001" } });
-		expect(screen.getByRole("alert")).toHaveTextContent("Enter a value from 500 to 5000.");
+		fireEvent.change(input, { target: { value: "50001" } });
+		expect(screen.getByRole("alert")).toHaveTextContent("Enter a value from 1 to 50000.");
 		expect(save).toBeDisabled();
 		fireEvent.click(save);
 		expect(saveAction).not.toHaveBeenCalled();
 
-		fireEvent.change(input, { target: { value: "500" } });
+		fireEvent.change(input, { target: { value: "50000" } });
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(input).not.toHaveAttribute("aria-invalid");
+		expect(save).toBeEnabled();
+
+		fireEvent.change(input, { target: { value: "1" } });
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(save).toBeEnabled();
 	});
 
@@ -128,10 +133,50 @@ describe("DeviceDailyCapForm", () => {
 
 		const input = screen.getByLabelText("Ceiling (g/day)");
 		expect(input).toHaveValue(2000);
+		expect(screen.getByRole("checkbox")).not.toBeChecked();
 
 		fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
 
 		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 2000));
+	});
+
+	it("checks Unlimited, saves a daily cap of 0, and disables the gram field", async () => {
+		const { saveAction } = renderForm({ currentCapG: 2000 });
+
+		const input = screen.getByLabelText("Ceiling (g/day)");
+		const unlimited = screen.getByRole("checkbox", { name: /Unlimited/i });
+		expect(unlimited).not.toBeChecked();
+		expect(input).toBeEnabled();
+
+		fireEvent.click(unlimited);
+		expect(unlimited).toBeChecked();
+		expect(input).toHaveValue(0);
+		expect(input).toBeDisabled();
+
+		fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
+
+		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 0));
+		expect(screen.getByText("Daily ceiling saved.")).toBeInTheDocument();
+	});
+
+	it("initializes Unlimited from a stored 0 and restores a finite entry when unchecked", async () => {
+		const { saveAction } = renderForm({ currentCapG: 0 });
+
+		const input = screen.getByLabelText("Ceiling (g/day)");
+		const unlimited = screen.getByRole("checkbox", { name: /Unlimited/i });
+		expect(unlimited).toBeChecked();
+		expect(input).toHaveValue(0);
+		expect(input).toBeDisabled();
+
+		fireEvent.click(unlimited);
+		expect(unlimited).not.toBeChecked();
+		expect(input).toBeEnabled();
+		expect(input).toHaveValue(2000);
+
+		fireEvent.change(input, { target: { value: "3500" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
+
+		await waitFor(() => expect(saveAction).toHaveBeenCalledWith("dev-1", 3500));
 	});
 
 	it("shows a failed save with role=alert and does not mark it saved", async () => {
@@ -147,10 +192,11 @@ describe("DeviceDailyCapForm", () => {
 		expect(screen.queryByText("Daily ceiling saved.")).not.toBeInTheDocument();
 	});
 
-	it("disables the field and save action without write permission", () => {
+	it("disables the field, Unlimited option, and save action without write permission", () => {
 		renderForm({ currentCapG: 2000, canWrite: false });
 
 		expect(screen.getByLabelText("Ceiling (g/day)")).toBeDisabled();
+		expect(screen.getByRole("checkbox", { name: /Unlimited/i })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Save ceiling" })).toBeDisabled();
 	});
 

@@ -1,9 +1,5 @@
 import prisma from "@/lib/prisma";
-import {
-	type StandardFeedTypeKey,
-	matchFeedType,
-	recommendFeedType,
-} from "@/lib/feeding/feed-types";
+import { recommendFeedProfile } from "@/lib/feeding/feed-types";
 
 /**
  * Automatic vs manual feed selection (issue #1046).
@@ -54,15 +50,17 @@ export interface FeedTypeProfile {
 	id: string;
 	name: string;
 	classification: string;
+	minAvgWeightG: number | null;
+	maxAvgWeightG: number | null;
 }
 
 /** Where the active feed type came from — shown to the farmer as the reason. */
 export type FeedTypeSource = "growth" | "manual" | "schedule" | "default";
 
 export interface ActiveFeedType {
-	/** Standard type when one matched; null means "this profile only". */
-	key: StandardFeedTypeKey | null;
-	/** Display name: the matched profile's name, else the standard label. */
+	/** The selected profile id; null only when the farm has no active type. */
+	feedProfileId: string | null;
+	/** Display name; fully editable per farm. */
 	label: string;
 	source: FeedTypeSource;
 	/** True when the type is only a recommendation and can be overridden. */
@@ -87,8 +85,12 @@ function profileById(
 }
 
 function toActive(profile: FeedTypeProfile, source: FeedTypeSource): ActiveFeedType {
-	const key = matchFeedType(profile);
-	return { key, label: profile.name, source, advisory: source !== "manual" };
+	return {
+		feedProfileId: profile.id,
+		label: profile.name,
+		source,
+		advisory: source !== "manual",
+	};
 }
 
 /**
@@ -108,29 +110,29 @@ export function resolveActiveFeedType(input: ResolveFeedTypeInput): ActiveFeedTy
 		// answer instead of showing a blank.
 	}
 
-	const recommendedKey = recommendFeedType(avgWeightG);
-	if (recommendedKey) {
-		const matching = profiles.find((profile) => matchFeedType(profile) === recommendedKey);
-		if (matching) return toActive(matching, "growth");
-		return {
-			key: recommendedKey,
-			label: recommendedKey.charAt(0).toUpperCase() + recommendedKey.slice(1),
-			source: "growth",
-			advisory: true,
-		};
-	}
+	const recommended = recommendFeedProfile(profiles, avgWeightG);
+	if (recommended) return toActive(recommended, "growth");
 
 	const scheduled = profileById(profiles, scheduleProfileId);
 	if (scheduled) return toActive(scheduled, "schedule");
 
-	return { key: "grower", label: "Grower", source: "default", advisory: true };
+	const fallback = profiles[0] ?? null;
+	if (fallback) return toActive(fallback, "default");
+
+	return {
+		feedProfileId: null,
+		label: "No feed type",
+		source: "default",
+		advisory: true,
+	};
 }
 
 export interface FeedSelectionSummary {
 	selection: FeedSelectionState;
 	active: ActiveFeedType;
 	/** The type automatic mode would pick right now, for the "recommended" hint. */
-	recommendedKey: StandardFeedTypeKey | null;
+	recommendedProfileId: string | null;
+	recommendedLabel: string | null;
 }
 
 /**
@@ -152,7 +154,13 @@ export async function loadActiveFeedType(input: {
 			: prisma.feedProfile.findMany({
 					where: { farmId: input.farmId, archivedAt: null },
 					orderBy: [{ name: "asc" }, { id: "asc" }],
-					select: { id: true, name: true, classification: true },
+					select: {
+						id: true,
+						name: true,
+						classification: true,
+						minAvgWeightG: true,
+						maxAvgWeightG: true,
+					},
 				}),
 		// Only a validated sample drives feeding decisions elsewhere (#1044),
 		// so the recommendation reads the same kind of row.
@@ -170,6 +178,7 @@ export async function loadActiveFeedType(input: {
 	]);
 
 	const avgWeightG = biomass[0] ? biomass[0].avgWeightKg * 1000 : null;
+	const recommended = recommendFeedProfile(profiles, avgWeightG);
 
 	return {
 		selection,
@@ -179,6 +188,7 @@ export async function loadActiveFeedType(input: {
 			avgWeightG,
 			scheduleProfileId: schedule?.feedProfileId ?? null,
 		}),
-		recommendedKey: recommendFeedType(avgWeightG),
+		recommendedProfileId: recommended?.id ?? null,
+		recommendedLabel: recommended?.name ?? null,
 	};
 }

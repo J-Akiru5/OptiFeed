@@ -15,16 +15,16 @@ import {
 } from "@/components/calibration/CalibrationNumberField";
 import { useRouter } from "@/i18n/routing";
 import { runCalibrationTest } from "@/lib/actions/calibration";
-import { createFeedProfile, saveFeedTypeCalibration } from "@/lib/actions/feed-profiles";
+import { saveFeedTypeCalibration } from "@/lib/actions/feed-profiles";
 import { formatFarmDateTime } from "@/lib/date-local";
 import { isDispenseRateWithinEnvelope } from "@/lib/feeding/calibration-envelope";
-import type { FeedType, FeedTypeCalibrationDto } from "@/lib/feeding/profiles";
+import type { FeedTypeCalibrationDto } from "@/lib/feeding/profiles";
 import {
 	CALIBRATION_ACTUAL_GRAMS_MAX,
 	CALIBRATION_TEST_SECONDS_MAX,
 	CALIBRATION_TEST_SECONDS_MIN,
 } from "@/lib/limits";
-import { CircleAlert, FlaskConical, Loader2, Plus, Save } from "lucide-react";
+import { CircleAlert, FlaskConical, Loader2, Save } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -69,7 +69,7 @@ const GRAMS_RULES: CalibrationNumberRules = {
 	decimals: 1,
 };
 
-type Busy = null | "save" | "run" | "create";
+type Busy = null | "save" | "run";
 type Feedback = { kind: "success" | "error"; message: string };
 
 function formatRate(rate: number): string {
@@ -93,11 +93,10 @@ export function FeedTypeCalibrationPanel({
 	canRunTest,
 }: FeedTypeCalibrationPanelProps) {
 	const t = useTranslations("dashboard.adminCalibration");
-	const tNames = useTranslations("dashboard.adminCalibration.feedTypes");
 	const tDates = useTranslations("dates");
 	const router = useRouter();
 
-	const [selected, setSelected] = useState<FeedType>(rows[0]?.feedType ?? "SMASS");
+	const [selected, setSelected] = useState<string>(rows[0]?.feedProfileId ?? "");
 	const [duration, setDuration] = useState("");
 	const [grams, setGrams] = useState("");
 	const [deviceId, setDeviceId] = useState(devices[0]?.id ?? "");
@@ -114,7 +113,7 @@ export function FeedTypeCalibrationPanel({
 		}
 	});
 
-	const row = rows.find((candidate) => candidate.feedType === selected) ?? rows[0];
+	const row = rows.find((candidate) => candidate.feedProfileId === selected) ?? rows[0];
 	const durationParsed = parseCalibrationNumber(duration, DURATION_RULES);
 	const gramsParsed = parseCalibrationNumber(grams, GRAMS_RULES);
 	const seconds = durationParsed.status === "valid" ? durationParsed.value : null;
@@ -124,10 +123,16 @@ export function FeedTypeCalibrationPanel({
 	const hasFeeders = devices.length > 0;
 	const pending = busy !== null;
 
-	if (!row) return null;
+	if (!row) {
+		return (
+			<div className={`${adminSurface} p-4 sm:p-6`}>
+				<p className="text-sm text-[#3D5568] dark:text-gray-300">{t("noFeedTypes")}</p>
+			</div>
+		);
+	}
 
-	const selectType = (feedType: FeedType) => {
-		setSelected(feedType);
+	const selectType = (feedProfileId: string) => {
+		setSelected(feedProfileId);
 		setFeedback(null);
 	};
 
@@ -167,7 +172,7 @@ export function FeedTypeCalibrationPanel({
 		setBusy("save");
 		try {
 			const result = await saveFeedTypeCalibration({
-				feedType: selected,
+				feedProfileId: row.feedProfileId,
 				durationMs: Math.round(seconds * 1000),
 				measuredGrams: measured,
 				deviceId,
@@ -178,7 +183,7 @@ export function FeedTypeCalibrationPanel({
 			}
 			succeed(
 				t("saved", {
-					feedType: tNames(result.feedType),
+					feedType: result.feedType,
 					rate: formatRate(result.rateGPerSecond),
 				}),
 			);
@@ -225,24 +230,6 @@ export function FeedTypeCalibrationPanel({
 		}
 	}
 
-	async function handleCreateProfile() {
-		setFeedback(null);
-		setBusy("create");
-		try {
-			const result = await createFeedProfile({ name: selected, classification: selected });
-			if (!result.success) {
-				fail(result.error);
-				return;
-			}
-			succeed(t("profileCreated", { name: tNames(selected) }));
-			router.refresh();
-		} catch {
-			fail(t("actionFailed"));
-		} finally {
-			setBusy(null);
-		}
-	}
-
 	const statusLabel = t(`status.${row.status}`);
 	const coverage = t("coverage", {
 		calibrated: String(row.calibratedDeviceCount),
@@ -265,20 +252,20 @@ export function FeedTypeCalibrationPanel({
 			<fieldset className="mb-4 flex flex-wrap gap-2">
 				<legend className="sr-only">{t("feedTypeLabel")}</legend>
 				{rows.map((candidate) => {
-					const active = candidate.feedType === selected;
+					const active = candidate.feedProfileId === selected;
 					return (
 						<button
-							key={candidate.feedType}
+							key={candidate.feedProfileId}
 							type="button"
 							aria-pressed={active}
-							onClick={() => selectType(candidate.feedType)}
+							onClick={() => selectType(candidate.feedProfileId)}
 							className={`min-h-11 rounded-xl px-4 py-2.5 text-sm font-black transition-colors focus-visible:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A3D62] dark:focus-visible:outline-[#8fc0ea] ${
 								active
 									? "bg-[#0A3D62] text-white dark:bg-[#8fc0ea] dark:text-gray-950"
 									: "border border-[#0A3D62]/20 bg-white text-[#0A3D62] hover:bg-[#F4F7F6] dark:border-gray-600 dark:bg-gray-900 dark:text-[#8fc0ea] dark:hover:bg-gray-800"
 							}`}
 						>
-							{tNames(candidate.feedType)}
+							{candidate.profile?.name ?? candidate.feedType}
 							{candidate.status !== "calibrated" && (
 								<span
 									aria-hidden="true"
@@ -296,7 +283,7 @@ export function FeedTypeCalibrationPanel({
 			<div className="rounded-xl border border-gray-200 bg-[#F4F7F6] p-4 dark:border-gray-700 dark:bg-gray-800/60">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<h3 className="text-sm font-black text-[#0A3D62] dark:text-[#8fc0ea]">
-						{tNames(row.feedType)}
+						{row.profile?.name ?? row.feedType}
 					</h3>
 					<span
 						className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_BADGE[row.status]}`}
@@ -359,144 +346,125 @@ export function FeedTypeCalibrationPanel({
 			</div>
 
 			{/* Calibration test form */}
-			{row.status === "missing_profile" ? (
-				<div className="mt-4">
+			<form
+				className="mt-4 space-y-4"
+				onSubmit={(event) => {
+					event.preventDefault();
+					void handleSave();
+				}}
+			>
+				{devices.length > 1 ? (
+					<div>
+						<label htmlFor="feed-type-feeder" className={adminLabel}>
+							{t("feederLabel")}
+						</label>
+						<select
+							id="feed-type-feeder"
+							value={deviceId}
+							onChange={(event) => setDeviceId(event.target.value)}
+							className={adminField}
+						>
+							{devices.map((device) => (
+								<option key={device.id} value={device.id}>
+									{device.label || device.id}
+								</option>
+							))}
+						</select>
+					</div>
+				) : devices.length === 1 ? (
+					<p className={adminHint}>
+						{t("feederLabel")}: {devices[0].label || devices[0].id}
+					</p>
+				) : (
+					<p
+						role="note"
+						className="rounded-xl border border-[#B54708]/30 bg-amber-50 px-4 py-3 text-xs font-bold text-[#B54708] dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300"
+					>
+						{t("noFeeders")}
+					</p>
+				)}
+
+				<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					<CalibrationNumberField
+						id="feed-type-duration"
+						label={t("durationLabel")}
+						unit="s"
+						value={duration}
+						onValueChange={setDuration}
+						help={t("durationHelp", {
+							min: String(CALIBRATION_TEST_SECONDS_MIN),
+							max: String(CALIBRATION_TEST_SECONDS_MAX),
+						})}
+						placeholder="10"
+						min={DURATION_RULES.min}
+						max={DURATION_RULES.max}
+						decimals={0}
+						disabled={pending}
+					/>
+					<CalibrationNumberField
+						id="feed-type-grams"
+						label={t("gramsLabel")}
+						unit="g"
+						value={grams}
+						onValueChange={setGrams}
+						help={t("gramsHelp", { max: String(CALIBRATION_ACTUAL_GRAMS_MAX) })}
+						placeholder="85"
+						min={GRAMS_RULES.min}
+						max={GRAMS_RULES.max}
+						decimals={1}
+						disabled={pending}
+					/>
+				</div>
+
+				{ratePreview !== null && (
+					<p
+						className={
+							rateInRange
+								? "text-sm font-bold text-[#0A3D62] dark:text-[#8fc0ea]"
+								: "text-sm font-bold text-[#C42B3A] dark:text-red-300"
+						}
+						{...(!rateInRange ? { role: "alert" as const } : {})}
+					>
+						{rateInRange
+							? t("ratePreview", { rate: formatRate(ratePreview) })
+							: t("rateOutOfRange", { rate: formatRate(ratePreview) })}
+					</p>
+				)}
+
+				<p className={adminHint}>{t("runTestHint")}</p>
+
+				<div className="flex flex-wrap gap-3">
 					<button
 						type="button"
-						onClick={handleCreateProfile}
-						disabled={!canManage || pending}
-						aria-busy={busy === "create"}
-						className={adminButtonPrimary}
+						onClick={() => void handleRunTest()}
+						disabled={!canRunTest || pending || !hasFeeders || seconds === null}
+						aria-busy={busy === "run"}
+						className={adminButtonSecondary}
 					>
-						{busy === "create" ? (
+						{busy === "run" ? (
 							<Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
 						) : (
-							<Plus className="h-4 w-4" aria-hidden="true" />
+							<FlaskConical className="h-4 w-4" aria-hidden="true" />
 						)}
-						{t("createProfile")}
+						{t("runTest")}
+					</button>
+					<button
+						type="submit"
+						disabled={!canManage || pending || !hasFeeders || !rateInRange}
+						aria-busy={busy === "save"}
+						className={adminButtonPrimary}
+					>
+						{busy === "save" ? (
+							<Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+						) : (
+							<Save className="h-4 w-4" aria-hidden="true" />
+						)}
+						{t("save")}
 					</button>
 				</div>
-			) : (
-				<form
-					className="mt-4 space-y-4"
-					onSubmit={(event) => {
-						event.preventDefault();
-						void handleSave();
-					}}
-				>
-					{devices.length > 1 ? (
-						<div>
-							<label htmlFor="feed-type-feeder" className={adminLabel}>
-								{t("feederLabel")}
-							</label>
-							<select
-								id="feed-type-feeder"
-								value={deviceId}
-								onChange={(event) => setDeviceId(event.target.value)}
-								className={adminField}
-							>
-								{devices.map((device) => (
-									<option key={device.id} value={device.id}>
-										{device.label || device.id}
-									</option>
-								))}
-							</select>
-						</div>
-					) : devices.length === 1 ? (
-						<p className={adminHint}>
-							{t("feederLabel")}: {devices[0].label || devices[0].id}
-						</p>
-					) : (
-						<p
-							role="note"
-							className="rounded-xl border border-[#B54708]/30 bg-amber-50 px-4 py-3 text-xs font-bold text-[#B54708] dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300"
-						>
-							{t("noFeeders")}
-						</p>
-					)}
 
-					<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-						<CalibrationNumberField
-							id="feed-type-duration"
-							label={t("durationLabel")}
-							unit="s"
-							value={duration}
-							onValueChange={setDuration}
-							help={t("durationHelp", {
-								min: String(CALIBRATION_TEST_SECONDS_MIN),
-								max: String(CALIBRATION_TEST_SECONDS_MAX),
-							})}
-							placeholder="10"
-							min={DURATION_RULES.min}
-							max={DURATION_RULES.max}
-							decimals={0}
-							disabled={pending}
-						/>
-						<CalibrationNumberField
-							id="feed-type-grams"
-							label={t("gramsLabel")}
-							unit="g"
-							value={grams}
-							onValueChange={setGrams}
-							help={t("gramsHelp", { max: String(CALIBRATION_ACTUAL_GRAMS_MAX) })}
-							placeholder="85"
-							min={GRAMS_RULES.min}
-							max={GRAMS_RULES.max}
-							decimals={1}
-							disabled={pending}
-						/>
-					</div>
-
-					{ratePreview !== null && (
-						<p
-							className={
-								rateInRange
-									? "text-sm font-bold text-[#0A3D62] dark:text-[#8fc0ea]"
-									: "text-sm font-bold text-[#C42B3A] dark:text-red-300"
-							}
-							{...(!rateInRange ? { role: "alert" as const } : {})}
-						>
-							{rateInRange
-								? t("ratePreview", { rate: formatRate(ratePreview) })
-								: t("rateOutOfRange", { rate: formatRate(ratePreview) })}
-						</p>
-					)}
-
-					<p className={adminHint}>{t("runTestHint")}</p>
-
-					<div className="flex flex-wrap gap-3">
-						<button
-							type="button"
-							onClick={() => void handleRunTest()}
-							disabled={!canRunTest || pending || !hasFeeders || seconds === null}
-							aria-busy={busy === "run"}
-							className={adminButtonSecondary}
-						>
-							{busy === "run" ? (
-								<Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-							) : (
-								<FlaskConical className="h-4 w-4" aria-hidden="true" />
-							)}
-							{t("runTest")}
-						</button>
-						<button
-							type="submit"
-							disabled={!canManage || pending || !hasFeeders || !rateInRange}
-							aria-busy={busy === "save"}
-							className={adminButtonPrimary}
-						>
-							{busy === "save" ? (
-								<Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-							) : (
-								<Save className="h-4 w-4" aria-hidden="true" />
-							)}
-							{t("save")}
-						</button>
-					</div>
-
-					{!canManage && <p className={adminHint}>{t("manageNote")}</p>}
-				</form>
-			)}
+				{!canManage && <p className={adminHint}>{t("manageNote")}</p>}
+			</form>
 
 			{feedback && (
 				<p

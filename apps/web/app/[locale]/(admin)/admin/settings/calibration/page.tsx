@@ -1,9 +1,10 @@
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminSection } from "@/components/admin/admin-section";
 import { FeedTypeCalibrationPanel } from "@/components/calibration/FeedTypeCalibrationPanel";
+import { FeedTypeManager } from "@/components/calibration/FeedTypeManager";
 import { Link } from "@/i18n/routing";
 import { hasPermission } from "@/lib/auth/permissions";
-import { listFeedTypeCalibrations } from "@/lib/actions/feed-profiles";
+import { listFeedProfiles, listFeedTypeCalibrations } from "@/lib/actions/feed-profiles";
 import { ChevronLeft, Gauge } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 
@@ -13,14 +14,15 @@ import { getTranslations } from "next-intl/server";
  * The (admin) layout has already run `requireTenantAdmin()`, so only
  * OWNER/ADMIN members reach this route; the server actions behind the panel
  * re-check the same gate plus `manage_schedule` so a direct action call cannot
- * slip past the page. The four feed types are catalogue values resolved to the
- * farm's `FeedProfile` rows — no schema change, and each save only appends a
- * calibration run for its own profile.
+ * slip past the page. Feed types are the farm's editable `FeedProfile` rows;
+ * the manager above the calibration panel owns create/rename/delete, and each
+ * save only appends a calibration run for its own profile.
  */
 export default async function AdminCalibrationPage() {
-	const [t, rows, canManage, canRunTest] = await Promise.all([
+	const [t, rows, profiles, canManage, canRunTest] = await Promise.all([
 		getTranslations("dashboard.adminCalibration"),
 		listFeedTypeCalibrations(),
+		listFeedProfiles({ includeArchived: true }),
 		hasPermission("manage_schedule"),
 		hasPermission("control_feeder"),
 	]);
@@ -36,6 +38,23 @@ export default async function AdminCalibrationPage() {
 				</Link>
 				<AdminPageHeader icon={Gauge} title={t("title")} description={t("description")} />
 			</div>
+
+			<AdminSection
+				id="feed-type-manager"
+				title={t("feedTypesTitle")}
+				description={t("feedTypesDesc")}
+			>
+				{profiles.success ? (
+					<FeedTypeManager initialProfiles={profiles.profiles} canManage={canManage} />
+				) : (
+					<p
+						role="alert"
+						className="rounded-xl border border-[#C42B3A]/30 bg-red-50 px-4 py-3 text-sm font-bold text-[#C42B3A] dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"
+					>
+						{profiles.error}
+					</p>
+				)}
+			</AdminSection>
 
 			<AdminSection
 				id="feed-type-calibration"

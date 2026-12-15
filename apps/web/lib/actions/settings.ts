@@ -18,7 +18,14 @@ import {
 import { type PondProfileInput, mergePondProfile, pondProfileSchema } from "@/lib/pond-profile";
 import prisma from "@/lib/prisma";
 import { BUTTON_FEED_CHANGED_EVENT } from "@/lib/settings/button-feed";
+import {
+	type DispensingLimitUpdate,
+	type ResolvedDispensingLimits,
+	resolveDispensingLimits,
+	validateDispensingLimitUpdate,
+} from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import {
 	type DeviceSensorPolicy,
 	SENSOR_POLICY_CHANGED_EVENT,
@@ -236,6 +243,10 @@ export async function updatePondSettings(
 				id: true,
 				dailyCapG: true,
 				hopperCapacityG: true,
+				maxDispensesPerHour: true,
+				minDispenseGapS: true,
+				maxDispenseMs: true,
+				motorMinPulseMs: true,
 				gramsPerSecond: true,
 			},
 		});
@@ -248,14 +259,20 @@ export async function updatePondSettings(
 			population !== undefined ? (input.population ?? null) : pond.population;
 		let conflicts: PondDeviceConflict[] = [];
 		if (energyDevice) {
-			const [latestBiomass, limits] = await Promise.all([
+			const [latestBiomass, limits, firmwareGates] = await Promise.all([
 				prisma.biomassLog.findFirst({
 					where: { pondId },
 					orderBy: { recordedAt: "desc" },
 					select: { avgWeightKg: true },
 				}),
 				getFeedingLimits(),
+				getFirmwareGates(),
 			]);
+			const resolved = resolveDispensingLimits({
+				device: energyDevice,
+				feedingCaps: limits,
+				gates: firmwareGates,
+			});
 			const preview = buildPondFeedPreview({
 				population: effectivePopulation,
 				avgWeightKg: latestBiomass?.avgWeightKg ?? null,
@@ -267,7 +284,7 @@ export async function updatePondSettings(
 				configuredDailyCapG: energyDevice.dailyCapG,
 				hopperCapacityG: energyDevice.hopperCapacityG,
 				gramsPerSecond: energyDevice.gramsPerSecond,
-				maxDispenseMs: limits.maxDispenseMs,
+				maxDispenseMs: resolved.maxDispenseMs,
 				dailyCapFactor: limits.dailyCapFactor,
 			});
 			conflicts = detectPondDeviceConflicts(preview, constraints);
@@ -392,11 +409,14 @@ export async function updatePondSettings(
 }
 
 /**
- * Raise or lower the daily feed ceiling for one device.
+ * Raise, lower, or disable the daily feed ceiling for one device.
  *
- * The pond owner (ADMIN/OPERATOR) may set anything inside the writable window;
- * the hard guard and the platform factor are applied by `resolveDailyCapG`
- * wherever the cap is enforced, so a stored value can never exceed them.
+ * The pond owner (ADMIN/OPERATOR) may set anything inside the writable window
+ * (0 = unlimited, 1..50,000 g, or null is rejected here because the form sends
+ * an explicit number); the configurable envelope and the platform factor are
+ * applied by `resolveDailyCapG` wherever the cap is enforced, so a stored value
+ * can never exceed them. 0 is stored and audited as the explicit unlimited
+ * sentinel, not turned into the 2,000 g default.
  */
 export async function updateDeviceDailyCap(
 	deviceId: string,
@@ -447,6 +467,116 @@ export async function updateDeviceDailyCap(
 		if (denied) return denied;
 		console.error("Failed to update daily feed ceiling:", error);
 		return { success: false, error: "Failed to update the daily feed ceiling" };
+	}
+}
+
+export interface UpdateDeviceDispensingLimitsResult {
+	success: boolean;
+	error?: string;
+	/** Effective limits after the update (platform caps/gates applied). */
+	limits?: ResolvedDispensingLimits;
+	code?: ActionDenialReason;
+}
+
+const DISPENSING_LIMIT_COLUMNS = [
+	"maxDispensesPerHour",
+	"minDispenseGapS",
+	"maxDispenseMs",
+	"motorMinPulseMs",
+] as const;
+
+/**
+ * Save the optional per-device dispensing limits (#1049).
+ *
+ * Partial update: omitted fields keep their stored column; `null` resets a
+ * column to the platform/firmware default (6/hour, 10 s, 300000 ms, 250 ms);
+ * `maxDispensesPerHour` accepts 0 as the unlimited sentinel. All other fields
+ * must be whole numbers inside the shared firmware envelope. The same
+ * `control_feeder` permission and owner-scoped device lookup as the daily cap
+ * apply, and the update plus its `dispensing_limits_changed` audit row commit
+ * together with before/after values.
+ */
+export async function updateDeviceDispensingLimits(
+	deviceId: string,
+	input: DispensingLimitUpdate,
+): Promise<UpdateDeviceDispensingLimitsResult> {
+	try {
+		await requirePermission("control_feeder");
+		const parsed = validateDispensingLimitUpdate(input);
+		if (!parsed.ok) {
+			return { success: false, error: parsed.error };
+		}
+		const changes = parsed.data;
+
+		const ownerId = await getCurrentPondOwnerId();
+		const device = await prisma.energyDevice.findFirst({
+			where: { id: deviceId, pond: { ownerId } },
+			select: {
+				id: true,
+				dailyCapG: true,
+				hopperCapacityG: true,
+				maxDispensesPerHour: true,
+				minDispenseGapS: true,
+				maxDispenseMs: true,
+				motorMinPulseMs: true,
+			},
+		});
+		if (!device) return { success: false, error: "Device not found" };
+
+		const before = {
+			maxDispensesPerHour: device.maxDispensesPerHour ?? null,
+			minDispenseGapS: device.minDispenseGapS ?? null,
+			maxDispenseMs: device.maxDispenseMs ?? null,
+			motorMinPulseMs: device.motorMinPulseMs ?? null,
+		};
+		const updateData: Partial<Record<(typeof DISPENSING_LIMIT_COLUMNS)[number], number | null>> =
+			{};
+		for (const field of DISPENSING_LIMIT_COLUMNS) {
+			if (Object.hasOwn(changes, field)) {
+				updateData[field] = changes[field] ?? null;
+			}
+		}
+		const after = { ...before, ...updateData };
+
+		if (Object.keys(updateData).length > 0) {
+			await prisma.$transaction([
+				prisma.energyDevice.update({
+					where: { id: device.id },
+					data: updateData,
+				}),
+				prisma.deviceStateEvent.create({
+					data: {
+						deviceId: device.id,
+						eventType: "dispensing_limits_changed",
+						source: "user",
+						actorId: ownerId,
+						metadata: { before, after },
+					},
+				}),
+			]);
+			revalidatePath("/[locale]/(dashboard)", "layout");
+		}
+
+		const [feedingLimits, firmwareGates] = await Promise.all([
+			getFeedingLimits(),
+			getFirmwareGates(),
+		]);
+		const limits = resolveDispensingLimits({
+			device: {
+				dailyCapG: device.dailyCapG,
+				hopperCapacityG: device.hopperCapacityG,
+				...after,
+			},
+			feedingCaps: feedingLimits,
+			gates: firmwareGates,
+		});
+		return { success: true, limits };
+	} catch (error) {
+		rethrowIfNavigationError(error);
+		const denied = actionDenialResult(error);
+		if (denied) return denied;
+		console.error("Failed to update dispensing limits:", error);
+		return { success: false, error: "Failed to update dispensing limits" };
 	}
 }
 

@@ -10,9 +10,9 @@ import {
 	type ScheduleInput,
 } from "@/lib/feeding/config-compiler";
 import { resolveDeviceDose } from "@/lib/feeding/derive";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 import { getFirmwareGates } from "@/lib/settings/firmware-gates";
-import { resolveDailyCapG } from "@/lib/limits-core";
 import prisma from "@/lib/prisma";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { revalidatePath } from "next/cache";
@@ -109,13 +109,13 @@ async function rebuildDeviceSchedule(db: Db, deviceId: string): Promise<SyncResu
 		orderBy: { createdAt: "asc" },
 	});
 	const enabledRows = rows.filter((row) => row.enabled);
-	const limits = await getFeedingLimits();
-	const firmwareGates = await getFirmwareGates();
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor: limits.dailyCapFactor,
+	const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: limits,
+		gates: firmwareGates,
 	});
+	const dailyCapG = resolved.dailyCapG;
 
 	try {
 		const schedules: Array<{
@@ -213,8 +213,8 @@ async function rebuildDeviceSchedule(db: Db, deviceId: string): Promise<SyncResu
 			{
 				schedules,
 				dailyCapG,
-				maxDispenseMs: limits.maxDispenseMs,
-				minPulseMs: firmwareGates.motor_min_pulse_ms,
+				maxDispenseMs: resolved.maxDispenseMs,
+				minPulseMs: resolved.motorMinPulseMs,
 				legacyCompatibility: {
 					gramsPerFeeding: device.gramsPerFeeding,
 					gramsPerSecond: device.gramsPerSecond,

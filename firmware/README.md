@@ -406,11 +406,11 @@ The pure logic lives in two header-only modules and is covered on the host:
 | Rule | Constant | Default | Behaviour |
 |---|---|---|---|
 | Relay OFF at boot | `RELAY_OFF` | active HIGH board | The pin is driven OFF before `pinMode`, again after it, and once more in a shutdown handler registered with `esp_register_shutdown_handler`, so every software reset, panic reboot, OTA install reboot and `ESP.restart()` opens the contacts first. |
-| Dose hard stop | `MAX_DISPENSE_MS` | 300 000 ms (600 000 ms for a calibration-flagged dose) | A dose longer than the cap is **refused**, never truncated (a slow calibration must not halve a valid dose). |
+| Dose hard stop | `MAX_DISPENSE_MS` | 300 000 ms default (envelope 5 000–3 600 000 ms; 600 000 ms for a calibration-flagged dose) | A dose longer than the configured cap is **refused**, never truncated (a slow calibration must not halve a valid dose). Per-device overrides are bounded by this envelope. |
 | Relay overrun | `RELAY_OVERRUN_GRACE_MS` | 2 000 ms | If the relay is still on `expected duration + 2 s`, `kickWatchdog()` forces it OFF at the next network boundary (a blocking HTTPS call can delay `loop()`), logs `[SAFETY] relay overrun` and reports `feed_refused` with reason `relay_overrun`. |
-| Minimum gap, any source | `MIN_DISPENSE_GAP_MS` | 10 000 ms | A second dose from button, schedule or dashboard inside 10 s is refused with reason `too_soon`. |
-| Hourly ceiling, any source | `MAX_DISPENSES_PER_HOUR` | 6 | The seventh dose in a rolling hour is refused with reason `hourly_limit`. |
-| Daily gram cap | `MAX_GRAMS_PER_DAY` | 5 000 g | Unchanged, now enforced inside the same gate as the two limits above. |
+| Minimum gap, any source | `MIN_DISPENSE_GAP_MS` / `min_dispense_gap_s` | 10 000 ms (envelope 1–3 600 s) | A second dose from button, schedule or dashboard inside the configured gap is refused with reason `too_soon`. |
+| Hourly ceiling, any source | `MAX_DISPENSES_PER_HOUR` / `max_dispenses_per_hour` | 6 (envelope 0–60; 0 = unlimited) | When finite, the next dose past the rolling-hour ceiling is refused with reason `hourly_limit`. |
+| Daily gram cap | `MAX_GRAMS_PER_DAY` / `max_grams_per_day` | 5 000 g (envelope 0 or 1–50 000 g; 0 = unlimited) | When finite, a dose over the remaining day's allowance is refused with reason `daily_gram_cap_exceeded`; enforced inside the same gate as the two limits above. |
 | Post-brownout hold | `BROWNOUT_HOLD_MS` | 60 000 ms | After a brownout reset every trigger is refused with reason `brownout_hold` for the first 60 s. The hardware brownout detector stays enabled. |
 | Button noise | `BUTTON_NOISE_WINDOW_MS` / `BUTTON_NOISE_MAX` / `BUTTON_DISABLE_MS` | 60 s / 5 / 10 min | 1.5.3's 50 ms confirmation is kept. More than five rejected glitches in a minute disable the button for ten minutes (`[BUTTON] disabled: noisy line`); the heartbeat reports `button_disabled`. |
 | Hopper samples | `HOPPER_SAMPLE_COUNT` | 5 | Median, with samples outside `2 cm .. empty + 10 cm` rejected. Fewer than three plausible samples is an **unknown** cycle, never 0 %. |
@@ -423,9 +423,10 @@ The pure logic lives in two header-only modules and is covered on the host:
 | Offline queue | `EVENT_QUEUE_SIZE` | 50 | Bounded; when full it drops the **oldest** unsynced entry (never the newest) and counts the loss in `diag.queue_drops`. |
 | HTTP retry | `HTTP_RETRY_BASE_MS` / `HTTP_RETRY_CAP_MS` | 5 s / 5 min | Every non-OTA call (heartbeat, feed poll, schedule sync, event flush, refusal report, schedule ack) backs off exponentially with +-20 % jitter, capped at five minutes. Retries are non-blocking: `loop()` keeps running. OTA keeps its own 1 h -> 6 h -> 24 h update ladder. |
 
-The pure protections are checked by `pio test -d firmware -e native`
-(27 tests): range rejection, median, persistence, hysteresis/hold, the 10 s gap,
-the hourly ceiling, the daily cap, safe-mode entry/exit, the button disable, the
+The pure protections are checked by the PlatformIO native suites (`pio test -d firmware -e native`):
+range rejection, median, persistence, hysteresis/hold, the minimum gap,
+the hourly ceiling (including 0 unlimited and 60/hour), the daily cap
+(including 0 unlimited), safe-mode entry/exit, the button disable, the
 token buckets and the retry backoff.
 
 ### Safe mode
@@ -486,15 +487,18 @@ can never leave.
 
 | Class | Meaning | Where it lives |
 |---|---|---|
-| **A — absolute safety envelope** | Outer bounds the dashboard can never exceed, and guards that are never configurable: relay on-time envelope (300 s), calibration envelope (600 s / 5,000 g), the 5,000 g/day hard guard, the 2 s relay overrun trip, GPIO pins, NVS namespace `optifeed`, TLS roots, device auth | `config.h` (`min`/`max` per field) and `firmware-main.ino` |
+| **A — absolute safety envelope** | Outer bounds the dashboard can never exceed, and guards that are never configurable: the `config.h` per-field min/max envelope, calibration envelope (600 s / 5,000 g), the 2 s relay overrun trip, the minimum motor pulse floor, safe mode / brownout / OTA / hardware-variant locks, GPIO pins, NVS namespace `optifeed`, TLS roots, device auth | `config.h` (`min`/`max` per field) and `firmware-main.ino` |
 | **B — operational** | Every feeding, safe-mode, hopper, button, poll, OTA and calibration value; server-driven within (A) | `deviceConfig` (this header), sent by `GET /api/feed-command` |
 | **C — transport / implementation** | HTTP timeouts, WiFi retry ladder, event token buckets, offline queue size, scan limits, OTA response size, provisioning timeouts | compile-time in `firmware-main.ino` (no dashboard home, no feeding effect) |
 
 The daily ceiling is the **only** gram cap (decision E38). The firmware no
 longer refuses a dose above 1,000 g: `max_grams_per_dose` is derived as
-`min(max_grams_per_day, max_dispense_ms / 1000 × grams_per_second)`. The
-relay-time guard and the firmware gate still apply, so a dose that would run
-past the relay envelope is refused with `dose_time_exceeds_cap`.
+`min(max_grams_per_day, max_dispense_ms / 1000 × grams_per_second)`. When
+`max_grams_per_day` is `0` (unlimited), the relay-time term is the only
+per-dose bound (never zero). The relay-time guard and the firmware gate still
+apply, so a dose that would run past the relay envelope is refused with
+`dose_time_exceeds_cap`. `max_dispenses_per_hour` = `0` skips the rolling-hour
+check; `min_dispense_gap_s` always applies.
 
 ### Inventory (firmware 1.6.2 → 1.7.0)
 
@@ -503,10 +507,10 @@ old server (no `config` object) changes nothing.
 
 | 1.6.2 constant | 1.7.0 JSON key | Value | Class |
 |---|---|---|---|
-| `MIN_DISPENSE_GAP_MS` | `min_dispense_gap_s` | 10 s (envelope 10–3,600) | B |
-| `MAX_DISPENSES_PER_HOUR` | `max_dispenses_per_hour` | 6 (envelope 1–6) | B |
-| `MAX_GRAMS_PER_DAY` | `max_grams_per_day` | 5,000 g (envelope 0–5,000) | B |
-| `MAX_DISPENSE_MS` | `max_dispense_ms` | 300,000 ms (envelope 5,000–300,000) | B |
+| `MIN_DISPENSE_GAP_MS` | `min_dispense_gap_s` | 10 s (envelope 1–3,600) | B |
+| `MAX_DISPENSES_PER_HOUR` | `max_dispenses_per_hour` | 6 (envelope 0–60; 0 = unlimited) | B |
+| `MAX_GRAMS_PER_DAY` | `max_grams_per_day` | 5,000 g (envelope 0 or 1–50,000; 0 = unlimited) | B |
+| `MAX_DISPENSE_MS` | `max_dispense_ms` | 300,000 ms (envelope 5,000–3,600,000) | B |
 | `MAX_CALIBRATION_GRAMS` | `calibration_max_grams` | 5,000 g (envelope 100–5,000) | B |
 | `MAX_CALIBRATION_DISPENSE_MS` | `calibration_max_dispense_ms` | 600,000 ms (envelope 10,000–600,000) | B |
 | `BROWNOUT_HOLD_MS` | `brownout_hold_s` | 60 s (envelope 10–3,600) | B |
@@ -550,7 +554,7 @@ old server (no `config` object) changes nothing.
 | `OTA_HEALTH_CHECK_TIMEOUT_MS` | `ota_health_check_timeout_ms` | 300,000 ms (envelope 60,000–1,800,000) | B |
 | `OrgSetting.offlineAfterMin` / I-95 policy | `weak_after_min`, `offline_after_min` | 4 / 5 min (envelope 1–60 / 5–180) | B (diagnostic) |
 | `RELAY_OVERRUN_GRACE_MS` | — | 2,000 ms | A |
-| `MAX_GRAMS_PER_DAY` (hard guard) / `MAX_DISPENSE_MS` (envelope) | envelope rows above | 5,000 g / 300,000 ms | A |
+| Hard physical guards | — | calibration envelope (600 s / 5,000 g), 2 s relay overrun trip, minimum motor pulse floor, safe mode / brownout / OTA / hardware-variant locks | A |
 | `RELAY_PIN`, `BUTTON_PIN`, reset pins, RTC/ultrasonic/DS18B20 pins | — | build flag / compile-time | A |
 | NVS namespace `optifeed` and existing keys | — | never renamed | A |
 | `BUTTON_CONFIRM_SAMPLES` / `_SAMPLE_MS` / `_MIN_LOW_SAMPLES` | — | 10 / 5 ms / 9 | A (anti-spike guard) |
@@ -583,6 +587,10 @@ heartbeat interval.
   "...": "every field in the table above"
 }
 ```
+
+`0` means unlimited for `max_grams_per_day` and `max_dispenses_per_hour`;
+positive values start at 1 (`max_grams_per_day` values between 0 and 1 are
+rejected). `min_dispense_gap_s` always applies.
 
 Rules, all covered by `pio test -d firmware -e native`:
 
@@ -624,9 +632,10 @@ schedule payload in the `schedule-sync` response:
   valid schedule and never applies a partial v2 schedule.
 - `schedule.h` validates the whole object as all-or-nothing: version/schema,
   rev/checksum shape, paused requires no schedules, at most 8 schedules, 24
-  allocations per schedule, 48 total per day, 5,000 g/day hard envelope,
-  weekday mask 1–127, per-feed rate 0.5–50 g/s, unique valid times, and
-  positive allocations/durations within the 300 s relay envelope.
+  allocations per schedule, 48 total per day, sanity envelopes of 50,000 g/day,
+  50,000 g per allocation and 3,600,000 ms per allocation (not operator
+  policy), weekday mask 1–127, per-feed rate 0.5–50 g/s, unique valid times,
+  and positive allocations/durations consistent with grams / rate.
 - The last valid payload is cached in NVS (`sch_v2`, `sch_v2_rev`,
   `sch_v2_ck`). A corrupt cache holds a safe paused state rather than
   reactivating a legacy/default schedule. The last accepted v1 schedule is
@@ -1497,7 +1506,7 @@ The `GRAMS_PER_SECOND` constant (default 4.0) determines how long the relay stay
 GRAMS_PER_SECOND = grams_dispensed / seconds_run
 ```
 
-A dashboard calibration test may run up to **600 s** and dispense up to **5,000 g**. That exception applies only when the server's feed command carries `calibration: true`; every other source keeps the 300 s / 1,000 g ceiling. The 10 s gap, six-per-hour ceiling and 5,000 g daily cap still apply, so a long test can consume the day's allowance.
+A dashboard calibration test may run up to **600 s** and dispense up to **5,000 g**. That exception applies only when the server's feed command carries `calibration: true`; every other source keeps the configured relay-time envelope and daily/hourly limits. The minimum gap and the configured daily/hourly caps still apply, so unless they are set to unlimited a long test can consume the day's allowance.
 
 ## Verification
 

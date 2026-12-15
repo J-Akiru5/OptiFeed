@@ -2,15 +2,13 @@ import { STALE_DISPATCHED_MS } from "@/lib/constants";
 import { DEVICE_HEALTH_EVENT, healthFromMetadata } from "@/lib/device-health-model";
 import { isDeviceUnreachable } from "@/lib/device-status";
 import { manilaDayRange } from "@/lib/feed/day";
-import {
-	MAX_ACCEPTED_FEED_GRAMS,
-	feedNowLimitMessage,
-	resolveDailyCapG,
-	resolveFeedNowLimitG,
-} from "@/lib/limits";
+import type { FirmwareValues } from "@/lib/firmware/config";
+import { MAX_ACCEPTED_FEED_GRAMS, feedNowLimitMessage, resolveFeedNowLimitG } from "@/lib/limits";
 import type { DeviceStatusPolicy } from "@/lib/device-status";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits, type FeedingCaps } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import type { FeedRequest, Prisma, PrismaClient } from "@prisma/client";
 
 /**
@@ -172,15 +170,17 @@ async function lockDeviceRow(db: CommandDb, input: ManualFeedInput): Promise<voi
  */
 type ManualFeedSettings = {
 	feedingLimits: FeedingCaps;
+	firmwareGates: FirmwareValues;
 	deviceStatusPolicy: DeviceStatusPolicy;
 };
 
 async function readManualFeedSettings(): Promise<ManualFeedSettings> {
-	const [feedingLimits, deviceStatusPolicy] = await Promise.all([
+	const [feedingLimits, firmwareGates, deviceStatusPolicy] = await Promise.all([
 		getFeedingLimits(),
+		getFirmwareGates(),
 		getDeviceStatusPolicy(),
 	]);
-	return { feedingLimits, deviceStatusPolicy };
+	return { feedingLimits, firmwareGates, deviceStatusPolicy };
 }
 
 /**
@@ -245,6 +245,10 @@ async function queueManualFeedRequest(
 			lastSeenAt: true,
 			hopperCapacityG: true,
 			dailyCapG: true,
+			maxDispensesPerHour: true,
+			minDispenseGapS: true,
+			maxDispenseMs: true,
+			motorMinPulseMs: true,
 			pond: { select: { isFallow: true } },
 		},
 	});
@@ -331,13 +335,15 @@ async function queueManualFeedRequest(
 		};
 	}
 
-	// The platform factor and a calibrated hopper may only lower the daily ceiling.
-	const limits = settings.feedingLimits;
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor: limits.dailyCapFactor,
+	// #1049: resolve the per-device limits (platform caps + gate defaults +
+	// device overrides). 0 for dailyCapG means unlimited/no daily limit.
+	const resolved = resolveDispensingLimits({
+		device,
+		feedingCaps: settings.feedingLimits,
+		gates: settings.firmwareGates,
 	});
+	const dailyCapG = resolved.dailyCapG;
+	const maxDispenseMs = resolved.maxDispenseMs;
 	const day = manilaDayRange();
 	const today = await db.feedRequest.aggregate({
 		where: {
@@ -373,14 +379,11 @@ async function queueManualFeedRequest(
 		};
 	}
 
-	if (
-		device.gramsPerSecond > 0 &&
-		feedGrams / device.gramsPerSecond > limits.maxDispenseMs / 1000
-	) {
+	if (device.gramsPerSecond > 0 && feedGrams / device.gramsPerSecond > maxDispenseMs / 1000) {
 		return {
 			ok: false,
 			code: "dispense_too_long",
-			error: `Dose would need more than ${limits.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s — add more meals per day or reduce the feed amount.`,
+			error: `Dose would need more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s — add more meals per day or reduce the feed amount.`,
 		};
 	}
 

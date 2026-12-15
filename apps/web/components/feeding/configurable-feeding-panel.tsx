@@ -5,6 +5,8 @@ import {
 	archiveFeedProfile,
 	createCalibrationRun,
 	createFeedProfile,
+	deleteFeedProfile,
+	restoreFeedProfile,
 	updateFeedProfile,
 } from "@/lib/actions/feed-profiles";
 import {
@@ -15,10 +17,10 @@ import {
 } from "@/lib/actions/feeding-schedules";
 import { formatFarmDateTime } from "@/lib/date-local";
 import {
-	type StandardFeedTypeKey,
-	getStandardFeedType,
-	missingStandardFeedTypes,
-	standardFeedTypeInput,
+	type DefaultFeedTypeKey,
+	defaultFeedTypeInput,
+	getDefaultFeedType,
+	missingDefaultFeedTypes,
 } from "@/lib/feeding/feed-types";
 import {
 	CheckCircle2,
@@ -38,6 +40,8 @@ export interface ConfigurableProfile {
 	id: string;
 	name: string;
 	classification: string;
+	minAvgWeightG: number | null;
+	maxAvgWeightG: number | null;
 	pelletSizeMm: number | null;
 	description: string | null;
 	archivedAt: string | null;
@@ -135,6 +139,7 @@ export function ConfigurableFeedingPanel({
 	const [isPending, startTransition] = useTransition();
 
 	const [profiles, setProfiles] = useState(initialProfiles);
+	const [confirmProfileDeleteId, setConfirmProfileDeleteId] = useState<string | null>(null);
 	const [calibrations, setCalibrations] = useState(initialCalibrations);
 	const [schedules, setSchedules] = useState(initialSchedules);
 	const [versions, setVersions] = useState(initialVersions);
@@ -175,6 +180,8 @@ export function ConfigurableFeedingPanel({
 	const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
 	const [profileName, setProfileName] = useState("");
 	const [profileClassification, setProfileClassification] = useState("");
+	const [profileMin, setProfileMin] = useState("");
+	const [profileMax, setProfileMax] = useState("");
 	const [profilePellet, setProfilePellet] = useState("");
 	const [profileDescription, setProfileDescription] = useState("");
 
@@ -182,6 +189,8 @@ export function ConfigurableFeedingPanel({
 		setEditingProfileId(null);
 		setProfileName("");
 		setProfileClassification("");
+		setProfileMin("");
+		setProfileMax("");
 		setProfilePellet("");
 		setProfileDescription("");
 	}
@@ -190,6 +199,8 @@ export function ConfigurableFeedingPanel({
 		setEditingProfileId(profile.id);
 		setProfileName(profile.name);
 		setProfileClassification(profile.classification);
+		setProfileMin(profile.minAvgWeightG === null ? "" : String(profile.minAvgWeightG));
+		setProfileMax(profile.maxAvgWeightG === null ? "" : String(profile.maxAvgWeightG));
 		setProfilePellet(profile.pelletSizeMm === null ? "" : String(profile.pelletSizeMm));
 		setProfileDescription(profile.description ?? "");
 	}
@@ -199,10 +210,14 @@ export function ConfigurableFeedingPanel({
 		setErrorMessage(null);
 		setStatusMessage(null);
 		const pelletSizeMm = profilePellet.trim() === "" ? null : Number(profilePellet);
+		const minAvgWeightG = profileMin.trim() === "" ? null : Number(profileMin);
+		const maxAvgWeightG = profileMax.trim() === "" ? null : Number(profileMax);
 		const input = {
 			deviceId,
 			name: profileName,
 			classification: profileClassification,
+			minAvgWeightG,
+			maxAvgWeightG,
 			pelletSizeMm,
 			description: profileDescription.trim() === "" ? null : profileDescription,
 		};
@@ -221,6 +236,8 @@ export function ConfigurableFeedingPanel({
 				id: result.profile.id,
 				name: result.profile.name,
 				classification: result.profile.classification,
+				minAvgWeightG: result.profile.minAvgWeightG,
+				maxAvgWeightG: result.profile.maxAvgWeightG,
 				pelletSizeMm: result.profile.pelletSizeMm,
 				description: result.profile.description,
 				archivedAt: result.profile.archivedAt,
@@ -243,10 +260,10 @@ export function ConfigurableFeedingPanel({
 	 * Finisher) so each type gets its own calibration slot without the farmer
 	 * having to invent names. Types already covered are not offered twice.
 	 */
-	function quickAddStandardType(key: StandardFeedTypeKey) {
+	function quickAddDefaultType(key: DefaultFeedTypeKey) {
 		setErrorMessage(null);
 		setStatusMessage(null);
-		const input = standardFeedTypeInput(key);
+		const input = defaultFeedTypeInput(key);
 		startTransition(async () => {
 			const result = await runServerAction(
 				() =>
@@ -254,6 +271,8 @@ export function ConfigurableFeedingPanel({
 						deviceId,
 						name: input.name,
 						classification: input.classification,
+						minAvgWeightG: input.minAvgWeightG,
+						maxAvgWeightG: input.maxAvgWeightG,
 						pelletSizeMm: null,
 						description: input.description,
 					}),
@@ -268,6 +287,8 @@ export function ConfigurableFeedingPanel({
 				id: result.profile.id,
 				name: result.profile.name,
 				classification: result.profile.classification,
+				minAvgWeightG: result.profile.minAvgWeightG,
+				maxAvgWeightG: result.profile.maxAvgWeightG,
 				pelletSizeMm: result.profile.pelletSizeMm,
 				description: result.profile.description,
 				archivedAt: result.profile.archivedAt,
@@ -304,6 +325,59 @@ export function ConfigurableFeedingPanel({
 				),
 			);
 			setStatusMessage(t("feedProfiles.archiveSuccess"));
+		});
+	}
+
+	function submitRestoreProfile(profileId: string) {
+		setErrorMessage(null);
+		setStatusMessage(null);
+		startTransition(async () => {
+			const result = await runServerAction(
+				() => restoreFeedProfile(profileId, deviceId),
+				t("feedProfiles.error"),
+			);
+			if (!result) return;
+			if (!result.success) {
+				setErrorMessage(result.error || t("feedProfiles.error"));
+				return;
+			}
+			setProfiles((current) =>
+				current.map((profile) =>
+					profile.id === profileId ? { ...profile, archivedAt: null } : profile,
+				),
+			);
+			setStatusMessage(t("feedProfiles.restoreSuccess"));
+		});
+	}
+
+	function submitDeleteProfile(profileId: string) {
+		setErrorMessage(null);
+		setStatusMessage(null);
+		setConfirmProfileDeleteId(null);
+		startTransition(async () => {
+			const result = await runServerAction(
+				() => deleteFeedProfile(profileId, deviceId),
+				t("feedProfiles.error"),
+			);
+			if (!result) return;
+			if (!result.success) {
+				setErrorMessage(result.error || t("feedProfiles.error"));
+				return;
+			}
+			if (result.deleted) {
+				setProfiles((current) => current.filter((profile) => profile.id !== profileId));
+				if (selectedProfileId === profileId) setSelectedProfileId("");
+				setStatusMessage(t("feedProfiles.deleteSuccess"));
+				return;
+			}
+			setProfiles((current) =>
+				current.map((profile) =>
+					profile.id === profileId
+						? { ...profile, archivedAt: result.profile?.archivedAt ?? new Date().toISOString() }
+						: profile,
+				),
+			);
+			setStatusMessage(t("feedProfiles.deleteArchived"));
 		});
 	}
 
@@ -584,6 +658,17 @@ export function ConfigurableFeedingPanel({
 													? ` · ${formatNumber(profile.pelletSizeMm)} mm`
 													: ""}
 											</p>
+											{profile.minAvgWeightG !== null && (
+												<p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+													{t("feedProfiles.growthBand", {
+														min: formatNumber(profile.minAvgWeightG),
+														max:
+															profile.maxAvgWeightG === null
+																? "∞"
+																: formatNumber(profile.maxAvgWeightG),
+													})}
+												</p>
+											)}
 											{profile.description && (
 												<p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
 													{profile.description}
@@ -625,6 +710,78 @@ export function ConfigurableFeedingPanel({
 												>
 													{t("feedProfiles.archive")}
 												</button>
+												{confirmProfileDeleteId === profile.id ? (
+													<>
+														<button
+															type="button"
+															onClick={() => submitDeleteProfile(profile.id)}
+															disabled={isPending}
+															className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 disabled:opacity-50 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
+														>
+															{t("feedProfiles.deleteConfirm")}
+														</button>
+														<button
+															type="button"
+															onClick={() => setConfirmProfileDeleteId(null)}
+															disabled={isPending}
+															className="rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200"
+														>
+															{t("feedProfiles.cancel")}
+														</button>
+													</>
+												) : (
+													<button
+														type="button"
+														onClick={() => setConfirmProfileDeleteId(profile.id)}
+														disabled={isPending}
+														className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
+													>
+														<Trash2 size={12} />
+														{t("feedProfiles.deleteType")}
+													</button>
+												)}
+											</>
+										)}
+										{archived && canWrite && (
+											<>
+												<button
+													type="button"
+													onClick={() => submitRestoreProfile(profile.id)}
+													disabled={isPending}
+													className="rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5"
+												>
+													{t("feedProfiles.restore")}
+												</button>
+												{confirmProfileDeleteId === profile.id ? (
+													<>
+														<button
+															type="button"
+															onClick={() => submitDeleteProfile(profile.id)}
+															disabled={isPending}
+															className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 disabled:opacity-50 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
+														>
+															{t("feedProfiles.deleteConfirm")}
+														</button>
+														<button
+															type="button"
+															onClick={() => setConfirmProfileDeleteId(null)}
+															disabled={isPending}
+															className="rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200"
+														>
+															{t("feedProfiles.cancel")}
+														</button>
+													</>
+												) : (
+													<button
+														type="button"
+														onClick={() => setConfirmProfileDeleteId(profile.id)}
+														disabled={isPending}
+														className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
+													>
+														<Trash2 size={12} />
+														{t("feedProfiles.deleteType")}
+													</button>
+												)}
 											</>
 										)}
 									</div>
@@ -637,20 +794,20 @@ export function ConfigurableFeedingPanel({
 				{/* #1046: standard feed types, added with one tap. Each profile
 				    keeps its own calibration run, so Grower's numbers are
 				    untouched when SMASS/Starter/Finisher are created. */}
-				{canWrite && missingStandardFeedTypes(activeProfiles).length > 0 && (
+				{canWrite && missingDefaultFeedTypes(activeProfiles).length > 0 && (
 					<div className="flex flex-wrap items-center gap-2">
 						<span className="text-xs font-medium text-gray-500 dark:text-gray-400">
 							{tSel("quickAdd")}
 						</span>
-						{missingStandardFeedTypes(activeProfiles).map((key) => (
+						{missingDefaultFeedTypes(activeProfiles).map((key) => (
 							<button
 								key={key}
 								type="button"
-								onClick={() => quickAddStandardType(key)}
+								onClick={() => quickAddDefaultType(key)}
 								disabled={isPending}
 								className="rounded-full border border-[#0A3D62]/30 px-3 py-1 text-xs font-bold text-[#0A3D62] transition-colors hover:bg-[#0A3D62]/5 disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#8fc0ea]/40 dark:text-[#8fc0ea] dark:hover:bg-[#8fc0ea]/10"
 							>
-								{getStandardFeedType(key).label}
+								{getDefaultFeedType(key).label}
 							</button>
 						))}
 					</div>
@@ -688,6 +845,36 @@ export function ConfigurableFeedingPanel({
 								className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
 							/>
 						</label>
+						<label className="flex flex-col gap-1 text-sm">
+							<span className="font-medium text-gray-700 dark:text-gray-300">
+								{t("feedProfiles.minAvgWeight")}
+							</span>
+							<input
+								type="number"
+								min="0"
+								step="1"
+								value={profileMin}
+								onChange={(event) => setProfileMin(event.target.value)}
+								className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+							/>
+						</label>
+						<label className="flex flex-col gap-1 text-sm">
+							<span className="font-medium text-gray-700 dark:text-gray-300">
+								{t("feedProfiles.maxAvgWeight")}
+							</span>
+							<input
+								type="number"
+								min="0"
+								step="1"
+								value={profileMax}
+								onChange={(event) => setProfileMax(event.target.value)}
+								placeholder={t("feedProfiles.noUpperLimit")}
+								className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+							/>
+						</label>
+						<p className="md:col-span-2 text-xs text-gray-500 dark:text-gray-400">
+							{t("feedProfiles.bandHint")}
+						</p>
 						<label className="flex flex-col gap-1 text-sm">
 							<span className="font-medium text-gray-700 dark:text-gray-300">
 								{t("feedProfiles.pelletSize")}

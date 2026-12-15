@@ -45,16 +45,16 @@ describe("computeDispenseAllGrams (#1046)", () => {
 		expect(result).toEqual({ ok: true, grams: 240 });
 	});
 
-	it("never exceeds the per-request sanity bound", () => {
+	it("never exceeds the 50,000 g per-request sanity bound", () => {
 		const result = computeDispenseAllGrams({
 			...BASE,
 			hopperLevelPercent: 100,
-			hopperCapacityG: 50_000,
-			remainingAllowanceG: 10_000,
+			hopperCapacityG: 100_000,
+			remainingAllowanceG: 60_000,
 			gramsPerSecond: 100,
-			maxDispenseMs: 300_000,
+			maxDispenseMs: 600_000,
 		});
-		expect(result.ok && result.grams).toBe(5_000);
+		expect(result).toEqual({ ok: true, grams: 50_000 });
 	});
 
 	it("floors fractional grams", () => {

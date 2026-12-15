@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../../firmware-main/config.h"
 #include "../../firmware-main/schedule.h"
 #include "../../firmware-main/safety.h"
 
@@ -42,6 +43,18 @@ static const char *kPausedResponse =
     "\"config_rev\":8,\"config_checksum\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\","
     "\"config\":{\"version\":2,\"rev\":8,\"schema_version\":2,\"paused\":true,\"schedules\":[]}}";
 
+// Values above the old 5,000 g / 300,000 ms schedule bounds, within the
+// widened config.h contract (daily <= 50,000 g, relay <= 3,600,000 ms).
+static const char *kWidenedScheduleResponse =
+    "{\"paused\":false,\"requires_v2\":true,\"schema_version\":2,"
+    "\"config_rev\":9,\"config_checksum\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\","
+    "\"config\":{\"version\":2,\"rev\":9,\"schema_version\":2,\"paused\":false,"
+    "\"schedules\":[{\"id\":\"sched-wide\",\"name\":\"Wide\",\"enabled\":true,"
+    "\"allocationMode\":\"custom\",\"feedingRatePct\":2,\"daysOfWeek\":127,"
+    "\"feedProfileId\":\"profile-wide\",\"calibrationRunId\":null,"
+    "\"gramsPerSecond\":4,\"dailyFeedG\":6000,"
+    "\"allocations\":[{\"timeLocal\":\"06:00\",\"grams\":6000,\"durationMs\":1500000}]}]}}";
+
 static ScheduleParseStatus parseResponse(const char *json, ScheduleConfig &out,
                                          const char *&rejected) {
   JsonDocument doc;
@@ -50,6 +63,37 @@ static ScheduleParseStatus parseResponse(const char *json, ScheduleConfig &out,
     rejected = "json";
     return ScheduleParseStatus::MALFORMED;
   }
+  rejected = nullptr;
+  return readScheduleResponse(doc, out, &rejected);
+}
+
+static ScheduleParseStatus parseSingleAllocation(float rateGps, float dailyFeedG, float grams,
+                                                 uint32_t durationMs, ScheduleConfig &out,
+                                                 const char *&rejected) {
+  JsonDocument doc;
+  doc["paused"] = false;
+  doc["requires_v2"] = true;
+  doc["schema_version"] = 2;
+  doc["config_rev"] = 12;
+  doc["config_checksum"] = kChecksum;
+  JsonObject cfg = doc["config"].to<JsonObject>();
+  cfg["version"] = 2;
+  cfg["rev"] = 12;
+  cfg["schema_version"] = 2;
+  cfg["paused"] = false;
+  JsonObject schedule = cfg["schedules"].to<JsonArray>().add<JsonObject>();
+  schedule["id"] = "sched-x";
+  schedule["enabled"] = true;
+  schedule["allocationMode"] = "custom";
+  schedule["feedingRatePct"] = 1;
+  schedule["daysOfWeek"] = 127;
+  schedule["feedProfileId"] = "profile-x";
+  schedule["gramsPerSecond"] = rateGps;
+  schedule["dailyFeedG"] = dailyFeedG;
+  JsonObject allocation = schedule["allocations"].to<JsonArray>().add<JsonObject>();
+  allocation["timeLocal"] = "06:00";
+  allocation["grams"] = grams;
+  allocation["durationMs"] = durationMs;
   rejected = nullptr;
   return readScheduleResponse(doc, out, &rejected);
 }
@@ -192,10 +236,11 @@ void test_invalid_schedule_fields_are_rejected_without_partial_apply() {
       "\"config\":{\"version\":2,\"rev\":1,\"schema_version\":2,\"paused\":false,"
       "\"schedules\":[{\"id\":\"s1\",\"enabled\":true,\"allocationMode\":\"custom\","
       "\"feedingRatePct\":1,\"daysOfWeek\":127,\"feedProfileId\":\"p\","
-      "\"gramsPerSecond\":4,\"dailyFeedG\":6000,"
-      "\"allocations\":[{\"timeLocal\":\"06:00\",\"grams\":6000,\"durationMs\":300000}]}]}}";
+      "\"gramsPerSecond\":4,\"dailyFeedG\":50001,"
+      "\"allocations\":[{\"timeLocal\":\"06:00\",\"grams\":10,\"durationMs\":2500}]}]}}";
   TEST_ASSERT_EQUAL_INT((int)ScheduleParseStatus::OUT_OF_RANGE,
                         (int)parseResponse(overDay, config, rejected));
+  TEST_ASSERT_EQUAL_STRING("dailyFeedG", rejected);
 
   const char *duplicateTimes =
       "{\"paused\":false,\"requires_v2\":true,\"schema_version\":2,\"config_rev\":1,"
@@ -216,10 +261,11 @@ void test_invalid_schedule_fields_are_rejected_without_partial_apply() {
       "\"config\":{\"version\":2,\"rev\":1,\"schema_version\":2,\"paused\":false,"
       "\"schedules\":[{\"id\":\"s1\",\"enabled\":true,\"allocationMode\":\"equal\","
       "\"feedingRatePct\":1,\"daysOfWeek\":127,\"feedProfileId\":\"p\","
-      "\"gramsPerSecond\":4,\"dailyFeedG\":10,"
-      "\"allocations\":[{\"timeLocal\":\"06:00\",\"grams\":10,\"durationMs\":300001}]}]}}";
+      "\"gramsPerSecond\":0.5,\"dailyFeedG\":2000,"
+      "\"allocations\":[{\"timeLocal\":\"06:00\",\"grams\":2000,\"durationMs\":4000000}]}]}}";
   TEST_ASSERT_EQUAL_INT((int)ScheduleParseStatus::OUT_OF_RANGE,
                         (int)parseResponse(tooLongDuration, config, rejected));
+  TEST_ASSERT_EQUAL_STRING("durationMs", rejected);
 
   const char *badRate =
       "{\"paused\":false,\"requires_v2\":true,\"schema_version\":2,\"config_rev\":1,"
@@ -307,6 +353,90 @@ void test_envelope_limits_reject_oversized_schedules() {
   TEST_ASSERT_EQUAL_INT((int)ScheduleParseStatus::OUT_OF_RANGE,
                         (int)readScheduleResponse(doc, config, &rejected));
   TEST_ASSERT_EQUAL_STRING("schedules", rejected);
+}
+
+void test_widened_schedule_envelope_accepts_values_above_old_caps() {
+  TEST_ASSERT_EQUAL_FLOAT(50000.0f, kScheduleHardMaxGramsPerDay);
+  TEST_ASSERT_EQUAL_FLOAT(50000.0f, kScheduleHardMaxGramsPerDose);
+  TEST_ASSERT_EQUAL_UINT32(3600000UL, kScheduleHardMaxDispenseMs);
+
+  // 6,000 g per dose/day and a 1,500,000 ms relay were rejected before #1049.
+  ScheduleConfig config = emptyScheduleConfig();
+  const char *rejected = nullptr;
+  const ScheduleParseStatus status = parseResponse(kWidenedScheduleResponse, config, rejected);
+  TEST_ASSERT_EQUAL_INT((int)ScheduleParseStatus::OK, (int)status);
+  TEST_ASSERT_NULL(rejected);
+  TEST_ASSERT_EQUAL_UINT8(1, config.scheduleCount);
+  const DeviceSchedule &schedule = config.schedules[0];
+  TEST_ASSERT_EQUAL_STRING("sched-wide", schedule.id);
+  TEST_ASSERT_EQUAL_FLOAT(6000.0f, schedule.dailyFeedG);
+  TEST_ASSERT_EQUAL_FLOAT(6000.0f, schedule.allocations[0].grams);
+  TEST_ASSERT_EQUAL_UINT32(1500000UL, schedule.allocations[0].durationMs);
+
+  // Envelope boundaries themselves are accepted.
+  ScheduleConfig boundary = emptyScheduleConfig();
+  TEST_ASSERT_EQUAL_INT(
+      (int)ScheduleParseStatus::OK,
+      (int)parseSingleAllocation(50.0f, 50000.0f, 50000.0f, 1000000UL, boundary, rejected));
+  TEST_ASSERT_EQUAL_FLOAT(50000.0f, boundary.schedules[0].allocations[0].grams);
+
+  boundary = emptyScheduleConfig();
+  TEST_ASSERT_EQUAL_INT(
+      (int)ScheduleParseStatus::OK,
+      (int)parseSingleAllocation(4.0f, 14400.0f, 14400.0f, 3600000UL, boundary, rejected));
+  TEST_ASSERT_EQUAL_UINT32(3600000UL, boundary.schedules[0].allocations[0].durationMs);
+}
+
+void test_widened_schedule_envelope_rejects_absurd_values() {
+  ScheduleConfig config = emptyScheduleConfig();
+  const char *rejected = nullptr;
+
+  // Daily total above the 50,000 g sanity envelope.
+  TEST_ASSERT_EQUAL_INT(
+      (int)ScheduleParseStatus::OUT_OF_RANGE,
+      (int)parseSingleAllocation(4.0f, 50001.0f, 10.0f, 2500UL, config, rejected));
+  TEST_ASSERT_EQUAL_STRING("dailyFeedG", rejected);
+
+  // Single allocation above the 50,000 g sanity envelope.
+  TEST_ASSERT_EQUAL_INT(
+      (int)ScheduleParseStatus::OUT_OF_RANGE,
+      (int)parseSingleAllocation(50.0f, 50000.0f, 50001.0f, 1000020UL, config, rejected));
+  TEST_ASSERT_EQUAL_STRING("grams", rejected);
+
+  // Relay duration above the 3,600,000 ms sanity envelope.
+  TEST_ASSERT_EQUAL_INT(
+      (int)ScheduleParseStatus::OUT_OF_RANGE,
+      (int)parseSingleAllocation(0.5f, 2000.0f, 2000.0f, 4000000UL, config, rejected));
+  TEST_ASSERT_EQUAL_STRING("durationMs", rejected);
+}
+
+void test_scheduled_dose_at_daily_unlimited_is_not_zeroed() {
+  ScheduleConfig config = emptyScheduleConfig();
+  const char *rejected = nullptr;
+  TEST_ASSERT_EQUAL_INT((int)ScheduleParseStatus::OK,
+                        (int)parseResponse(kWidenedScheduleResponse, config, rejected));
+  const DeviceSchedule &schedule = config.schedules[0];
+  const ScheduleAllocation &allocation = schedule.allocations[0];
+
+  DeviceConfig device = defaultDeviceConfig();
+  device.maxGramsPerDay = 0.0f;  // unlimited
+  device.maxDispenseMs = 3600000.0f;
+  DispenseLimits limits;
+  limits.minGapMs = 1000UL;
+  limits.maxPerHour = 0;
+  limits.maxGramsPerDose = effectiveMaxGramsPerDoseAtRate(device, schedule.gramsPerSecond);
+  limits.maxGramsPerDay = device.maxGramsPerDay;
+  limits.maxDispenseMs = (unsigned long)device.maxDispenseMs;
+  limits.minPulseMs = (unsigned long)device.motorMinPulseMs;
+
+  // The schedule path's explicit-duration bound is relay time only at daily 0,
+  // never zero, and the shared gate accepts the scheduled dose.
+  TEST_ASSERT_EQUAL_FLOAT(14400.0f, limits.maxGramsPerDose);
+  DispenseGate gate;
+  gate.configure(limits);
+  TEST_ASSERT_EQUAL_INT((int)Refusal::NONE,
+                        (int)gate.evaluate(1000, allocation.grams, allocation.durationMs,
+                                          100000.0f, limits));
 }
 
 void test_weekday_mask_monday_bit_zero() {
@@ -404,6 +534,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_response_envelope_must_match_payload);
   RUN_TEST(test_invalid_schedule_fields_are_rejected_without_partial_apply);
   RUN_TEST(test_envelope_limits_reject_oversized_schedules);
+  RUN_TEST(test_widened_schedule_envelope_accepts_values_above_old_caps);
+  RUN_TEST(test_widened_schedule_envelope_rejects_absurd_values);
+  RUN_TEST(test_scheduled_dose_at_daily_unlimited_is_not_zeroed);
   RUN_TEST(test_weekday_mask_monday_bit_zero);
   RUN_TEST(test_due_allocation_respects_weekday_and_fired_flag);
   RUN_TEST(test_execution_key_is_deterministic);

@@ -292,11 +292,17 @@ describe("setFeatureFlag", () => {
 });
 
 describe("feeding-cap readers clamp to the hard maximum", () => {
-	it("caps a hand-edited relay time at the hard maximum", () => {
-		expect(normalizeFeedingCaps({ maxDispenseMs: 999_999, dailyCapFactor: 5 })).toEqual({
+	it("caps a hand-edited relay time at the 1-hour hard maximum", () => {
+		expect(
+			normalizeFeedingCaps({
+				maxDispenseMs: FEEDING_CAPS_HARD_MAX.maxDispenseMs + 1,
+				dailyCapFactor: 5,
+			}),
+		).toEqual({
 			maxDispenseMs: FEEDING_CAPS_HARD_MAX.maxDispenseMs,
 			dailyCapFactor: FEEDING_CAPS_HARD_MAX.dailyCapFactor,
 		});
+		expect(FEEDING_CAPS_HARD_MAX.maxDispenseMs).toBe(3_600_000);
 	});
 
 	it("raises values below the minimum and falls back for garbage", () => {
@@ -318,7 +324,12 @@ describe("feeding-cap readers clamp to the hard maximum", () => {
 	it("accepts only values inside the writable window", () => {
 		expect(isWithinFeedingCaps(CAPS)).toBe(true);
 		expect(isWithinFeedingCaps(FEEDING_CAPS_DEFAULTS)).toBe(true);
-		expect(isWithinFeedingCaps({ maxDispenseMs: 300_001, dailyCapFactor: 1 })).toBe(false);
+		expect(
+			isWithinFeedingCaps({
+				maxDispenseMs: FEEDING_CAPS_HARD_MAX.maxDispenseMs + 1,
+				dailyCapFactor: 1,
+			}),
+		).toBe(false);
 		expect(isWithinFeedingCaps({ maxDispenseMs: 60_000, dailyCapFactor: 1.01 })).toBe(false);
 	});
 
@@ -329,9 +340,14 @@ describe("feeding-cap readers clamp to the hard maximum", () => {
 		expect(resolveDailyCapG({ hopperCapacityG: 1_000 })).toBe(1_000);
 		// The platform factor is clamped to 1, so it cannot raise the default.
 		expect(resolveDailyCapG({ hopperCapacityG: 10_000, dailyCapFactor: 5 })).toBe(2_000);
-		// A raised ceiling is honoured up to the hard guard.
+		// A raised ceiling is honoured up to the #1049 configurable envelope;
+		// 0 is unlimited and is not lowered by the factor or hopper.
 		expect(resolveDailyCapG({ configuredCapG: 5_000, hopperCapacityG: 10_000 })).toBe(5_000);
-		expect(resolveDailyCapG({ configuredCapG: 6_000 })).toBe(5_000);
+		expect(resolveDailyCapG({ configuredCapG: 50_000 })).toBe(50_000);
+		expect(resolveDailyCapG({ configuredCapG: 60_000 })).toBe(50_000);
+		expect(
+			resolveDailyCapG({ configuredCapG: 0, hopperCapacityG: 1_000, dailyCapFactor: 0.5 }),
+		).toBe(0);
 	});
 });
 
@@ -460,10 +476,26 @@ describe("setFirmwareGates (I-100)", () => {
 		});
 	});
 
-	it("refuses a value outside the envelope", async () => {
-		const result = await setFirmwareGates({ min_dispense_gap_s: 1 }, REASON);
+	it("refuses a value outside the widened #1049 envelope", async () => {
+		// min_dispense_gap_s now allows 1..3600, so 0 is the out-of-range case.
+		const result = await setFirmwareGates({ min_dispense_gap_s: 0 }, REASON);
 		expect(result).toEqual({ error: expect.stringContaining("min_dispense_gap_s") });
 		expect(tx.platformSetting.upsert).not.toHaveBeenCalled();
+	});
+
+	it("accepts the widened #1049 gate bounds including unlimited hourly dispenses", async () => {
+		const result = await setFirmwareGates(
+			{ min_dispense_gap_s: 1, max_dispenses_per_hour: 0 },
+			REASON,
+		);
+		expect(result).toEqual({
+			success: true,
+			value: expect.objectContaining({ min_dispense_gap_s: 1, max_dispenses_per_hour: 0 }),
+		});
+		expect(tx.platformSetting.upsert).toHaveBeenCalled();
+
+		const tooMany = await setFirmwareGates({ max_dispenses_per_hour: 61 }, REASON);
+		expect(tooMany).toEqual({ error: expect.stringContaining("max_dispenses_per_hour") });
 	});
 
 	it("refuses a fractional value in a whole-number gate", async () => {

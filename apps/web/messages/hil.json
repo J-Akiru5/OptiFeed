@@ -22,6 +22,20 @@
 			"selected": "Napili",
 			"saveSuccess": "Na-save ang feed profile.",
 			"archiveSuccess": "Na-archive ang feed profile. Ang mga nakaagi nga feed may link gihapon.",
+			"createSuccess": "Feed type created.",
+			"managerHint": "Feed types are editable. Rename them, change their growth band, or delete them.",
+			"minAvgWeight": "Minimum average fish weight (g)",
+			"maxAvgWeight": "Maximum average fish weight (g)",
+			"noUpperLimit": "No upper limit",
+			"bandHint": "Leave both growth-band fields blank to use this type only manually or in a schedule.",
+			"growthBand": "{min} - {max} g average",
+			"delete": "Delete",
+			"deleteType": "Delete feed type",
+			"deleteConfirm": "Confirm delete",
+			"deleteSuccess": "Feed type deleted.",
+			"deleteArchived": "Feed type has history, so it was archived instead.",
+			"restore": "Restore",
+			"restoreSuccess": "Feed type restored.",
 			"error": "Indi ma-save ang feed profile."
 		},
 		"calibrations": {
@@ -1209,7 +1223,9 @@
 			"hopperLow": "Manubo ang hopper level ({level}%). Paminsaron ang pag-refill madali.",
 			"hopperCritical": "Grabe kamanubo ang hopper level ({level}%)! Mag-refill agud malikawan ang wala nga pagpakaon.",
 			"limitHint": "Limit sang Feed Now: {limit} g ({reason}).",
+			"limitHintUnlimited": "Wala sing adlaw-adlaw nga limit sang gramo ang Feed Now (unlimited).",
 			"limitInputHint": "Isulod ang pinakamataas {limit} g — natirang daily ceiling sang subong.",
+			"limitInputHintUnlimited": "Isulod ang dosis nga ibubo - wala sing naka-set nga daily ceiling.",
 			"limitReasonDaily": "natirang daily ceiling",
 			"changeInSettings": "Ilisan sa Settings > Pond ukon ang device daily ceiling sa Settings > Hardware.",
 			"limitClamped": "Nagapadala sang {grams}, ginkapon sang natirang daily ceiling sang subong.",
@@ -2402,12 +2418,33 @@
 			"hopperCalibration": "Pag-calibrate sang Hopper",
 			"hopperCalibrationDesc": "I-set ang distansya sang ultrasonic sensor para sa imo hopper. Ginagamit para sa pagkalkula sang lebel kag nabilin nga mga adlaw.",
 			"dailyCeiling": "Limit sang pakaon sa isa ka adlaw",
-			"dailyCeilingDesc": "Ang pinakamadamo nga pakaon nga maibubo sang feeder sa isa ka adlaw (Asia/Manila). 2,000 g ang default; indi puede magsobra sa 5,000 g.",
+			"dailyCeilingDesc": "Ang pinakamadamo nga pakaon nga maibubo sang feeder sa isa ka adlaw (Asia/Manila). 2,000 g ang default; i-check ang Unlimited para wala sing daily limit (i-store bilang 0).",
 			"dailyCeilingLabel": "Limit (g/adlaw)",
-			"dailyCeilingHint": "Default 2000 g. Halin 500 tubtob 5,000 g.",
+			"dailyCeilingHint": "Default 2000 g. Halin 1 tubtob 50000 g, ukon i-check ang Unlimited para wala sing daily limit.",
 			"dailyCeilingSave": "I-save ang limit",
 			"dailyCeilingSaved": "Naisave ang limit sang pakaon.",
 			"dailyCeilingError": "Indi maisave ang limit sang pakaon.",
+			"dailyCeilingUnlimited": "Unlimited (wala sing daily limit)",
+			"dispensingLimits": "Mga limitasyon sa pagdispense",
+			"dispensingLimitsDesc": "Mag-set sang opsyonal nga per-device nga guard para sa oras-oras nga dosis, pinakamalip-ot nga agwat, relay time kag motor pulse. Ibilin blangko ang field para gamiton ang platform/firmware default.",
+			"dispensingLimitsMaxPerHourLabel": "Pinakamadamo nga dispense kada oras (1-60, 0 = unlimited)",
+			"dispensingLimitsMaxPerHourHint": "1-60 ka bug-os nga dispense kada oras. Ibilin blangko para gamiton ang default.",
+			"dispensingLimitsMinGapLabel": "Pinakamubo nga agwat sa ulot sang dispense (s)",
+			"dispensingLimitsMinGapHint": "Bug-os nga segundo halin 1 tubtob 3600. Ibilin blangko para gamiton ang default.",
+			"dispensingLimitsMaxRelayLabel": "Pinakamalaba nga oras sang relay kada dose (s)",
+			"dispensingLimitsMaxRelayHint": "Bug-os nga segundo halin 5 tubtob 3600 para sa isa ka dose. Ibilin blangko para gamiton ang default.",
+			"dispensingLimitsMotorPulseLabel": "Pinakamubo nga motor pulse (ms)",
+			"dispensingLimitsMotorPulseHint": "Bug-os nga milliseconds halin 50 tubtob 2000. Ibilin blangko para gamiton ang default.",
+			"dispensingLimitsSave": "I-save ang dispensing limits",
+			"dispensingLimitsReset": "I-reset sa defaults",
+			"dispensingLimitsSaved": "Naisave ang dispensing limits.",
+			"dispensingLimitsError": "Indi maisave ang dispensing limits.",
+			"dispensingLimitsUsingDefault": "Ginagamit karon ang default: {value}.",
+			"dispensingLimitsUsingValue": "Karon nga setting: {value}.",
+			"dispensingLimitsPerHourValue": "{value} kada oras",
+			"dispensingLimitsSecondsValue": "{value} s",
+			"dispensingLimitsMillisecondsValue": "{value} ms",
+			"dispensingLimitsUnlimited": "Unlimited",
 			"buttonFeed": "Kantidad sang pakaon sa button",
 			"buttonFeedDesc": "Kon pila ka pakaon ang mabubo sa isa ka pagpindot sang physical button sang feeder. Ipadala ini sa device sa sunod nga poll.",
 			"buttonFeedLabel": "Dose sa isa ka pagpindot (g)",
@@ -3397,6 +3434,9 @@
 		"adminCalibration": {
 			"title": "Calibrasyon sang Pagkaon",
 			"description": "I-calibrate ang kada klase sang pagkaon agud ang bawat dispense gamit ang nabantayan nga rate.",
+			"feedTypesTitle": "Feed types",
+			"feedTypesDesc": "Create, rename, change the growth band, or delete feed types. The calibration below follows the selected type.",
+			"noFeedTypes": "No feed types yet. Create one above, then calibrate it.",
 			"settingsDesc": "Ang kasamtangan nga parametros sang pag-calibrate para sa SMASS, Starter, Finisher kag Grower, upod ang test sang pag-calibrate nga ma-run kag ma-save.",
 			"open": "I-abre ang pahina sang Pag-calibrate",
 			"backToSettings": "Balik sa mga setting",
@@ -4570,12 +4610,12 @@
 			},
 			"safety": {
 				"title": "Mga safety cap sang pagpakaon",
-				"description": "Server-side nga ceiling para sa tanan nga feed command. Pwede lang ini ipaubos sa hard-coded maximum, indi pwede ipataas.",
+				"description": "Server-side nga ceiling para sa tanan nga feed command. Pwede ini huguton sa sulod sang naka-compile nga firmware envelope, pero indi gid mapataas labaw sini.",
 				"maxDispenseLabel": "Pinakalawig nga relay time (ms)",
 				"maxDispenseHint": "Bug-os nga millisecond halin {min} hasta {max}.",
 				"dailyCapLabel": "Factor sang adlaw-adlaw nga allowance",
 				"dailyCapHint": "Fraction halin {min} hasta {max} sang hard daily cap.",
-				"hardMaxNote": "Hard-coded maximum: {ms} ms kada dose kag factor nga {factor}. Ang reader permi nagagamit sang mas manubo sa setting kag hard maximum.",
+				"hardMaxNote": "Permanente nga envelope: {ms} ms kada dose, kag factor nga {factor} nga ginagamit lamang sa finite nga daily cap.",
 				"save": "I-save ang safety caps",
 				"saved": "Na-save ang safety cap sang pagpakaon.",
 				"invalid": "Tsekan ang duha ka value: dapat sa sulod sang allowed range."
@@ -4651,15 +4691,15 @@
 			},
 			"firmwareGates": {
 				"title": "Mga limitasyon sang firmware para sa kaluwasan",
-				"description": "Ang mga limitasyon nga ginapatuman sang feeder sa uma. Ang tagsa ka balor yara sa sulod sang permanente nga safety envelope: puede mo ini huguton ukon huklason sa sulod sini, pero wala sing setting diri ang makapatay sang guard.",
+				"description": "Ang mga limitasyon nga ginapatuman sang feeder sa uma. Ang tagsa ka balor yara sa sulod sang permanente nga safety envelope; ang 0 unlimited lamang para sa adlaw-adlaw nga gramo kag oras-oras nga dosis, samtang nagapadayon ang minimum gap, relay, motor floor kag physical interlocks.",
 				"fields": {
 					"min_dispense_gap_s": {
 						"label": "Pinakamalip-ot nga pagitan sang mga dosis (s)",
-						"hint": "Bug-os nga segundo halin {min} hasta {max}. Indi gid magbaton ang firmware sang kubos sa 10 s."
+						"hint": "Bug-os nga segundo halin {min} hasta {max}. Indi gid magbaton ang firmware sang kubos sa 1 s."
 					},
 					"max_dispenses_per_hour": {
 						"label": "Pinakamataas nga dosis kada nagaligid nga oras",
-						"hint": "Bug-os nga numero halin {min} hasta {max}. Indi gid magbaton ang firmware sang sobra sa 6."
+						"hint": "Bug-os nga numero halin {min} hasta {max}. 0 ang buot silingon unlimited. Kon indi 0, indi gid magbaton ang firmware sang sobra sa 60."
 					},
 					"brownout_hold_s": {
 						"label": "Hold pagkatapos sang brownout (s)",
@@ -4694,7 +4734,7 @@
 				"saved": "Na-save ang mga limitasyon sang firmware. Makita ini sang mga device sa ila masunod nga poll.",
 				"invalidField": "{field} dapat yara sa {min} hasta {max}.",
 				"failed": "Indi ma-save ang mga limitasyon sang firmware.",
-				"note": "Ginailapat sang mga device ang pagbag-o sa ila masunod nga poll (mga kada 5 s). Ang permanente nga envelope — relay on-time, ang 5,000 g nga adlaw-adlaw nga hard guard, ang relay overrun trip kag ang mga pin — naka-compile sa firmware kag indi gid madugangan halin diri."
+				"note": "Ginailapat sang mga device ang pagbag-o sa ila masunod nga poll (mga kada 5 s). Ang naka-compile nga envelope - 1 s nga pinakamalip-ot nga agwat, hasta 3,600,000 ms nga relay, 50,000 g/adlaw ukon 60 ka dosis/oras - kaupod sang relay-overrun, safe-mode, brownout kag pin guards, indi malapas halin diri. Ang 0 unlimited lamang para sa adlaw-adlaw nga gramo kag oras-oras nga dosis."
 			},
 			"otaPolicy": {
 				"title": "Polisiya sang OTA rollout",
@@ -4717,12 +4757,12 @@
 						"hint": "Bug-os nga minuto halin {min} tubtob {max}. Wala sing dose nga ginaschedule sa sini kalapit sa update."
 					},
 					"ota_window_start_min": {
-						"label": "Pagsugod sang quiet window (minuto sang adlaw)",
-						"hint": "Bug-os nga minuto halin {min} tubtob {max}, ginabilang halin sa tungang gab-i. Dapat una sa katapusan sang window."
+						"label": "Pagsugod sang OTA window (minuto pagkatapos sang tungang gab-i)",
+						"hint": "Bug-os nga minuto halin {min} tubtob {max}. 600 = 10:00 kag 900 = 15:00. Dapat una sa katapusan sang window."
 					},
 					"ota_window_end_min": {
-						"label": "Katapusan sang quiet window (minuto sang adlaw)",
-						"hint": "Bug-os nga minuto halin {min} tubtob {max}, ginabilang halin sa tungang gab-i. Dapat matapos pagkatapos sang pagsugod sang window."
+						"label": "Katapusan sang OTA window (minuto pagkatapos sang tungang gab-i)",
+						"hint": "Bug-os nga minuto halin {min} tubtob {max}. 600 = 10:00 kag 900 = 15:00. Dapat matapos pagkatapos sang pagsugod sang window."
 					},
 					"ota_min_free_heap_bytes": {
 						"label": "Pinakamababa nga libre nga heap bag-o mag-update (bytes)",
@@ -5459,7 +5499,7 @@
 			"exceptionsTitle": "Mga aksyon nga wala sing step-up",
 			"exceptionsDescription": "Ginabag-o sini ang seting sang bug-os nga platform upod ang nakasulat nga rason kag audit nga may antes/despues. Mabalik ini kag wala nagatandog sang datos sang tenant, gani wala na nagapangayo sang password liwat.",
 			"notes": {
-				"feedingCaps": "Ang oras sang dispense kag ang inadlaw nga pagkain mabuhinan lamang sa idalom sang hard maximum. Mabalik, kinahanglan ang rason, may audit.",
+				"feedingCaps": "Ang oras sang dispense kag ang inadlaw nga pagkain yara sa sulod sang naka-compile nga firmware envelope. Mabalik, kinahanglan ang rason, may audit.",
 				"featureFlag": "Nagapaandar ukon nagapatay sang feature sang platform. Mabalik, kinahanglan ang rason, may audit.",
 				"firmwareGates": "Nagaset sang pinakamanubo nga firmware nga sarang maandar sang device. Mabalik, kinahanglan ang rason, may audit.",
 				"otaPolicy": "Ginabalhin ang OTA check, signal, window kag timeout limits sa sulod sang envelope sang firmware. Mabalik, kinahanglan ang rason, may audit.",
@@ -5700,7 +5740,8 @@
 			"settings-pond": "Ang pond settings may feeding rate, meals per day, sampling interval kag kadako sang punong. Ang pag-save nagapila sang pagbag-o sa feeder.",
 			"settings-calibration": "Ang rate calibration nagapagwa sang sukod nga dosis kag nagacorrect sang grams per second. Ang target check nagapagwa sang dosis nga imo timbangon, kag ginasulit hasta ang error lima ka porsyento lang.",
 			"settings-hopper": "Ang hopper calibration nagahimo sang distance reading sang sensor nga gramo, gamit ang full kag empty nga kataas, diametro sang tank kag densidad sang feed. Isulod ang diametro sang tank isa ka beses kag ang app na ang magakomputar sang kapasidad.",
-			"settings-daily-ceiling": "Ang limit sa adlaw amo ang pinakamadamo nga pakaon nga maibubo sang feeder sa isa ka adlaw. Nagasugod sa 2,000 g kag puede mapataas tubtob 5,000 g nga safety guard.",
+			"settings-daily-ceiling": "Ang limit sa adlaw amo ang pinakamadamo nga pakaon nga maibubo sang feeder sa isa ka adlaw. Nagasugod sa 2,000 g, puede mapataas tubtob 50,000 g, ukon i-set sa Unlimited.",
+			"settings-dispensing-limits": "Ang dispensing limits nagaset sang opsyonal nga per-device nga hourly cap, minimum gap, maximum relay run time kag motor pulse. Ibilin blangko ang field para gamiton ang platform default; ang 0 hourly nagakahulugan unlimited.",
 			"settings-recalibration": "Ibutang kon ano kasami dapat i-recalibrate ang feeder. Ginamarkahan sang app ang device nga overdue kon malabawan na ang interval.",
 			"settings-password": "Diri ka magbag-o sang password. Magapabilin ka nga naka-sign in sa sini nga device.",
 			"settings-notifications": "Ang notification settings nagapili kon diin nga alerts ang magwa sa app kag kon diin man ang mag-email.",

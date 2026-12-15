@@ -15,6 +15,12 @@ import {
 } from "@/lib/actions/feeding-schedules";
 import { formatFarmDateTime } from "@/lib/date-local";
 import {
+	type StandardFeedTypeKey,
+	getStandardFeedType,
+	missingStandardFeedTypes,
+	standardFeedTypeInput,
+} from "@/lib/feeding/feed-types";
+import {
 	CheckCircle2,
 	Clock,
 	Loader2,
@@ -123,6 +129,7 @@ export function ConfigurableFeedingPanel({
 	initialVersions,
 }: ConfigurableFeedingPanelProps) {
 	const t = useTranslations("feedingConfig");
+	const tSel = useTranslations("feedSelection");
 	const tDates = useTranslations("dates");
 	const router = useRouter();
 	const [isPending, startTransition] = useTransition();
@@ -227,6 +234,51 @@ export function ConfigurableFeedingPanel({
 			if (!selectedProfileId) setSelectedProfileId(saved.id);
 			if (!scheduleProfileId) setScheduleProfileId(saved.id);
 			resetProfileForm();
+			setStatusMessage(t("feedProfiles.saveSuccess"));
+		});
+	}
+
+	/**
+	 * #1046: one tap creates a standard feed type (SMASS, Starter, Grower,
+	 * Finisher) so each type gets its own calibration slot without the farmer
+	 * having to invent names. Types already covered are not offered twice.
+	 */
+	function quickAddStandardType(key: StandardFeedTypeKey) {
+		setErrorMessage(null);
+		setStatusMessage(null);
+		const input = standardFeedTypeInput(key);
+		startTransition(async () => {
+			const result = await runServerAction(
+				() =>
+					createFeedProfile({
+						deviceId,
+						name: input.name,
+						classification: input.classification,
+						pelletSizeMm: null,
+						description: input.description,
+					}),
+				t("feedProfiles.error"),
+			);
+			if (!result) return;
+			if (!result.success) {
+				setErrorMessage(result.error || t("feedProfiles.error"));
+				return;
+			}
+			const saved: ConfigurableProfile = {
+				id: result.profile.id,
+				name: result.profile.name,
+				classification: result.profile.classification,
+				pelletSizeMm: result.profile.pelletSizeMm,
+				description: result.profile.description,
+				archivedAt: result.profile.archivedAt,
+			};
+			setProfiles((current) => {
+				const exists = current.some((profile) => profile.id === saved.id);
+				return exists
+					? current.map((profile) => (profile.id === saved.id ? saved : profile))
+					: [...current, saved];
+			});
+			if (!selectedProfileId) setSelectedProfileId(saved.id);
 			setStatusMessage(t("feedProfiles.saveSuccess"));
 		});
 	}
@@ -580,6 +632,28 @@ export function ConfigurableFeedingPanel({
 							);
 						})}
 					</ul>
+				)}
+
+				{/* #1046: standard feed types, added with one tap. Each profile
+				    keeps its own calibration run, so Grower's numbers are
+				    untouched when SMASS/Starter/Finisher are created. */}
+				{canWrite && missingStandardFeedTypes(activeProfiles).length > 0 && (
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+							{tSel("quickAdd")}
+						</span>
+						{missingStandardFeedTypes(activeProfiles).map((key) => (
+							<button
+								key={key}
+								type="button"
+								onClick={() => quickAddStandardType(key)}
+								disabled={isPending}
+								className="rounded-full border border-[#0A3D62]/30 px-3 py-1 text-xs font-bold text-[#0A3D62] transition-colors hover:bg-[#0A3D62]/5 disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#8fc0ea]/40 dark:text-[#8fc0ea] dark:hover:bg-[#8fc0ea]/10"
+							>
+								{getStandardFeedType(key).label}
+							</button>
+						))}
+					</div>
 				)}
 
 				{canWrite && (

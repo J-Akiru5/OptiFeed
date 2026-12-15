@@ -1,26 +1,36 @@
 "use server";
 
+import { actionDenialResult, rethrowIfNavigationError } from "@/lib/auth/action-denial";
 import { requirePermission } from "@/lib/auth/permissions";
 import { getCurrentPondOwnerId, getCurrentUser, requireWriteAccess } from "@/lib/auth/session";
+import { requireTenantAdmin } from "@/lib/auth/tenant-admin";
 import {
 	type CalibrationHistoryFilter,
 	type CalibrationRunDto,
 	type CalibrationRunInput,
 	type FeedProfileDto,
 	type FeedProfileInput,
+	type FeedType,
+	type FeedTypeCalibrationDto,
+	type FeedTypeCalibrationInput,
 	calculateGramsPerSecond,
 	calibrationHistoryFilterSchema,
 	calibrationRunInputSchema,
 	calibrationRunSelect,
 	feedProfileInputSchema,
 	feedProfileSelect,
+	feedTypeCalibrationInputSchema,
+	isDispenseRateWithinEnvelope,
 	loadCalibrationRuns,
 	loadFeedProfiles,
 	loadLatestAcceptedCalibration,
+	selectProfileForFeedType,
+	summarizeFeedTypeCalibration,
 	toCalibrationRunDto,
 	toFeedProfileDto,
+	FEED_TYPES,
 } from "@/lib/feeding/profiles";
-import { formatZodError } from "@/lib/limits";
+import { formatZodError, GRAMS_PER_SECOND_MAX, GRAMS_PER_SECOND_MIN } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
@@ -48,6 +58,16 @@ export type CalibrationRunActionResult =
 	| ActionFailure;
 export type CalibrationRunListResult =
 	| { success: true; calibrations: CalibrationRunDto[] }
+	| ActionFailure;
+export type FeedTypeCalibrationListResult =
+	| {
+			success: true;
+			rows: FeedTypeCalibrationDto[];
+			devices: { id: string; label: string }[];
+	  }
+	| ActionFailure;
+export type FeedTypeCalibrationSaveResult =
+	| { success: true; calibration: CalibrationRunDto; feedType: FeedType; rateGPerSecond: number }
 	| ActionFailure;
 
 async function resolveFarmId(ownerId: string): Promise<string | null> {
@@ -518,5 +538,231 @@ export async function getLatestAcceptedCalibration(
 	} catch (error) {
 		console.error("Failed to select latest accepted calibration:", error);
 		return { success: false, error: "Could not select the latest accepted calibration." };
+	}
+}
+
+// ─── Admin feed-type calibration (issue #1047) ───────────────────────────────
+//
+// Both actions are gated on the tenant console role (`requireTenantAdmin`,
+// OWNER/ADMIN membership in an ACTIVE organization) on top of the permission
+// every other calibration write uses, so feed-type calibration is an
+// admin-only surface even though `manage_schedule` also reaches the operator
+// schedule page. Reads additionally fail closed through `readContext`
+// (`view_dashboard` + pond-owner scope); writes through `requireWriteAccess`
+// (role/view-as authority) exactly like the existing feed-profile actions.
+
+function round2(value: number): number {
+	return Math.round(value * 100) / 100;
+}
+
+function revalidateFeedTypeCalibration(): void {
+	revalidatePath("/[locale]/(admin)/admin/settings/calibration", "page");
+}
+
+/**
+ * The four feed types with each one's current calibration parameters: the
+ * matched profile (or a `missing_profile` flag), the accepted rate, the test
+ * basis, the last-calibrated timestamp, feeder coverage and pending tests.
+ * One farm-level row per catalogue entry, so the view can show uncalibrated
+ * types before an operator dispenses with them.
+ */
+export async function listFeedTypeCalibrations(): Promise<FeedTypeCalibrationListResult> {
+	try {
+		await requireTenantAdmin({ onDenied: "throw" });
+		const { ownerId, farmId } = await readContext();
+		if (!farmId) return { success: false, error: "Farm not found." };
+
+		const [profiles, devices] = await Promise.all([
+			loadFeedProfiles(farmId, false),
+			prisma.energyDevice.findMany({
+				where: { pond: { ownerId } },
+				orderBy: { createdAt: "asc" },
+				select: { id: true, label: true },
+			}),
+		]);
+		const deviceIds = devices.map((device) => device.id);
+
+		const rows: FeedTypeCalibrationDto[] = [];
+		for (const feedType of FEED_TYPES) {
+			const profile = selectProfileForFeedType(profiles, feedType);
+			if (!profile) {
+				rows.push(
+					summarizeFeedTypeCalibration({
+						feedType,
+						profile: null,
+						runs: [],
+						pendingCount: 0,
+						deviceCount: deviceIds.length,
+					}),
+				);
+				continue;
+			}
+			const [runs, pendingCount] = await Promise.all([
+				prisma.calibrationRun.findMany({
+					where: {
+						feedProfileId: profile.id,
+						accepted: true,
+						deviceId: { in: deviceIds },
+						device: { pond: { ownerId } },
+					},
+					orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+					select: calibrationRunSelect,
+				}),
+				prisma.calibrationRun.count({
+					where: {
+						feedProfileId: profile.id,
+						accepted: false,
+						deviceId: { in: deviceIds },
+						device: { pond: { ownerId } },
+					},
+				}),
+			]);
+			rows.push(
+				summarizeFeedTypeCalibration({
+					feedType,
+					profile,
+					runs: runs.map(toCalibrationRunDto),
+					pendingCount,
+					deviceCount: deviceIds.length,
+				}),
+			);
+		}
+		return { success: true, rows, devices };
+	} catch (error) {
+		rethrowIfNavigationError(error);
+		const denied = actionDenialResult(error);
+		if (denied) return denied;
+		console.error("Failed to list feed-type calibrations:", error);
+		return { success: false, error: "Could not load feed-type calibrations." };
+	}
+}
+
+/**
+ * Save one measured calibration test for one feed type.
+ *
+ * The feed type resolves to exactly one active profile on the caller's farm
+ * (`selectProfileForFeedType`), and the save is a single INSERT of a new
+ * accepted `CalibrationRun` for that profile — no existing run and no other
+ * profile is ever updated, which is what keeps saving SMASS from touching the
+ * Grower calibration. The computed rate must land inside the same 0.5–50 g/s
+ * envelope `config-compiler` enforces, so every value this action accepts is a
+ * value feeding can compile; zero, negative and out-of-range inputs are
+ * rejected with the measured rate in the message.
+ */
+export async function saveFeedTypeCalibration(
+	input: FeedTypeCalibrationInput,
+): Promise<FeedTypeCalibrationSaveResult> {
+	try {
+		await requireTenantAdmin({ onDenied: "throw" });
+		await requireWriteAccess();
+		await requirePermission("manage_schedule");
+		const { ownerId, farmId, actorId } = await writeContext();
+		if (!farmId) return { success: false, error: "Farm not found." };
+
+		const parsed = feedTypeCalibrationInputSchema.safeParse(input);
+		if (!parsed.success) return { success: false, error: formatZodError(parsed.error) };
+		const values = parsed.data;
+
+		let rate: number;
+		try {
+			rate = calculateGramsPerSecond(values.durationMs, values.measuredGrams);
+		} catch (error) {
+			return {
+				success: false,
+				error:
+					error instanceof Error
+						? error.message
+						: "The calibration test produced an invalid measured rate.",
+			};
+		}
+		if (!isDispenseRateWithinEnvelope(rate)) {
+			return {
+				success: false,
+				error: `Measured rate ${round2(rate)} g/s is outside the supported ${GRAMS_PER_SECOND_MIN}–${GRAMS_PER_SECOND_MAX} g/s range. Check the weighed output and test duration.`,
+			};
+		}
+
+		const profiles = await loadFeedProfiles(farmId, false);
+		const profile = selectProfileForFeedType(profiles, values.feedType);
+		if (!profile) {
+			return {
+				success: false,
+				error: `No active ${values.feedType} feed profile exists on this farm. Create the feed type profile before saving a calibration.`,
+			};
+		}
+
+		const device = await findAuditDevice(prisma, ownerId, values.deviceId);
+		if (!device) return { success: false, error: "Feeder not found for this farm." };
+
+		const previous = await prisma.calibrationRun.findFirst({
+			where: { deviceId: device.id, feedProfileId: profile.id, accepted: true },
+			orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+			select: { id: true, gramsPerSecondAfter: true },
+		});
+		const previousRate = previous?.gramsPerSecondAfter ?? null;
+		const errorPct =
+			previousRate !== null && previousRate > 0
+				? round2(((rate - previousRate) / previousRate) * 100)
+				: null;
+		const sessionId = crypto.randomUUID();
+
+		const calibration = await prisma.$transaction(async (tx) => {
+			const created = await tx.calibrationRun.create({
+				data: {
+					deviceId: device.id,
+					feedProfileId: profile.id,
+					sessionId,
+					attempt: 1,
+					kind: "RATE_TEST",
+					durationMs: values.durationMs,
+					measuredGrams: values.measuredGrams,
+					gramsPerSecondBefore: previousRate ?? 0,
+					gramsPerSecondAfter: rate,
+					errorPct,
+					accepted: true,
+					createdById: actorId,
+				},
+				select: calibrationRunSelect,
+			});
+			const dto = toCalibrationRunDto(created);
+			await tx.deviceStateEvent.create({
+				data: {
+					deviceId: device.id,
+					eventType: "feed_calibration_created",
+					source: "user",
+					actorId,
+					farmId,
+					metadata: {
+						calibrationRunId: created.id,
+						feedProfileId: profile.id,
+						feedType: values.feedType,
+						sessionId,
+						durationMs: values.durationMs,
+						measuredGrams: values.measuredGrams,
+						gramsPerSecond: rate,
+						accepted: true,
+						method: "admin_feed_type",
+						previousCalibrationRunId: previous?.id ?? null,
+						previousGramsPerSecond: previousRate,
+					},
+				},
+			});
+			return dto;
+		});
+
+		revalidateFeedProfiles();
+		revalidateFeedTypeCalibration();
+		return {
+			success: true,
+			calibration,
+			feedType: values.feedType,
+			rateGPerSecond: rate,
+		};
+	} catch (error) {
+		rethrowIfNavigationError(error);
+		const denied = actionDenialResult(error);
+		if (denied) return denied;
+		console.error("Failed to save feed-type calibration:", error);
+		return { success: false, error: "Could not save the calibration." };
 	}
 }

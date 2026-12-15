@@ -26,6 +26,8 @@ interface FeedNowButtonProps {
 	gramsPerSecond?: number;
 	/** Effective Feed Now ceiling (issue #387); the dose is capped to this. */
 	feedNowLimit?: FeedNowLimit | null;
+	/** Feed type that will be dispensed (#1046); shown before confirming. */
+	activeFeedTypeName?: string | null;
 	"data-onboard"?: string;
 }
 
@@ -41,10 +43,12 @@ export function FeedNowButton({
 	isFallow = false,
 	gramsPerSecond,
 	feedNowLimit = null,
+	activeFeedTypeName = null,
 	"data-onboard": dataOnboard,
 }: FeedNowButtonProps) {
 	const t = useTranslations("dashboard.feedNowModal");
 	const tBtn = useTranslations("button");
+	const tSel = useTranslations("feedSelection");
 
 	const [dispensing, setDispensing] = useState(false);
 	const [showConfirm, setShowConfirm] = useState(false);
@@ -215,6 +219,11 @@ export function FeedNowButton({
 								})}
 							</p>
 						</div>
+						{activeFeedTypeName && (
+							<p className="text-sm font-bold text-[#0A3D62] dark:text-[#8fc0ea]">
+								{tSel("activeFeedType", { name: activeFeedTypeName })}
+							</p>
+						)}
 						{feedNowLimit && (
 							<p
 								data-testid="feed-now-limit-hint"

@@ -1,6 +1,7 @@
 "use client";
 
 import { Link } from "@/i18n/routing";
+import { DispenseAllButton } from "@/components/feeding/dispense-all-button";
 import { requestFeed as requestFeedAction } from "@/lib/actions/energy";
 import { toggleDevicePause } from "@/lib/actions/schedule";
 import { type FeedNowLimit, formatFeedGrams } from "@/lib/limits-core";
@@ -19,6 +20,10 @@ interface ScheduleControlsProps {
 	canWrite?: boolean;
 	/** Remaining daily ceiling for Feed Now (issue #387 / #398); omitted falls back to the dose. */
 	feedNowLimit?: FeedNowLimit | null;
+	/** Feed type that will be dispensed (#1046); shown before confirming. */
+	activeFeedTypeName?: string | null;
+	/** Last known hopper level; null means the device never reported one. */
+	hopperLevelPercent?: number | null;
 }
 
 export function ScheduleControls({
@@ -28,10 +33,13 @@ export function ScheduleControls({
 	gramsPerSecond,
 	canWrite = true,
 	feedNowLimit = null,
+	activeFeedTypeName = null,
+	hopperLevelPercent = null,
 }: ScheduleControlsProps) {
 	const tBtn = useTranslations("button");
 	const tSch = useTranslations("dashboard.schedule");
 	const tModal = useTranslations("dashboard.feedNowModal");
+	const tSel = useTranslations("feedSelection");
 	const { online, reason, blockIfOffline } = useFeedCommandGuard();
 	const [isPaused, setIsPaused] = useState(initialIsPaused);
 	const [isPendingPause, startPauseTransition] = useTransition();
@@ -148,6 +156,11 @@ export function ScheduleControls({
 						<p className="text-sm text-gray-700 font-medium mb-3 dark:text-gray-300">
 							{tSch("dispensePrompt")}
 						</p>
+						{activeFeedTypeName && (
+							<p className="mb-3 text-xs font-bold text-[#0A3D62] dark:text-[#8fc0ea]">
+								{tSel("activeFeedType", { name: activeFeedTypeName })}
+							</p>
+						)}
 						<div className="flex gap-2">
 							<button
 								type="button"
@@ -213,6 +226,14 @@ export function ScheduleControls({
 						})}
 					</p>
 				)}
+				{/* #1046: empty the hopper in one action, on the same control card. */}
+				<DispenseAllButton
+					deviceId={deviceId}
+					canWrite={canWrite}
+					hopperLevelPercent={hopperLevelPercent}
+					activeFeedTypeName={activeFeedTypeName}
+					className="mt-4 w-full"
+				/>
 			</div>
 		</div>
 	);

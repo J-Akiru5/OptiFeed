@@ -1,4 +1,23 @@
 {
+	"feedProfiles": {
+		"title": "Mga profile ng pakain",
+		"name": "Pangalan ng profile ng pakain",
+		"classification": "Klasipikasyon ng pakain",
+		"pelletSizeMm": "Sukat ng pellet (mm)",
+		"description": "Paglalarawan",
+		"archive": "I-archive ang profile ng pakain",
+		"calibrationHistory": "Kasaysayan ng kalibrasyon",
+		"errors": {
+			"notFound": "Hindi makita ang profile ng pakain.",
+			"duplicateName": "May profile ng pakain na may ganitong pangalan na.",
+			"archivedReadOnly": "Hindi maaaring i-edit ang naka-archive na mga profile ng pakain.",
+			"deviceNotFound": "Hindi makita ang feeder para sa farm na ito.",
+			"activeRequired": "Kailangan ng aktibong profile ng pakain para sa kalibrasyon.",
+			"calibrationNotFound": "Hindi makita ang record ng kalibrasyon.",
+			"noAcceptedCalibration": "Walang tinanggap na kalibrasyon para sa profile ng pakain at feeder na ito.",
+			"invalidCalibrationRate": "Ang pinakabagong tinanggap na kalibrasyon ay walang wastong measured rate."
+		}
+	},
 	"nav": {
 		"dashboard": "Dashboard",
 		"schedule": "Iskedyul",

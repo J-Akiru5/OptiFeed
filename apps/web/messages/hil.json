@@ -1,4 +1,23 @@
 {
+	"feedProfiles": {
+		"title": "Mga profile sang pakaon",
+		"name": "Ngalan sang profile sang pakaon",
+		"classification": "Klasipikasyon sang pakaon",
+		"pelletSizeMm": "Gidak-on sang pellet (mm)",
+		"description": "Paglaragway",
+		"archive": "I-archive ang profile sang pakaon",
+		"calibrationHistory": "Historya sang calibration",
+		"errors": {
+			"notFound": "Wala makit-i ang profile sang pakaon.",
+			"duplicateName": "May profile sang pakaon nga may amo ini nga ngalan.",
+			"archivedReadOnly": "Indi ma-edit ang naka-archive nga mga profile sang pakaon.",
+			"deviceNotFound": "Wala makit-i ang feeder para sa sini nga farm.",
+			"activeRequired": "Kinahanglan ang aktibo nga profile sang pakaon para sa calibration.",
+			"calibrationNotFound": "Wala makit-i ang record sang calibration.",
+			"noAcceptedCalibration": "Wala sang accepted nga calibration para sa sini nga profile sang pakaon kag feeder.",
+			"invalidCalibrationRate": "Ang pinakabag-o nga accepted nga calibration wala sang husto nga measured rate."
+		}
+	},
 	"legal": {
 		"eyebrow": "Legal",
 		"backHome": "Balik sa home",

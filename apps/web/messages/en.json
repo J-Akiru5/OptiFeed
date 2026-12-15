@@ -1,4 +1,23 @@
 {
+	"feedProfiles": {
+		"title": "Feed profiles",
+		"name": "Feed profile name",
+		"classification": "Feed classification",
+		"pelletSizeMm": "Pellet size (mm)",
+		"description": "Description",
+		"archive": "Archive feed profile",
+		"calibrationHistory": "Calibration history",
+		"errors": {
+			"notFound": "Feed profile not found.",
+			"duplicateName": "A feed profile with this name already exists.",
+			"archivedReadOnly": "Archived feed profiles cannot be edited.",
+			"deviceNotFound": "Feeder not found for this farm.",
+			"activeRequired": "An active feed profile is required for calibration.",
+			"calibrationNotFound": "Calibration record not found.",
+			"noAcceptedCalibration": "No accepted calibration exists for this feed profile and feeder.",
+			"invalidCalibrationRate": "The latest accepted calibration has no valid measured rate."
+		}
+	},
 	"legal": {
 		"eyebrow": "Legal",
 		"backHome": "Back to home",

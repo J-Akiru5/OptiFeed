@@ -63,3 +63,9 @@ PR #1004 (`feat/safe-mode-supervised-override`) touches the hardware page, `app/
 ## Status log
 
 - 2026-12-15: Mission created, branch/worktree established, architecture and audit recorded, #1043 opened.
+
+### T2/T5a backend slice — 2026-12-15
+
+- Added owner/farm-scoped feed profile list/create/edit/archive actions, DTO loaders, validation and transactional `DeviceStateEvent` audit entries. Archive is idempotent and does not delete historical links.
+- Added feed-specific calibration create/list/approve actions with measured-rate calculation, immutable approval history and deterministic latest-accepted selection. Missing or invalid accepted rates return explicit errors; no device/default rate is substituted.
+- Added focused pure/action tests and feed-profile locale keys. Verified with 57 passing targeted/i18n tests, web typecheck and scoped Biome checks. Schedules, FCR, frontend and firmware are unchanged.

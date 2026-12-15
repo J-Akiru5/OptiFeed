@@ -139,6 +139,7 @@ export function ConfigurableFeedingPanel({
 	const [isPending, startTransition] = useTransition();
 
 	const [profiles, setProfiles] = useState(initialProfiles);
+	const [confirmProfileDeleteId, setConfirmProfileDeleteId] = useState<string | null>(null);
 	const [calibrations, setCalibrations] = useState(initialCalibrations);
 	const [schedules, setSchedules] = useState(initialSchedules);
 	const [versions, setVersions] = useState(initialVersions);
@@ -352,6 +353,7 @@ export function ConfigurableFeedingPanel({
 	function submitDeleteProfile(profileId: string) {
 		setErrorMessage(null);
 		setStatusMessage(null);
+		setConfirmProfileDeleteId(null);
 		startTransition(async () => {
 			const result = await runServerAction(
 				() => deleteFeedProfile(profileId, deviceId),
@@ -708,15 +710,36 @@ export function ConfigurableFeedingPanel({
 												>
 													{t("feedProfiles.archive")}
 												</button>
-												<button
-													type="button"
-													onClick={() => submitDeleteProfile(profile.id)}
-													disabled={isPending}
-													className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
-												>
-													<Trash2 size={12} />
-													{t("feedProfiles.deleteType")}
-												</button>
+												{confirmProfileDeleteId === profile.id ? (
+													<>
+														<button
+															type="button"
+															onClick={() => submitDeleteProfile(profile.id)}
+															disabled={isPending}
+															className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 disabled:opacity-50 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
+														>
+															{t("feedProfiles.deleteConfirm")}
+														</button>
+														<button
+															type="button"
+															onClick={() => setConfirmProfileDeleteId(null)}
+															disabled={isPending}
+															className="rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200"
+														>
+															{t("feedProfiles.cancel")}
+														</button>
+													</>
+												) : (
+													<button
+														type="button"
+														onClick={() => setConfirmProfileDeleteId(profile.id)}
+														disabled={isPending}
+														className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
+													>
+														<Trash2 size={12} />
+														{t("feedProfiles.deleteType")}
+													</button>
+												)}
 											</>
 										)}
 										{archived && canWrite && (
@@ -729,15 +752,36 @@ export function ConfigurableFeedingPanel({
 												>
 													{t("feedProfiles.restore")}
 												</button>
-												<button
-													type="button"
-													onClick={() => submitDeleteProfile(profile.id)}
-													disabled={isPending}
-													className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
-												>
-													<Trash2 size={12} />
-													{t("feedProfiles.deleteType")}
-												</button>
+												{confirmProfileDeleteId === profile.id ? (
+													<>
+														<button
+															type="button"
+															onClick={() => submitDeleteProfile(profile.id)}
+															disabled={isPending}
+															className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 disabled:opacity-50 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
+														>
+															{t("feedProfiles.deleteConfirm")}
+														</button>
+														<button
+															type="button"
+															onClick={() => setConfirmProfileDeleteId(null)}
+															disabled={isPending}
+															className="rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200"
+														>
+															{t("feedProfiles.cancel")}
+														</button>
+													</>
+												) : (
+													<button
+														type="button"
+														onClick={() => setConfirmProfileDeleteId(profile.id)}
+														disabled={isPending}
+														className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
+													>
+														<Trash2 size={12} />
+														{t("feedProfiles.deleteType")}
+													</button>
+												)}
 											</>
 										)}
 									</div>

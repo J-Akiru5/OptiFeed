@@ -10,10 +10,7 @@ vi.mock("@/lib/settings/device-status", () => ({
 
 vi.mock("@/lib/settings/feeding-caps", () => ({
 	getFeedingLimits: vi.fn(async () => ({
-		dailyCapFactor: 1,
-		// Platform default/hard max is the 1-hour envelope (#1049); the per-device
-		// default relay remains the 300,000 ms firmware gate value.
-		maxDispenseMs: 3_600_000,
+		maxDispenseMs: 300_000,
 	})),
 }));
 
@@ -22,12 +19,11 @@ import { createManualFeedRequest } from "@/lib/feed/commands";
 import {
 	DEVICE_A_1,
 	FARM_A,
-	type TenancyClient,
 	type TenancyDb,
 	type TenancyFeedRequest,
 	createTenancyDb,
 } from "./helpers/tenancy";
-import { type TestPrismaClient, createTestPrisma } from "./helpers/test-prisma";
+import { createTestPrisma } from "./helpers/test-prisma";
 
 /**
  * #581: the manual "Feed now" path is one atomic decision.
@@ -35,7 +31,7 @@ import { type TestPrismaClient, createTestPrisma } from "./helpers/test-prisma";
  * These tests use the shared Prisma double, whose `$queryRaw` acquires a real
  * serialization lock for `SELECT ... FOR UPDATE` and whose `feedRequest.create`
  * enforces the partial unique index from the migration. They therefore prove
- * the lock/cap/insert ordering instead of stubbing the race away.
+ * the lock/insert ordering instead of stubbing the race away.
  */
 
 const INPUT = {
@@ -47,22 +43,16 @@ const INPUT = {
 };
 
 type OkOutcome = Extract<ManualFeedOutcome, { ok: true }>;
-type RefusedOutcome = Extract<ManualFeedOutcome, { ok: false }>;
 
 function accepted(outcomes: ManualFeedOutcome[]): OkOutcome[] {
 	return outcomes.filter((outcome): outcome is OkOutcome => outcome.ok);
 }
 
-function refused(outcomes: ManualFeedOutcome[]): RefusedOutcome[] {
-	return outcomes.filter((outcome): outcome is RefusedOutcome => !outcome.ok);
-}
-
-function setup(options: { dailyCapG?: number | null } = {}) {
+function setup() {
 	const db = createTenancyDb();
 	const device = db.tables.energyDevices.find((row) => row.id === DEVICE_A_1);
 	if (!device) throw new Error(`fixture device ${DEVICE_A_1} is missing`);
 	device.lastSeenAt = new Date();
-	device.dailyCapG = options.dailyCapG ?? null;
 
 	const rawClient = createTestPrisma(db);
 	return { db, rawClient, client: rawClient as unknown as CommandDb };
@@ -116,43 +106,15 @@ describe("createManualFeedRequest atomicity", () => {
 		expect(manualAudits(db)).toHaveLength(1);
 	});
 
-	it("refuses the concurrent dose that would cross the daily ceiling", async () => {
-		const { db, rawClient, client } = setup({ dailyCapG: 1000 });
-		seedRequest(db, { id: "already-fed", grams: 800, status: "completed" });
+	it("allows a later dose even when today's total is far above the old daily ceiling", async () => {
+		const { db, client } = setup();
+		seedRequest(db, { id: "already-fed", grams: 10_000, status: "completed" });
 
-		// Simulate the device consuming the first dose before that transaction
-		// commits: the row becomes completed while the device lock is still held,
-		// so the second caller evaluates the cap against the real post-dose total
-		// rather than the same pre-insert aggregate.
-		const firstClient = {
-			...rawClient,
-			$transaction: <T>(fn: (tx: TenancyClient) => Promise<T>) =>
-				db.runTransaction(async (tx) => {
-					const result = await fn(tx);
-					const outcome = result as unknown as { ok?: boolean; requestId?: string };
-					if (outcome.ok === true) {
-						const row = db.tables.feedRequests.find(
-							(candidate) => candidate.id === outcome.requestId,
-						);
-						if (row) row.status = "completed";
-					}
-					return result;
-				}),
-		} as TestPrismaClient;
+		const outcome = await createManualFeedRequest(client, INPUT);
 
-		const outcomes = await Promise.all([
-			createManualFeedRequest(firstClient as unknown as CommandDb, INPUT),
-			createManualFeedRequest(client, INPUT),
-		]);
-
-		expect(accepted(outcomes).filter((outcome) => !outcome.alreadyPending)).toHaveLength(1);
-		const capRefusals = refused(outcomes).filter((outcome) => outcome.code === "daily_cap");
-		expect(capRefusals).toHaveLength(1);
-
+		expect(outcome).toMatchObject({ ok: true, alreadyPending: false });
 		const total = db.tables.feedRequests.reduce((sum, row) => sum + row.grams, 0);
-		expect(total).toBe(950);
-		expect(total).toBeLessThanOrEqual(1000);
-		expect(db.tables.feedRequests.filter((row) => row.status === "pending")).toHaveLength(0);
+		expect(total).toBe(10_150);
 	});
 
 	it("returns the winning request when a non-locking writer beats the insert", async () => {
@@ -212,29 +174,5 @@ describe("createManualFeedRequest atomicity", () => {
 			grams: 150,
 			triggerSource: "feed-command-atomic-test",
 		});
-	});
-
-	it("treats dailyCapG 0 as unlimited (#1049)", async () => {
-		const { db, client } = setup({ dailyCapG: 0 });
-		seedRequest(db, { id: "already-fed", grams: 2500, status: "completed" });
-
-		const outcome = await createManualFeedRequest(client, INPUT);
-
-		expect(outcome).toMatchObject({ ok: true, alreadyPending: false });
-		expect(db.tables.feedRequests).toHaveLength(2);
-	});
-
-	it("honours the per-device maxDispenseMs override (#1049)", async () => {
-		const { db, client } = setup({ dailyCapG: 0 });
-		const device = db.tables.energyDevices.find((row) => row.id === DEVICE_A_1);
-		if (!device) throw new Error("fixture device is missing");
-		// 6,000 g at 4 g/s = 1,500 s, inside a raised 30-minute relay cap but far
-		// past the old 5-minute / 300,000 ms default.
-		(device as { maxDispenseMs?: number | null }).maxDispenseMs = 1_800_000;
-
-		const outcome = await createManualFeedRequest(client, { ...INPUT, grams: 6000 });
-
-		expect(outcome).toMatchObject({ ok: true, alreadyPending: false });
-		expect(db.tables.feedRequests[0]?.grams).toBe(6000);
 	});
 });

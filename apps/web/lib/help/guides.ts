@@ -132,11 +132,6 @@ export const HELP_SECTIONS: HelpSection[] = [
 				route: "/dashboard/settings/hardware",
 			},
 			{
-				text: "items.settings-daily-ceiling",
-				target: "device-daily-ceiling",
-				route: "/dashboard/settings/hardware",
-			},
-			{
 				text: "items.settings-dispensing-limits",
 				target: "dispensing-limits",
 				route: "/dashboard/settings/hardware",

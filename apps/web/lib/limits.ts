@@ -9,9 +9,7 @@ import {
 import {
 	CALIBRATION_MAX_DISPENSE_MS,
 	CALIBRATION_MAX_GRAMS,
-	DAILY_CAP_MIN_G,
 	MAX_ACCEPTED_FEED_GRAMS,
-	MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
 } from "./limits-core";
 
 export * from "./limits-core";
@@ -40,7 +38,7 @@ export const MIN_FEED_TEMP_C_MAX = 40;
 
 // Hopper shape calibration. The empty distance must be larger than the full
 // distance (the sensor measures downward), and a capacity of zero would make
-// the daily feed cap fall back to the hard maximum, so it is rejected.
+// the feed-level and days-remaining estimates meaningless, so it is rejected.
 //
 // Issue #415: the tank diameter and feed bulk density let the capacity be
 // computed from the cylinder between the two marks (lib/hopper-capacity.ts)
@@ -121,6 +119,14 @@ export const CALIBRATION_TEST_SECONDS_MAX = CALIBRATION_MAX_DISPENSE_MS / 1000;
 export const CALIBRATION_TEST_GRAMS_MAX = CALIBRATION_MAX_GRAMS;
 export const CALIBRATION_ACTUAL_GRAMS_MAX = CALIBRATION_MAX_GRAMS;
 
+// Multi-sample feed-test series (timed test recording + statistics). A series
+// records every weighed output of the same test duration, e.g. a 10 s test with
+// 10 samples. The bounds keep the sample list small enough to review by hand and
+// match the server schema in lib/feeding/profiles.ts.
+export const CALIBRATION_SERIES_SAMPLE_COUNT_MIN = 1;
+export const CALIBRATION_SERIES_SAMPLE_COUNT_MAX = 20;
+export const CALIBRATION_SERIES_DEFAULT_SAMPLE_COUNT = 10;
+
 // Target check (issue #191): dispense an exact target, weigh it, and correct
 // grams per second from the error. The target bounds are the calibration
 // limits; ±5% is the acceptance window.
@@ -152,8 +158,8 @@ export const populationSchema = z
 	.min(POPULATION_MIN, `Population must be at least ${POPULATION_MIN}`)
 	.max(POPULATION_MAX, `Population cannot exceed ${POPULATION_MAX.toLocaleString("en-US")}`);
 
-// The daily ceiling is the only gram cap. This upper bound is a sanity guard
-// (the daily hard guard), not a per-request limit: it rejects impossible input.
+// Schema sanity guard, not a feeding cap: it rejects impossible input (a typo
+// or an attack payload). There is no daily or per-meal gram ceiling.
 export const feedGramsSchema = z
 	.number("Feed amount must be a number")
 	.min(1, "Feed amount must be at least 1 g")
@@ -270,21 +276,3 @@ export function formatZodError(error: z.ZodError): string {
 	const field = issue.path.join(".");
 	return field ? `${field}: ${issue.message}` : issue.message;
 }
-
-/**
- * The daily feed allowance for one device (#1049).
- *
- * The farmer/admin ceiling (`EnergyDevice.dailyCapG`) defaults to 2,000 g, may
- * be raised to the 50,000 g configurable envelope, or set to 0 for unlimited
- * (no daily gram ceiling). The platform setting (`dailyCapFactor`) may only
- * lower a finite result, and a calibrated hopper is the final physical limit.
- */
-
-export const dailyCapSchema = z
-	.number("Daily feed ceiling must be a number")
-	.int("Daily feed ceiling must be a whole number")
-	.min(0, `Daily feed ceiling must be 0 (unlimited) or at least ${DAILY_CAP_MIN_G} g`)
-	.max(
-		MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
-		`Daily feed ceiling cannot exceed ${MAX_FEED_GRAMS_PER_DAY_PER_DEVICE} g`,
-	);

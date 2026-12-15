@@ -12,8 +12,9 @@ import { loadEnvFile } from "node:process";
  *   FCR             = latest report at or before that day
  *   per meal        = biomass x feedingRatePct x FCR factor / meals
  *
- * The per-meal amount follows the FCR-adjusted engine for each day and respects
- * the device daily cap. It is deliberately not flattened to today's card value:
+ * The per-meal amount follows the FCR-adjusted engine for each day (no daily
+ * ceiling; the 5,000 g sanity bound still applies). It is deliberately not
+ * flattened to today's card value:
  * the card also applies the current device's ±50 % safety clamp, which would
  * make every late-November and December day dispense the same amount regardless
  * of the fish growing.
@@ -226,7 +227,6 @@ try {
 			label: true,
 			gramsPerFeeding: true,
 			hopperCapacityG: true,
-			dailyCapG: true,
 			pond: {
 				select: {
 					id: true,
@@ -406,7 +406,6 @@ try {
 		feedingRatePct: pond.feedingRatePct,
 		feedsPerDay: pond.feedsPerDay,
 		hopperCapacityG: device.hopperCapacityG,
-		dailyCapG: device.dailyCapG,
 		isFallow: pond.isFallow,
 		cycle: null,
 	};
@@ -566,7 +565,9 @@ try {
 		console.log(
 			`Rule:   from ${APPETITE_FROM}, afternoon >= ${HOT_C} C -> one 06:00 feed; >= ${WARM_C} C -> 06:00 + 20:30; else 06:00 + 18:00`,
 		);
-		console.log("Amount: FCR-adjusted engine per day; the device daily cap still limits each meal");
+		console.log(
+			"Amount: FCR-adjusted engine per day; each meal stays inside the 5,000 g sanity bound",
+		);
 		console.log(
 			`Mix:    ${counts["one-morning"]} one-morning, ${counts["two-night"]} night-second, ${counts["two-normal"]} normal, ${counts["hand-fed"]} hand-fed`,
 		);

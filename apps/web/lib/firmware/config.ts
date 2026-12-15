@@ -13,10 +13,9 @@
  *
  * Envelope rules (also enforced in the firmware):
  * - `min`/`max` per field is the outer bound a dashboard value can never leave;
- * - the daily ceiling (`max_grams_per_day`, 0 = unlimited) is the only gram cap
- *   (E38/#1049), and `max_dispenses_per_hour` 0 is unlimited hourly dispenses;
- * - there is no per-dose cap: `max_grams_per_dose` is derived by the firmware as
- *   `min(max_grams_per_day, max_dispense_ms / 1000 * grams_per_second)`;
+ * - the legacy `max_grams_per_day` field is no longer sent per device; the
+ *   stored gate default stays in force until the firmware drops the field;
+ * - `max_dispenses_per_hour` 0 is unlimited hourly dispenses;
  * - `max_dispense_ms` is configurable up to the 1-hour safety envelope, and
  *   `min_dispense_gap_s` down to the 1-second floor (#1049);
  * - `motor_min_pulse_ms` is the floor (issue #661): the shortest relay on-time
@@ -775,8 +774,6 @@ export interface DeviceConfigInput {
 	 */
 	waterTempExpected?: boolean | null;
 	hopperExpected?: boolean | null;
-	/** Resolved daily ceiling (`resolveDailyCapG`), already factor/hopper capped; 0 = unlimited. */
-	dailyCapG: number;
 	/** Resolved relay-time cap; absent keeps the gate value, null uses the field default. */
 	maxDispenseMs?: number | null;
 	/** Resolved per-device limits (#1049). Absent keeps the stored gate value. */
@@ -808,7 +805,7 @@ export interface BuildFirmwareConfigInput {
 /**
  * Build the `config` object for one device.
  *
- * Device values and the resolved daily ceiling are overlaid on the stored gate
+ * Device values and the resolved dispensing limits are overlaid on the stored gate
  * values, then every field is clamped into the envelope one last time. The
  * result is what the firmware validates, so a bad device row cannot raise a
  * bound; the firmware would reject it and keep last-good either way.
@@ -835,8 +832,6 @@ export function buildFirmwareConfig(input: BuildFirmwareConfigInput): FirmwareCo
 	set("hopper_empty_cm", input.device.hopperEmptyCm);
 	setFlag("water_temp_expected", input.device.waterTempExpected);
 	setFlag("hopper_expected", input.device.hopperExpected);
-	// #1049: 0 passes through untouched (max_grams_per_day 0 = unlimited).
-	set("max_grams_per_day", input.device.dailyCapG);
 	// Per-device dispensing limits override the stored gates only when the
 	// resolved value is present; `undefined` keeps the gate/default, `null`
 	// falls back to the per-device field default.

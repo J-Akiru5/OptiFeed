@@ -4,14 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * The import preview is the one validation path for CSV and workbook uploads
  * (I-107). These tests drive the route with real multipart requests and the
- * real reader, mapper and writer; only auth, rate limiting and the cap lookup
- * are stubbed.
+ * real reader, mapper and writer; only auth and rate limiting are stubbed.
  */
 
-const { requireWriteAccess, checkApiRateLimit, checkScheduleAgainstCap } = vi.hoisted(() => ({
+const { requireWriteAccess, checkApiRateLimit } = vi.hoisted(() => ({
 	requireWriteAccess: vi.fn(),
 	checkApiRateLimit: vi.fn(),
-	checkScheduleAgainstCap: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/with-auth", () => ({
@@ -21,7 +19,6 @@ vi.mock("@/lib/auth/with-auth", () => ({
 }));
 vi.mock("@/lib/auth/session", () => ({ requireWriteAccess }));
 vi.mock("@/lib/rate-limit", () => ({ checkApiRateLimit }));
-vi.mock("@/lib/schedule/sheet", () => ({ checkScheduleAgainstCap }));
 
 import { POST } from "@/app/api/import-prepare/route";
 import { buildWorkbookBuffer } from "@/lib/xlsx/writer";
@@ -32,7 +29,6 @@ interface Prepared {
 	structural: string | null;
 	mapping: Record<string, string>;
 	schedule: { scheduleStart: string; scheduleEnd: string; feedsPerDay: number } | null;
-	capCheck: unknown;
 }
 
 function upload(fields: Record<string, string | File>) {
@@ -54,12 +50,6 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	requireWriteAccess.mockResolvedValue(undefined);
 	checkApiRateLimit.mockResolvedValue({ success: true, remaining: 30 });
-	checkScheduleAgainstCap.mockResolvedValue({
-		feedsPerDay: 3,
-		dailyG: 450,
-		capG: 1000,
-		overCap: false,
-	});
 });
 
 describe("POST /api/import-prepare guards", () => {
@@ -149,7 +139,7 @@ describe("POST /api/import-prepare previews", () => {
 		expect(body.validRows).toBe(2);
 		expect(body.structural).toBeNull();
 		expect(body.csvData).toContain("sampleWeightKg");
-		expect(body.capCheck).toBeNull();
+		expect(body).not.toHaveProperty("capCheck");
 	});
 
 	it("honours a hand-picked column mapping and ignores a broken mapping string", async () => {
@@ -190,7 +180,7 @@ describe("POST /api/import-prepare previews", () => {
 		expect((await prepared(res)).validRows).toBe(1);
 	});
 
-	it("derives the schedule from evenly spaced times and returns the cap check", async () => {
+	it("derives the schedule from evenly spaced times without any daily cap check", async () => {
 		const res = await POST(
 			upload({
 				type: "feeding_schedule",
@@ -200,7 +190,6 @@ describe("POST /api/import-prepare previews", () => {
 
 		const body = await prepared(res);
 		expect(body.schedule).toEqual({ scheduleStart: "06:00", scheduleEnd: "18:00", feedsPerDay: 3 });
-		expect(checkScheduleAgainstCap).toHaveBeenCalledWith("farm-1", 3);
-		expect(body.capCheck).toMatchObject({ overCap: false });
+		expect(body).not.toHaveProperty("capCheck");
 	});
 });

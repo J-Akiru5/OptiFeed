@@ -1,31 +1,57 @@
 import { describe, expect, it } from "vitest";
 import {
-	STANDARD_FEED_TYPES,
-	getStandardFeedType,
-	matchFeedType,
-	missingStandardFeedTypes,
-	recommendFeedType,
-	standardFeedTypeInput,
+	DEFAULT_FEED_TYPE_SEEDS,
+	defaultFeedTypeInput,
+	getDefaultFeedType,
+	missingDefaultFeedTypes,
+	recommendFeedProfile,
 } from "@/lib/feeding/feed-types";
 
-describe("standard feed types (#1046)", () => {
-	it("ships SMASS, Starter, Grower and Finisher", () => {
-		expect(STANDARD_FEED_TYPES.map((type) => type.key)).toEqual([
+const BANDED = DEFAULT_FEED_TYPE_SEEDS.map((seed) => ({
+	id: seed.key,
+	name: seed.label,
+	minAvgWeightG: seed.minAvgWeightG,
+	maxAvgWeightG: seed.maxAvgWeightG,
+}));
+
+describe("default feed types (#1055)", () => {
+	it("ships the four starting points, not a fixed catalogue", () => {
+		expect(DEFAULT_FEED_TYPE_SEEDS.map((seed) => seed.key)).toEqual([
 			"smass",
 			"starter",
 			"grower",
 			"finisher",
 		]);
-		expect(STANDARD_FEED_TYPES.map((type) => type.label)).toEqual([
+		expect(DEFAULT_FEED_TYPE_SEEDS.map((seed) => seed.label)).toEqual([
 			"SMASS",
 			"Starter",
 			"Grower",
 			"Finisher",
 		]);
 	});
+
+	it("produces editable seed inputs with bands", () => {
+		for (const seed of DEFAULT_FEED_TYPE_SEEDS) {
+			const input = defaultFeedTypeInput(seed.key);
+			expect(input.name).toBe(seed.label);
+			expect(input.classification).toBe(seed.label);
+			expect(input.minAvgWeightG).toBe(seed.minAvgWeightG);
+			expect(input.maxAvgWeightG).toBe(seed.maxAvgWeightG);
+		}
+		expect(getDefaultFeedType("grower").label).toBe("Grower");
+	});
+
+	it("lists only the defaults not already covered by name or classification", () => {
+		const missing = missingDefaultFeedTypes([
+			{ name: "Grower", classification: "Grower" },
+			{ name: "Starter feed", classification: "starter" },
+		]);
+		expect(missing).toEqual(["smass", "finisher"]);
+		expect(missingDefaultFeedTypes([])).toEqual(["smass", "starter", "grower", "finisher"]);
+	});
 });
 
-describe("recommendFeedType", () => {
+describe("recommendFeedProfile", () => {
 	it.each([
 		[0, "smass"],
 		[9.99, "smass"],
@@ -36,54 +62,29 @@ describe("recommendFeedType", () => {
 		[500, "finisher"],
 		[2500, "finisher"],
 	] as const)("recommends %s g → %s", (grams, expected) => {
-		expect(recommendFeedType(grams)).toBe(expected);
+		expect(recommendFeedProfile(BANDED, grams)?.id).toBe(expected);
 	});
 
-	it("returns null when there is no usable weight", () => {
-		expect(recommendFeedType(null)).toBeNull();
-		expect(recommendFeedType(undefined)).toBeNull();
-		expect(recommendFeedType(Number.NaN)).toBeNull();
-		expect(recommendFeedType(-1)).toBeNull();
-	});
-});
-
-describe("matchFeedType", () => {
-	it("matches classification first, then name, case-insensitively", () => {
-		expect(matchFeedType({ name: "Any", classification: "Finisher" })).toBe("finisher");
-		expect(matchFeedType({ name: "Starter pellets", classification: "crumble" })).toBe("starter");
-		expect(matchFeedType({ name: "SMASS", classification: "powder" })).toBe("smass");
-		expect(matchFeedType({ name: "Grower 3mm", classification: "" })).toBe("grower");
+	it("prefers a narrower custom band over an overlapping broad band", () => {
+		const custom = {
+			id: "custom",
+			name: "Grower Plus",
+			minAvgWeightG: 150,
+			maxAvgWeightG: 300,
+		};
+		expect(recommendFeedProfile([...BANDED, custom], 200)?.id).toBe("custom");
 	});
 
-	it("returns null for custom profiles", () => {
-		expect(matchFeedType({ name: "Custom mix", classification: "special" })).toBeNull();
-		expect(matchFeedType({})).toBeNull();
-	});
-});
-
-describe("standardFeedTypeInput", () => {
-	it("produces a matchable profile input for each type", () => {
-		for (const type of STANDARD_FEED_TYPES) {
-			const input = standardFeedTypeInput(type.key);
-			expect(input.name).toBe(type.label);
-			expect(input.classification).toBe(type.label);
-			expect(matchFeedType(input)).toBe(type.key);
-			expect(input.description.length).toBeGreaterThan(0);
-		}
-		expect(getStandardFeedType("grower").label).toBe("Grower");
-	});
-});
-
-describe("missingStandardFeedTypes", () => {
-	it("lists only the standard types not already covered", () => {
-		const missing = missingStandardFeedTypes([
-			{ name: "Grower", classification: "Grower" },
-			{ name: "Starter", classification: "starter pellets" },
-		]);
-		expect(missing).toEqual(["smass", "finisher"]);
-	});
-
-	it("reports all four when no profiles exist", () => {
-		expect(missingStandardFeedTypes([])).toEqual(["smass", "starter", "grower", "finisher"]);
+	it("ignores types without a band and unusable weights", () => {
+		expect(
+			recommendFeedProfile(
+				[{ id: "no-band", name: "Custom", minAvgWeightG: null, maxAvgWeightG: null }],
+				200,
+			),
+		).toBeNull();
+		expect(recommendFeedProfile(BANDED, null)).toBeNull();
+		expect(recommendFeedProfile(BANDED, undefined)).toBeNull();
+		expect(recommendFeedProfile(BANDED, Number.NaN)).toBeNull();
+		expect(recommendFeedProfile(BANDED, -1)).toBeNull();
 	});
 });

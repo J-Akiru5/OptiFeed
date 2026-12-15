@@ -81,10 +81,9 @@ function FormCard({ children }: { children: ReactNode }) {
 
 export type FeedingCapsValues = {
 	maxDispenseMs: number;
-	dailyCapFactor: number;
 };
 
-/** Relay-time and daily-allowance ceilings. Both can only be lowered. */
+/** Relay-time ceiling. It can only be lowered. */
 export function FeedingCapsForm({
 	initial,
 	min,
@@ -97,31 +96,23 @@ export function FeedingCapsForm({
 	const t = useTranslations("superadmin.settings");
 	const router = useRouter();
 	const [maxDispenseMs, setMaxDispenseMs] = useState(String(initial.maxDispenseMs));
-	const [dailyCapFactor, setDailyCapFactor] = useState(String(initial.dailyCapFactor));
 	const [reason, setReason] = useState("");
 	const [pending, setPending] = useState(false);
 
 	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const nextMax = Number(maxDispenseMs);
-		const nextFactor = Number(dailyCapFactor);
 		if (
 			!Number.isInteger(nextMax) ||
 			nextMax < min.maxDispenseMs ||
-			nextMax > hardMax.maxDispenseMs ||
-			!Number.isFinite(nextFactor) ||
-			nextFactor < min.dailyCapFactor ||
-			nextFactor > hardMax.dailyCapFactor
+			nextMax > hardMax.maxDispenseMs
 		) {
 			toast.error(t("safety.invalid"));
 			return;
 		}
 		setPending(true);
 		try {
-			const result = await setFeedingSafetyCaps(
-				{ maxDispenseMs: nextMax, dailyCapFactor: nextFactor },
-				reason,
-			);
+			const result = await setFeedingSafetyCaps({ maxDispenseMs: nextMax }, reason);
 			if ("error" in result) {
 				toast.error(result.error);
 				return;
@@ -161,34 +152,11 @@ export function FeedingCapsForm({
 							})}
 						</span>
 					</label>
-
-					<label className="block">
-						<span className={FIELD_LABEL}>{t("safety.dailyCapLabel")}</span>
-						<input
-							type="number"
-							inputMode="decimal"
-							min={min.dailyCapFactor}
-							max={hardMax.dailyCapFactor}
-							step={0.05}
-							required
-							value={dailyCapFactor}
-							onChange={(event) => setDailyCapFactor(event.target.value)}
-							className={`${FIELD_INPUT} mt-1`}
-							aria-describedby="feeding-daily-cap-hint"
-						/>
-						<span id="feeding-daily-cap-hint" className={`${FIELD_HINT} mt-1 block`}>
-							{t("safety.dailyCapHint", {
-								min: min.dailyCapFactor,
-								max: hardMax.dailyCapFactor,
-							})}
-						</span>
-					</label>
 				</div>
 
 				<p className="rounded-xl bg-[#F4F7F6] dark:bg-[#0B1220] p-3 text-xs text-[#3D5568] dark:text-slate-400">
 					{t("safety.hardMaxNote", {
 						ms: hardMax.maxDispenseMs,
-						factor: hardMax.dailyCapFactor,
 					})}
 				</p>
 

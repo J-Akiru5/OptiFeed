@@ -9,7 +9,7 @@ vi.mock("@/lib/settings/device-status", () => ({
 }));
 
 vi.mock("@/lib/settings/feeding-caps", () => ({
-	getFeedingLimits: vi.fn(async () => ({ dailyCapFactor: 1 })),
+	getFeedingLimits: vi.fn(async () => ({ maxDispenseMs: 300_000 })),
 }));
 
 import { createManualFeedRequest } from "@/lib/feed/commands";
@@ -28,8 +28,6 @@ function fakeDb(healthMetadata: unknown | null) {
 				gramsPerFeeding: 150,
 				gramsPerSecond: 4,
 				lastSeenAt: new Date(),
-				hopperCapacityG: null,
-				dailyCapG: null,
 				pond: { isFallow: false },
 			})),
 			update: vi.fn(async () => ({})),

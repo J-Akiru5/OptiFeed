@@ -10,7 +10,6 @@ import { getCurrentPondOwnerId } from "@/lib/auth/session";
 import { syncDeviceGramsForPond } from "@/lib/feed-grams";
 import {
 	buttonFeedGramsSchema,
-	dailyCapSchema,
 	formatZodError,
 	notificationPrefsSchema,
 	pondSettingsSchema,
@@ -97,9 +96,6 @@ function zodFieldErrors(error: ZodError): PondSettingsFieldError[] {
 function conflictSentence(conflicts: PondDeviceConflict[]): string {
 	const first = conflicts[0];
 	if (!first) return "The pond settings conflict with the device limits.";
-	if (first.code === "daily-ceiling") {
-		return `The pond needs ${Math.round(first.pondValueG)} g/day, over the feeder's ${Math.round(first.deviceValueG)} g/day ceiling. Pond settings win; raise the device ceiling or link the setting.`;
-	}
 	if (first.code === "relay-time") {
 		return `The pond needs ${Math.round(first.pondValueG)} g per meal, more than the ${Math.round(first.deviceValueG)} g the feeder can dispense in one relay window. Recalibrate the feeder or split the feed into more meals.`;
 	}
@@ -241,8 +237,6 @@ export async function updatePondSettings(
 			where: { pondId },
 			select: {
 				id: true,
-				dailyCapG: true,
-				hopperCapacityG: true,
 				maxDispensesPerHour: true,
 				minDispenseGapS: true,
 				maxDispenseMs: true,
@@ -281,11 +275,8 @@ export async function updatePondSettings(
 			});
 			const constraints = buildPondDeviceConstraints({
 				deviceId: energyDevice.id,
-				configuredDailyCapG: energyDevice.dailyCapG,
-				hopperCapacityG: energyDevice.hopperCapacityG,
 				gramsPerSecond: energyDevice.gramsPerSecond,
 				maxDispenseMs: resolved.maxDispenseMs,
-				dailyCapFactor: limits.dailyCapFactor,
 			});
 			conflicts = detectPondDeviceConflicts(preview, constraints);
 		}
@@ -408,68 +399,6 @@ export async function updatePondSettings(
 	}
 }
 
-/**
- * Raise, lower, or disable the daily feed ceiling for one device.
- *
- * The pond owner (ADMIN/OPERATOR) may set anything inside the writable window
- * (0 = unlimited, 1..50,000 g, or null is rejected here because the form sends
- * an explicit number); the configurable envelope and the platform factor are
- * applied by `resolveDailyCapG` wherever the cap is enforced, so a stored value
- * can never exceed them. 0 is stored and audited as the explicit unlimited
- * sentinel, not turned into the 2,000 g default.
- */
-export async function updateDeviceDailyCap(
-	deviceId: string,
-	dailyCapG: number,
-): Promise<{ success: boolean; error?: string; dailyCapG?: number; code?: ActionDenialReason }> {
-	try {
-		// The daily ceiling is a feeding control: an operator may set it unless
-		// the membership's `control_feeder` permission was revoked.
-		await requirePermission("control_feeder");
-		const parsed = dailyCapSchema.safeParse(dailyCapG);
-		if (!parsed.success) {
-			return { success: false, error: formatZodError(parsed.error) };
-		}
-
-		const ownerId = await getCurrentPondOwnerId();
-		const device = await prisma.energyDevice.findFirst({
-			where: { id: deviceId, pond: { ownerId } },
-			select: { id: true, dailyCapG: true },
-		});
-		if (!device) {
-			return { success: false, error: "Device not found" };
-		}
-
-		await prisma.$transaction([
-			prisma.energyDevice.update({
-				where: { id: device.id },
-				data: { dailyCapG: parsed.data },
-			}),
-			prisma.deviceStateEvent.create({
-				data: {
-					deviceId: device.id,
-					eventType: "daily_cap_changed",
-					source: "user",
-					actorId: ownerId,
-					metadata: {
-						previousCapG: device.dailyCapG,
-						dailyCapG: parsed.data,
-					},
-				},
-			}),
-		]);
-
-		revalidatePath("/[locale]/(dashboard)", "layout");
-		return { success: true, dailyCapG: parsed.data };
-	} catch (error) {
-		rethrowIfNavigationError(error);
-		const denied = actionDenialResult(error);
-		if (denied) return denied;
-		console.error("Failed to update daily feed ceiling:", error);
-		return { success: false, error: "Failed to update the daily feed ceiling" };
-	}
-}
-
 export interface UpdateDeviceDispensingLimitsResult {
 	success: boolean;
 	error?: string;
@@ -492,8 +421,8 @@ const DISPENSING_LIMIT_COLUMNS = [
  * column to the platform/firmware default (6/hour, 10 s, 300000 ms, 250 ms);
  * `maxDispensesPerHour` accepts 0 as the unlimited sentinel. All other fields
  * must be whole numbers inside the shared firmware envelope. The same
- * `control_feeder` permission and owner-scoped device lookup as the daily cap
- * apply, and the update plus its `dispensing_limits_changed` audit row commit
+ * `control_feeder` permission and owner-scoped device lookup as other feeding
+ * controls apply, and the update plus its `dispensing_limits_changed` audit row commit
  * together with before/after values.
  */
 export async function updateDeviceDispensingLimits(
@@ -513,8 +442,6 @@ export async function updateDeviceDispensingLimits(
 			where: { id: deviceId, pond: { ownerId } },
 			select: {
 				id: true,
-				dailyCapG: true,
-				hopperCapacityG: true,
 				maxDispensesPerHour: true,
 				minDispenseGapS: true,
 				maxDispenseMs: true,
@@ -562,11 +489,7 @@ export async function updateDeviceDispensingLimits(
 			getFirmwareGates(),
 		]);
 		const limits = resolveDispensingLimits({
-			device: {
-				dailyCapG: device.dailyCapG,
-				hopperCapacityG: device.hopperCapacityG,
-				...after,
-			},
+			device: after,
 			feedingCaps: feedingLimits,
 			gates: firmwareGates,
 		});

@@ -17,9 +17,7 @@ import { getCurrentPermissions, writeCapabilities } from "@/lib/auth/permissions
 import { canWrite } from "@/lib/auth/session";
 import { getDeviceHealthSafe } from "@/lib/device-health";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
-import { getFeedNowLimitForDevice } from "@/lib/feed/feed-now-limit";
 import { loadActiveFeedType } from "@/lib/feeding/feed-selection";
-import { getStandardFeedType } from "@/lib/feeding/feed-types";
 import type { ScheduleSnapshotData } from "@/lib/offline/snapshots";
 import { getActivePond } from "@/lib/pond-selection";
 import prisma from "@/lib/prisma";
@@ -64,7 +62,6 @@ export default async function SchedulePage() {
 			isPaused: true,
 			gramsPerFeeding: true,
 			gramsPerSecond: true,
-			dailyCapG: true,
 			hopperCapacityG: true,
 			feedLevelPercent: true,
 			wifiRssiDbm: true,
@@ -83,10 +80,6 @@ export default async function SchedulePage() {
 			</div>
 		);
 	}
-
-	// The Feed Now ceiling (issue #387 / #398): whatever is left of today's
-	// daily allowance. The daily ceiling is the only gram cap.
-	const feedNowLimit = await getFeedNowLimitForDevice(energyDevice);
 
 	const [latestAppliedCommand, pendingCommands, stuckFeedRequests, stuckScheduleCommands] =
 		await Promise.all([
@@ -206,12 +199,12 @@ export default async function SchedulePage() {
 			id: profile.id,
 			name: profile.name,
 			classification: profile.classification,
+			minAvgWeightG: profile.minAvgWeightG,
+			maxAvgWeightG: profile.maxAvgWeightG,
 		})),
 	});
 	const activeFeedTypeName = feedSelection.active.label;
-	const recommendedLabel = feedSelection.recommendedKey
-		? getStandardFeedType(feedSelection.recommendedKey).label
-		: null;
+	const recommendedLabel = feedSelection.recommendedLabel;
 
 	const scheduleSnapshot: ScheduleSnapshotData = {
 		pondName: pond.name,
@@ -275,6 +268,8 @@ export default async function SchedulePage() {
 								id: profile.id,
 								name: profile.name,
 								classification: profile.classification,
+								minAvgWeightG: profile.minAvgWeightG,
+								maxAvgWeightG: profile.maxAvgWeightG,
 								pelletSizeMm: profile.pelletSizeMm,
 								description: profile.description,
 								archivedAt: profile.archivedAt?.toISOString() ?? null,
@@ -391,7 +386,6 @@ export default async function SchedulePage() {
 							gramsPerFeeding={energyDevice.gramsPerFeeding}
 							gramsPerSecond={energyDevice.gramsPerSecond}
 							canWrite={can.canControlFeeder}
-							feedNowLimit={feedNowLimit}
 							activeFeedTypeName={activeFeedTypeName}
 							hopperLevelPercent={energyDevice.feedLevelPercent}
 						/>

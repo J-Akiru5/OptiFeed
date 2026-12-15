@@ -91,8 +91,6 @@ interface DoseDevice {
 	id: string;
 	gramsPerFeeding: number;
 	gramsPerSecond: number;
-	dailyCapG: number | null;
-	hopperCapacityG: number | null;
 	maxDispensesPerHour?: number | null;
 	minDispenseGapS?: number | null;
 	maxDispenseMs?: number | null;
@@ -119,8 +117,6 @@ const DEVICE_DOSE_SELECT = {
 	id: true,
 	gramsPerFeeding: true,
 	gramsPerSecond: true,
-	dailyCapG: true,
-	hopperCapacityG: true,
 	maxDispensesPerHour: true,
 	minDispenseGapS: true,
 	maxDispenseMs: true,
@@ -131,7 +127,7 @@ const DEVICE_DOSE_SELECT = {
 /**
  * Decide the dose a validated sample implies. Nothing is written here; every
  * safety gate the biomass path had before still runs in the same order:
- * configuration → feeder → live count → sanity bound → daily ceiling →
+ * configuration → feeder → live count → sanity bound →
  * relay-time window → 50% one-step deviation.
  */
 async function decideDoseFromValidatedSample(params: {
@@ -214,7 +210,7 @@ async function decideDoseFromValidatedSample(params: {
 	}
 
 	// #1049: resolve the per-device limits (platform caps + gate defaults +
-	// device overrides). dailyCapG 0 means unlimited/no daily limit.
+	// device overrides). The daily feed ceiling was removed by #1053.
 	const [feedingLimits, firmwareGates] = await Promise.all([
 		getFeedingLimits(),
 		getFirmwareGates(),
@@ -224,24 +220,6 @@ async function decideDoseFromValidatedSample(params: {
 		feedingCaps: feedingLimits,
 		gates: firmwareGates,
 	});
-	const dailyCapG = resolved.dailyCapG;
-	const scheduledDailyG = newGrams * pond.feedsPerDay;
-	if (dailyCapG > 0 && scheduledDailyG > dailyCapG + 0.05) {
-		return {
-			status: "rejected_out_of_range",
-			calculatedGrams: newGrams,
-			effectiveGrams: previousGrams,
-			reason: "recommendation would exceed the daily feed ceiling",
-			detail: {
-				autoAdjustRejected: true,
-				gramsProposed: newGrams,
-				gramsCurrent: device.gramsPerFeeding,
-				scheduledDailyG,
-				dailyCapG,
-			},
-		};
-	}
-
 	// The relay-time window (#430): a meal the feeder cannot finish is
 	// refused here too, so the auto-adjust can never push a dose the
 	// hardware cannot run in one relay window. Uses the resolved per-device

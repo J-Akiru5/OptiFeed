@@ -21,11 +21,35 @@ import {
 } from "@/lib/feeding/feed-selection";
 
 const PROFILES = [
-	{ id: "p-smass", name: "SMASS", classification: "SMASS" },
-	{ id: "p-starter", name: "Starter", classification: "Starter" },
-	{ id: "p-grower", name: "Grower", classification: "Grower" },
-	{ id: "p-finisher", name: "Finisher", classification: "Finisher" },
-	{ id: "p-custom", name: "Custom mix", classification: "special" },
+	{ id: "p-smass", name: "SMASS", classification: "SMASS", minAvgWeightG: 0, maxAvgWeightG: 10 },
+	{
+		id: "p-starter",
+		name: "Starter",
+		classification: "Starter",
+		minAvgWeightG: 10,
+		maxAvgWeightG: 100,
+	},
+	{
+		id: "p-grower",
+		name: "Grower",
+		classification: "Grower",
+		minAvgWeightG: 100,
+		maxAvgWeightG: 500,
+	},
+	{
+		id: "p-finisher",
+		name: "Finisher",
+		classification: "Finisher",
+		minAvgWeightG: 500,
+		maxAvgWeightG: null,
+	},
+	{
+		id: "p-custom",
+		name: "Custom mix",
+		classification: "special",
+		minAvgWeightG: 150,
+		maxAvgWeightG: 300,
+	},
 ];
 
 beforeEach(() => {
@@ -58,7 +82,11 @@ describe("resolveActiveFeedType", () => {
 			avgWeightG: 20,
 			scheduleProfileId: "p-grower",
 		});
-		expect(active).toMatchObject({ key: "finisher", label: "Finisher", source: "manual" });
+		expect(active).toMatchObject({
+			feedProfileId: "p-finisher",
+			label: "Finisher",
+			source: "manual",
+		});
 	});
 
 	it("keeps an unmatched custom profile's own name", () => {
@@ -68,7 +96,11 @@ describe("resolveActiveFeedType", () => {
 			avgWeightG: 600,
 			scheduleProfileId: null,
 		});
-		expect(active).toMatchObject({ key: null, label: "Custom mix", source: "manual" });
+		expect(active).toMatchObject({
+			feedProfileId: "p-custom",
+			label: "Custom mix",
+			source: "manual",
+		});
 	});
 
 	it("falls back to the growth recommendation when the manual pick is archived", () => {
@@ -78,7 +110,7 @@ describe("resolveActiveFeedType", () => {
 			avgWeightG: 650,
 			scheduleProfileId: null,
 		});
-		expect(active).toMatchObject({ key: "finisher", source: "growth" });
+		expect(active).toMatchObject({ feedProfileId: "p-finisher", source: "growth" });
 	});
 
 	it("recommends from growth in automatic mode", () => {
@@ -88,27 +120,35 @@ describe("resolveActiveFeedType", () => {
 			avgWeightG: 5,
 			scheduleProfileId: "p-grower",
 		});
-		expect(active).toMatchObject({ key: "smass", label: "SMASS", source: "growth" });
+		expect(active).toMatchObject({
+			feedProfileId: "p-smass",
+			label: "SMASS",
+			source: "growth",
+		});
 	});
 
-	it("still names a standard type when no profile matches the recommendation", () => {
+	it("shows no active type when the farm has no profiles", () => {
 		const active = resolveActiveFeedType({
 			selection: { mode: "automatic", feedProfileId: null },
 			profiles: [],
 			avgWeightG: 150,
 			scheduleProfileId: null,
 		});
-		expect(active).toMatchObject({ key: "grower", label: "Grower", source: "growth" });
+		expect(active).toMatchObject({
+			feedProfileId: null,
+			label: "No feed type",
+			source: "default",
+		});
 	});
 
-	it("falls back to the enabled schedule, then to Grower", () => {
+	it("falls back to the enabled schedule, then to the first active type", () => {
 		const scheduled = resolveActiveFeedType({
 			selection: { mode: "automatic", feedProfileId: null },
 			profiles: PROFILES,
 			avgWeightG: null,
 			scheduleProfileId: "p-starter",
 		});
-		expect(scheduled).toMatchObject({ key: "starter", source: "schedule" });
+		expect(scheduled).toMatchObject({ feedProfileId: "p-starter", source: "schedule" });
 
 		const fallback = resolveActiveFeedType({
 			selection: { mode: "automatic", feedProfileId: null },
@@ -116,7 +156,7 @@ describe("resolveActiveFeedType", () => {
 			avgWeightG: null,
 			scheduleProfileId: null,
 		});
-		expect(fallback).toMatchObject({ key: "grower", source: "default" });
+		expect(fallback).toMatchObject({ feedProfileId: "p-smass", source: "default" });
 	});
 });
 
@@ -155,7 +195,8 @@ describe("loadActiveFeedType", () => {
 			farmId: "farm-1",
 		});
 
-		expect(summary.recommendedKey).toBe("finisher");
+		expect(summary.recommendedProfileId).toBe("p-finisher");
+		expect(summary.recommendedLabel).toBe("Finisher");
 		expect(summary.active).toMatchObject({ label: "Finisher", source: "growth" });
 		expect(db.biomassLog.findMany).toHaveBeenCalledWith(
 			expect.objectContaining({

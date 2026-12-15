@@ -8,7 +8,7 @@ import {
 import { Link } from "@/i18n/routing";
 import { DispenseAllButton } from "@/components/feeding/dispense-all-button";
 import { requestFeed as requestFeedAction } from "@/lib/actions/energy";
-import { type FeedNowLimit, MAX_ACCEPTED_FEED_GRAMS, formatFeedGrams } from "@/lib/limits-core";
+import { MAX_ACCEPTED_FEED_GRAMS } from "@/lib/limits-core";
 import { useFeedCommandGuard } from "@/lib/pwa/use-feed-guard";
 import { cn } from "@/lib/utils";
 import {
@@ -41,8 +41,6 @@ interface EnergyControllerCardProps {
 	/** True when lastCalibratedAt + the device interval has passed. */
 	recalibrationDue?: boolean;
 	recalibrationDaysOverdue?: number;
-	/** Effective Feed Now ceiling (issue #387). */
-	feedNowLimit?: FeedNowLimit | null;
 	/** Feed type that will be dispensed (#1046); shown before confirming. */
 	activeFeedTypeName?: string | null;
 	/** Last known hopper level; null means the device never reported one. */
@@ -67,18 +65,12 @@ export function EnergyControllerCard({
 	isFallow = false,
 	recalibrationDue = false,
 	recalibrationDaysOverdue = 0,
-	feedNowLimit = null,
 	activeFeedTypeName = null,
 	hopperLevelPercent = null,
 }: EnergyControllerCardProps) {
-	const dailyUnlimited = feedNowLimit?.unlimited === true;
 	const initialFeedGrams =
 		Number.isFinite(gramsPerFeeding) && gramsPerFeeding > 0 ? gramsPerFeeding : 150;
-	const [feedGrams, setFeedGrams] = useState(() =>
-		feedNowLimit && !dailyUnlimited
-			? Math.min(initialFeedGrams, feedNowLimit.effectiveG)
-			: initialFeedGrams,
-	);
+	const [feedGrams, setFeedGrams] = useState(initialFeedGrams);
 	const [isPending, startTransition] = useTransition();
 	const [feedSent, setFeedSent] = useState(false);
 	const [alreadyQueued, setAlreadyQueued] = useState(false);
@@ -96,15 +88,8 @@ export function EnergyControllerCard({
 	// from a minute tick instead of a value frozen at first render.
 	const now = useElapsedNow();
 
-	// The daily ceiling is the only gram cap: the input accepts whatever is
-	// left of today's allowance. Without a limit, or with an explicit unlimited
-	// setting (#1049), only the request sanity bound applies.
-	const maxFeedGrams =
-		feedNowLimit && !dailyUnlimited
-			? Math.max(0, feedNowLimit.effectiveG)
-			: MAX_ACCEPTED_FEED_GRAMS;
-	const overLimit =
-		feedNowLimit !== null && !dailyUnlimited && feedGrams > feedNowLimit.effectiveG + 1e-9;
+	// There is no daily feed ceiling; only the request sanity bound applies.
+	const maxFeedGrams = MAX_ACCEPTED_FEED_GRAMS;
 
 	const dispenseSeconds =
 		gramsPerSecond && gramsPerSecond > 0 && feedGrams > 0
@@ -131,7 +116,7 @@ export function EnergyControllerCard({
 	}, [confirming]);
 
 	const requestFeed = () => {
-		if (blockIfOffline() || overLimit || feedGrams < 1 || isFallow) return;
+		if (blockIfOffline() || feedGrams < 1 || isFallow) return;
 		setConfirming(false);
 		setFeedSent(false);
 		setAlreadyQueued(false);
@@ -285,29 +270,8 @@ export function EnergyControllerCard({
 							max={maxFeedGrams}
 							value={feedGrams}
 							onChange={(e) => setFeedGrams(Number(e.target.value))}
-							aria-describedby={feedNowLimit ? "feed-now-limit-hint" : undefined}
-							aria-invalid={overLimit}
 							className="w-full rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-2.5 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[var(--ofd-base)]/30 focus:border-[var(--ofd-base)]"
 						/>
-						{feedNowLimit && (
-							<p
-								id="feed-now-limit-hint"
-								data-testid="feed-now-limit-hint"
-								className="mt-1 text-[11px] font-medium text-gray-500 dark:text-gray-400"
-							>
-								{dailyUnlimited
-									? tLimit("limitInputHintUnlimited")
-									: tLimit("limitInputHint", {
-											limit: formatFeedGrams(feedNowLimit.effectiveG),
-										})}{" "}
-								<Link
-									href="/dashboard/settings/pond"
-									className="font-semibold underline underline-offset-2 text-[#0A3D62] hover:text-[#E85A2A] dark:text-[#8fc0ea]"
-								>
-									{tLimit("changeInSettings")}
-								</Link>
-							</p>
-						)}
 					</div>
 
 					<button
@@ -317,7 +281,6 @@ export function EnergyControllerCard({
 							isPending ||
 							feederActive ||
 							feedGrams < 1 ||
-							overLimit ||
 							isOffline ||
 							isFallow ||
 							!canWrite ||

@@ -1,8 +1,4 @@
-import {
-	MAX_DISPENSE_MS,
-	MAX_DISPENSES_PER_HOUR_MAX,
-	MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
-} from "@/lib/limits";
+import { MAX_DISPENSE_MS, MAX_DISPENSES_PER_HOUR_MAX } from "@/lib/limits";
 import {
 	resolveDispensingLimits,
 	validateDispensingLimitUpdate,
@@ -18,7 +14,6 @@ import { describe, expect, it } from "vitest";
 describe("resolveDispensingLimits", () => {
 	it("uses the shared defaults when device columns and gates are null", () => {
 		expect(resolveDispensingLimits({ device: {} })).toEqual({
-			dailyCapG: 2000,
 			maxDispensesPerHour: 6,
 			minDispenseGapS: 10,
 			maxDispenseMs: 300_000,
@@ -65,38 +60,6 @@ describe("resolveDispensingLimits", () => {
 			maxDispenseMs: 1_800_000,
 			motorMinPulseMs: 50,
 		});
-	});
-
-	it("treats dailyCapG 0 as unlimited regardless of platform factor or hopper", () => {
-		const resolved = resolveDispensingLimits({
-			device: { dailyCapG: 0, hopperCapacityG: 500 },
-			feedingCaps: { maxDispenseMs: MAX_DISPENSE_MS, dailyCapFactor: 0.1 },
-		});
-		expect(resolved.dailyCapG).toBe(0);
-	});
-
-	it("applies the platform factor and hopper to finite daily caps", () => {
-		expect(
-			resolveDispensingLimits({
-				device: { dailyCapG: 3000, hopperCapacityG: 1200 },
-				feedingCaps: { dailyCapFactor: 0.5 },
-			}).dailyCapG,
-		).toBe(1200);
-		expect(
-			resolveDispensingLimits({
-				device: { dailyCapG: 6000 },
-				feedingCaps: { dailyCapFactor: 0.5 },
-			}).dailyCapG,
-		).toBe(3000);
-	});
-
-	it("supports the 50,000 g daily envelope and clamps corrupt stored values", () => {
-		expect(resolveDispensingLimits({ device: { dailyCapG: 50_000 } }).dailyCapG).toBe(
-			MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
-		);
-		expect(resolveDispensingLimits({ device: { dailyCapG: 99_999 } }).dailyCapG).toBe(
-			MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
-		);
 	});
 
 	it("caps maxDispenseMs by the platform ceiling but can raise it up to the 1-hour envelope", () => {

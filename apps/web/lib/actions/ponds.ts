@@ -438,7 +438,7 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 	if (!before) return { error: "That pond is outside your organization." };
 
 	// Editing the schedule must reach the feeders on the pond, and it must obey
-	// the same daily-cap and relay-time limits as the farmer's Settings page.
+	// the same relay-time limits as the farmer's Settings page.
 	const devices = await prisma.energyDevice.findMany({
 		where: { pondId: before.id },
 		select: {
@@ -447,7 +447,6 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 			gramsPerFeeding: true,
 			gramsPerSecond: true,
 			hopperCapacityG: true,
-			dailyCapG: true,
 			maxDispensesPerHour: true,
 			minDispenseGapS: true,
 			maxDispenseMs: true,
@@ -472,7 +471,6 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 			feedingCaps: feedingLimits,
 			gates: firmwareGates,
 		});
-		const dailyCapG = resolved.dailyCapG;
 		const maxDispenseMs = resolved.maxDispenseMs;
 		const effectiveGrams = derived.grams ?? device.gramsPerFeeding;
 		const violation = detectDoseViolation({
@@ -481,15 +479,8 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 			constraints: {
 				gramsPerSecond: device.gramsPerSecond,
 				maxDispenseMs,
-				effectiveDailyCapG: dailyCapG,
 			},
 		});
-		if (violation === "daily-ceiling") {
-			const scheduledDailyG = effectiveGrams * data.feedsPerDay;
-			return {
-				error: `Schedule would dispense ${Math.round(scheduledDailyG)} g/day — over the ${Math.round(dailyCapG)} g/day limit. Lower feeds per day or the feed amount.`,
-			};
-		}
 		if (violation === "relay-time") {
 			return {
 				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,

@@ -44,8 +44,7 @@ export type DeriveStatus =
 	| "no_biomass"
 	| "no_population"
 	| "invalid"
-	| "exceeds_relay_time"
-	| "exceeds_daily_ceiling";
+	| "exceeds_relay_time";
 
 export interface DeriveResult {
 	status: DeriveStatus;
@@ -55,15 +54,12 @@ export interface DeriveResult {
 	dailyG: number | null;
 	/** The biggest dose the feeder can run in one meal. */
 	maxDoseG: number | null;
-	/** The effective daily ceiling. */
-	dailyCapG: number | null;
 }
 
-const EMPTY: Pick<DeriveResult, "grams" | "dailyG" | "maxDoseG" | "dailyCapG"> = {
+const EMPTY: Pick<DeriveResult, "grams" | "dailyG" | "maxDoseG"> = {
 	grams: null,
 	dailyG: null,
 	maxDoseG: null,
-	dailyCapG: null,
 };
 
 /**
@@ -87,7 +83,6 @@ export async function resolveDeviceDose(
 		select: {
 			id: true,
 			gramsPerSecond: true,
-			dailyCapG: true,
 			hopperCapacityG: true,
 			maxDispensesPerHour: true,
 			minDispenseGapS: true,
@@ -103,7 +98,6 @@ export async function resolveDeviceDose(
 		feedingCaps: limits,
 		gates: firmwareGates,
 	});
-	const dailyCapG = resolved.dailyCapG;
 	const maxDoseG = maxDosePerMealG({
 		gramsPerSecond: device.gramsPerSecond,
 		maxDispenseMs: resolved.maxDispenseMs,
@@ -115,7 +109,7 @@ export async function resolveDeviceDose(
 		select: { avgWeightKg: true },
 	});
 	if (!latestBiomass) {
-		return { status: "no_biomass", grams: null, dailyG: null, maxDoseG, dailyCapG };
+		return { status: "no_biomass", grams: null, dailyG: null, maxDoseG };
 	}
 
 	// Dose from the live count, not the stocked count (#709). A caller about to
@@ -141,7 +135,7 @@ export async function resolveDeviceDose(
 				},
 			},
 		});
-		return { status: "no_population", grams: null, dailyG: null, maxDoseG, dailyCapG };
+		return { status: "no_population", grams: null, dailyG: null, maxDoseG };
 	}
 
 	const feedsPerDay = overrides?.feedsPerDay ?? pond.feedsPerDay;
@@ -152,7 +146,7 @@ export async function resolveDeviceDose(
 		population,
 	);
 	if (grams === null || !Number.isFinite(grams) || grams <= 0) {
-		return { status: "invalid", grams: null, dailyG: null, maxDoseG, dailyCapG };
+		return { status: "invalid", grams: null, dailyG: null, maxDoseG };
 	}
 
 	const violation = detectDoseViolation({
@@ -161,21 +155,14 @@ export async function resolveDeviceDose(
 		constraints: {
 			gramsPerSecond: device.gramsPerSecond,
 			maxDispenseMs: resolved.maxDispenseMs,
-			effectiveDailyCapG: dailyCapG,
 		},
 	});
 
 	return {
-		status:
-			violation === "relay-time"
-				? "exceeds_relay_time"
-				: violation === "daily-ceiling"
-					? "exceeds_daily_ceiling"
-					: "ready",
+		status: violation === "relay-time" ? "exceeds_relay_time" : "ready",
 		grams,
 		dailyG: grams * feedsPerDay,
 		maxDoseG,
-		dailyCapG,
 	};
 }
 

@@ -71,7 +71,7 @@ describe("actionDenialResult", () => {
 
 	it("returns null for anything that is not an authorization outcome", () => {
 		expect(actionDenialResult(new Error("db down"))).toBeNull();
-		expect(actionDenialResult(new Error("Failed to update the daily feed ceiling"))).toBeNull();
+		expect(actionDenialResult(new Error("Failed to update the button dose"))).toBeNull();
 		expect(actionDenialResult(null)).toBeNull();
 		expect(actionDenialResult("nope")).toBeNull();
 		// A result-shaped object must not be mistaken for a thrown refusal.

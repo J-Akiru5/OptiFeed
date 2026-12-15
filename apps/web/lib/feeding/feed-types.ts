@@ -1,118 +1,127 @@
 /**
- * The four standard feed types (issue #1046).
+ * Default feed-type seeds (issue #1055).
  *
- * Grower already exists in every farm's profile list; SMASS, Starter and
- * Finisher are added alongside it as first-class types. The catalogue is pure
- * data plus pure functions so the recommendation logic can be tested without a
- * database, and so both the automatic mode and the quick-add chips in the
- * feeding panel read the same thresholds.
- *
- * The weight bands are the average *individual* fish weight in grams, taken
- * from the latest growth sample (`BiomassLog.avgWeightKg` × 1000). They are
- * advisory: a farmer can always override them in manual mode.
+ * Feed types are `FeedProfile` rows and are fully editable. These four entries
+ * are only the one-tap starting points for a new farm; no matching, routing or
+ * calibration path treats this list as the complete catalogue.
  */
 
-export type StandardFeedTypeKey = "smass" | "starter" | "grower" | "finisher";
+export type DefaultFeedTypeKey = "smass" | "starter" | "grower" | "finisher";
 
-export interface StandardFeedType {
-	key: StandardFeedTypeKey;
-	/** Display label; also the profile name the quick-add button creates. */
+export interface DefaultFeedTypeSeed {
+	key: DefaultFeedTypeKey;
 	label: string;
-	/** Inclusive lower bound of the band, in grams of average fish weight. */
 	minAvgWeightG: number;
-	/** Exclusive upper bound of the band; null means unbounded above. */
 	maxAvgWeightG: number | null;
+	description: string;
 }
 
-/**
- * Bands: SMASS < 10 g, Starter 10–100 g, Grower 100–500 g, Finisher ≥ 500 g.
- * Ordered from smallest to largest so `recommendFeedType` is a single scan.
- */
-export const STANDARD_FEED_TYPES: readonly StandardFeedType[] = [
-	{ key: "smass", label: "SMASS", minAvgWeightG: 0, maxAvgWeightG: 10 },
-	{ key: "starter", label: "Starter", minAvgWeightG: 10, maxAvgWeightG: 100 },
-	{ key: "grower", label: "Grower", minAvgWeightG: 100, maxAvgWeightG: 500 },
-	{ key: "finisher", label: "Finisher", minAvgWeightG: 500, maxAvgWeightG: null },
+export const DEFAULT_FEED_TYPE_SEEDS: readonly DefaultFeedTypeSeed[] = [
+	{
+		key: "smass",
+		label: "SMASS",
+		minAvgWeightG: 0,
+		maxAvgWeightG: 10,
+		description: "SMASS feed - standard growth stage for hito (African catfish).",
+	},
+	{
+		key: "starter",
+		label: "Starter",
+		minAvgWeightG: 10,
+		maxAvgWeightG: 100,
+		description: "Starter feed - standard growth stage for hito (African catfish).",
+	},
+	{
+		key: "grower",
+		label: "Grower",
+		minAvgWeightG: 100,
+		maxAvgWeightG: 500,
+		description: "Grower feed - standard growth stage for hito (African catfish).",
+	},
+	{
+		key: "finisher",
+		label: "Finisher",
+		minAvgWeightG: 500,
+		maxAvgWeightG: null,
+		description: "Finisher feed - standard growth stage for hito (African catfish).",
+	},
 ] as const;
 
-const BY_KEY = new Map<StandardFeedTypeKey, StandardFeedType>(
-	STANDARD_FEED_TYPES.map((type) => [type.key, type]),
+const BY_KEY = new Map<DefaultFeedTypeKey, DefaultFeedTypeSeed>(
+	DEFAULT_FEED_TYPE_SEEDS.map((seed) => [seed.key, seed]),
 );
 
-export function getStandardFeedType(key: StandardFeedTypeKey): StandardFeedType {
-	const type = BY_KEY.get(key);
-	if (!type) throw new Error(`Unknown standard feed type: ${key}`);
-	return type;
+export function getDefaultFeedType(key: DefaultFeedTypeKey): DefaultFeedTypeSeed {
+	const seed = BY_KEY.get(key);
+	if (!seed) throw new Error(`Unknown default feed type: ${key}`);
+	return seed;
 }
 
-/**
- * Which feed type a fish of this average weight should be eating.
- * Returns null when the weight is missing or not usable, so callers can fall
- * back to the schedule instead of guessing.
- */
-export function recommendFeedType(
-	avgWeightG: number | null | undefined,
-): StandardFeedTypeKey | null {
-	if (typeof avgWeightG !== "number" || !Number.isFinite(avgWeightG) || avgWeightG < 0) {
-		return null;
-	}
-	for (const type of STANDARD_FEED_TYPES) {
-		if (avgWeightG < type.minAvgWeightG) continue;
-		if (type.maxAvgWeightG === null || avgWeightG < type.maxAvgWeightG) return type.key;
-	}
-	return null;
+/** The profile input a quick-add chip submits. Everything remains editable. */
+export function defaultFeedTypeInput(key: DefaultFeedTypeKey): {
+	name: string;
+	classification: string;
+	minAvgWeightG: number;
+	maxAvgWeightG: number | null;
+	description: string;
+} {
+	const seed = getDefaultFeedType(key);
+	return {
+		name: seed.label,
+		classification: seed.label,
+		minAvgWeightG: seed.minAvgWeightG,
+		maxAvgWeightG: seed.maxAvgWeightG,
+		description: seed.description,
+	};
 }
 
 function normalize(value: string | null | undefined): string {
 	return (value ?? "").trim().toLowerCase();
 }
 
-/**
- * Match an existing profile to a standard feed type by its classification
- * first (the field the feeding panel asks the farmer to fill in) and then by
- * its name. Substring matching keeps hand-typed values such as
- * "Starter (1mm)" working; a profile that matches nothing stays untyped, and
- * the UI then shows its own name.
- */
-export function matchFeedType(input: {
-	name?: string | null;
-	classification?: string | null;
-}): StandardFeedTypeKey | null {
-	const classification = normalize(input.classification);
-	const name = normalize(input.name);
-
-	for (const type of STANDARD_FEED_TYPES) {
-		if (classification && classification.includes(type.key)) return type.key;
-	}
-	for (const type of STANDARD_FEED_TYPES) {
-		if (name && name.includes(type.key)) return type.key;
-	}
-	return null;
-}
-
-/**
- * The profile a quick-add chip creates: name and classification both carry the
- * standard label, so the profile is both human-readable and matchable later by
- * `matchFeedType`.
- */
-export function standardFeedTypeInput(key: StandardFeedTypeKey): {
-	name: string;
-	classification: string;
-	description: string;
-} {
-	const type = getStandardFeedType(key);
-	return {
-		name: type.label,
-		classification: type.label,
-		description: `${type.label} feed — standard growth stage for hito (African catfish).`,
-	};
-}
-
-/** Every standard type no active profile already covers, for the quick-add row. */
-export function missingStandardFeedTypes(
+/** Default seeds the active profile list does not already cover by name/class. */
+export function missingDefaultFeedTypes(
 	profiles: ReadonlyArray<{ name: string; classification: string }>,
-): StandardFeedTypeKey[] {
-	return STANDARD_FEED_TYPES.filter((type) =>
-		profiles.every((profile) => matchFeedType(profile) !== type.key),
-	).map((type) => type.key);
+): DefaultFeedTypeKey[] {
+	return DEFAULT_FEED_TYPE_SEEDS.filter((seed) => {
+		const label = normalize(seed.label);
+		return profiles.every(
+			(profile) => normalize(profile.name) !== label && normalize(profile.classification) !== label,
+		);
+	}).map((seed) => seed.key);
+}
+
+export interface FeedBandProfile {
+	id: string;
+	name: string;
+	minAvgWeightG: number | null;
+	maxAvgWeightG: number | null;
+}
+
+/**
+ * Pick the active feed type whose editable growth band contains this average
+ * fish weight. Overlapping bands resolve to the narrowest/highest minimum, so
+ * a custom 150-300 g type wins over a broad 100-500 g type.
+ */
+export function recommendFeedProfile<T extends FeedBandProfile>(
+	profiles: readonly T[],
+	avgWeightG: number | null | undefined,
+): T | null {
+	if (typeof avgWeightG !== "number" || !Number.isFinite(avgWeightG) || avgWeightG < 0) {
+		return null;
+	}
+	const candidates = profiles.filter((profile) => {
+		if (profile.minAvgWeightG === null) return false;
+		if (avgWeightG < profile.minAvgWeightG) return false;
+		return profile.maxAvgWeightG === null || avgWeightG < profile.maxAvgWeightG;
+	});
+	candidates.sort((a, b) => {
+		const minDelta = (b.minAvgWeightG ?? 0) - (a.minAvgWeightG ?? 0);
+		if (minDelta !== 0) return minDelta;
+		const maxDelta =
+			(a.maxAvgWeightG ?? Number.POSITIVE_INFINITY) - (b.maxAvgWeightG ?? Number.POSITIVE_INFINITY);
+		if (maxDelta !== 0) return maxDelta;
+		return a.name.localeCompare(b.name);
+	});
+	return candidates[0] ?? null;
 }

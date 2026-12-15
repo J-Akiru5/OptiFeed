@@ -40,7 +40,6 @@ describe("feeding schedule validation", () => {
 describe("schedule compilation", () => {
 	it("keeps a single equal schedule on the legacy v1 contract", () => {
 		const compiled = compileSchedule(equalInput, 600, {
-			dailyCapG: null,
 			maxDispenseMs: 300_000,
 			rateGPerSecond: 4,
 		});
@@ -69,7 +68,7 @@ describe("schedule compilation", () => {
 				],
 			},
 			350,
-			{ dailyCapG: null, maxDispenseMs: 300_000, rateGPerSecond: 4 },
+			{ maxDispenseMs: 300_000, rateGPerSecond: 4 },
 		);
 		expect(compiled.requiresV2).toBe(true);
 		expect(compiled.legacy.gramsPerFeeding).toBeNull();
@@ -80,7 +79,6 @@ describe("schedule compilation", () => {
 
 	it("requires v2 when days are restricted", () => {
 		const compiled = compileSchedule({ ...equalInput, daysOfWeek: 1 }, 600, {
-			dailyCapG: null,
 			maxDispenseMs: 300_000,
 			rateGPerSecond: 4,
 		});
@@ -90,7 +88,6 @@ describe("schedule compilation", () => {
 	it("rejects a dose that exceeds the relay-time envelope", () => {
 		expect(() =>
 			compileSchedule(equalInput, 600, {
-				dailyCapG: null,
 				maxDispenseMs: 30_000,
 				rateGPerSecond: 4,
 			}),
@@ -115,7 +112,6 @@ describe("device payload compilation", () => {
 						rateGPerSecond: 2,
 					},
 				],
-				dailyCapG: null,
 				maxDispenseMs: 300_000,
 			},
 			7,
@@ -126,38 +122,12 @@ describe("device payload compilation", () => {
 		expect(payload.schedules).toHaveLength(2);
 	});
 
-	it("rejects aggregate daily grams above the device ceiling", () => {
-		expect(() =>
-			compileDevicePayload(
-				{
-					schedules: [
-						{ input: equalInput, dailyFeedG: 250, rateGPerSecond: 4 },
-						{
-							input: {
-								...equalInput,
-								id: "sched-2",
-								name: "Second",
-								allocations: [{ timeLocal: "12:00" }, { timeLocal: "20:00" }],
-							},
-							dailyFeedG: 200,
-							rateGPerSecond: 4,
-						},
-					],
-					dailyCapG: 400,
-					maxDispenseMs: 300_000,
-				},
-				1,
-			),
-		).toThrow("450 g/day");
-	});
-
 	it("pauses rather than silently restoring a legacy schedule when every schedule is disabled", () => {
 		const payload = compileDevicePayload(
 			{
 				schedules: [
 					{ input: { ...equalInput, enabled: false }, dailyFeedG: 300, rateGPerSecond: 4 },
 				],
-				dailyCapG: null,
 				maxDispenseMs: 300_000,
 			},
 			3,
@@ -182,7 +152,6 @@ describe("device payload compilation", () => {
 						rateGPerSecond: 4,
 					},
 				],
-				dailyCapG: null,
 				maxDispenseMs: 300_000,
 			},
 			1,
@@ -192,7 +161,6 @@ describe("device payload compilation", () => {
 		const mismatchedScalar = compileDevicePayload(
 			{
 				schedules: [{ input: equalInput, dailyFeedG: 300, rateGPerSecond: 4 }],
-				dailyCapG: null,
 				maxDispenseMs: 300_000,
 				legacyCompatibility: { gramsPerFeeding: 120, gramsPerSecond: 4 },
 			},
@@ -216,7 +184,6 @@ describe("device payload compilation", () => {
 							rateGPerSecond: 4,
 						},
 					],
-					dailyCapG: null,
 					maxDispenseMs: 300_000,
 					minPulseMs: 250,
 				},
@@ -242,7 +209,6 @@ describe("device payload compilation", () => {
 							rateGPerSecond: 4,
 						},
 					],
-					dailyCapG: null,
 					maxDispenseMs: 300_000,
 				},
 				1,
@@ -255,7 +221,6 @@ describe("device payload compilation", () => {
 			compileDevicePayload(
 				{
 					schedules: [{ input: equalInput, dailyFeedG: 300, rateGPerSecond: 0 }],
-					dailyCapG: null,
 					maxDispenseMs: 300_000,
 				},
 				1,
@@ -263,11 +228,10 @@ describe("device payload compilation", () => {
 		).toThrow("positive dispensing rate");
 	});
 
-	it("removes the old 5,000 g portal wall and treats dailyCapG 0 as unlimited (#1049)", () => {
+	it("compiles a 6,000 g/day schedule with no daily ceiling (#1049/#1053)", () => {
 		const payload = compileDevicePayload(
 			{
 				schedules: [{ input: equalInput, dailyFeedG: 6000, rateGPerSecond: 4 }],
-				dailyCapG: 0,
 				maxDispenseMs: 3_600_000,
 			},
 			4,
@@ -278,24 +242,10 @@ describe("device payload compilation", () => {
 		]);
 	});
 
-	it("still enforces a positive finite daily ceiling", () => {
-		expect(() =>
-			compileDevicePayload(
-				{
-					schedules: [{ input: equalInput, dailyFeedG: 6000, rateGPerSecond: 4 }],
-					dailyCapG: 5000,
-					maxDispenseMs: 3_600_000,
-				},
-				5,
-			),
-		).toThrow("6000 g/day");
-	});
-
 	it("produces a deterministic checksum and execution key", () => {
 		const payload = compileDevicePayload(
 			{
 				schedules: [{ input: equalInput, dailyFeedG: 300, rateGPerSecond: 4 }],
-				dailyCapG: null,
 				maxDispenseMs: 300_000,
 			},
 			2,

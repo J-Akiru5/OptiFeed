@@ -336,14 +336,13 @@ describe("updateTenantPond", () => {
 		);
 	});
 
-	it("refuses a schedule that exceeds the device daily cap", async () => {
+	it("accepts a schedule above the old daily cap when each meal fits the relay window", async () => {
 		db.energyDevice.findMany.mockResolvedValue([
 			{
 				id: "device-a-1",
 				buttonFeedGrams: 80,
 				gramsPerFeeding: 1000,
 				gramsPerSecond: 4,
-				hopperCapacityG: 100,
 			},
 		]);
 
@@ -359,8 +358,8 @@ describe("updateTenantPond", () => {
 			sampleIntervalDays: 10,
 		});
 
-		expect(result).toMatchObject({ error: expect.stringContaining("over the") });
-		expect(tx.pond.update).not.toHaveBeenCalled();
+		expect(result).toEqual({ success: true });
+		expect(tx.pond.update).toHaveBeenCalled();
 	});
 
 	it("refuses another organization's pond", async () => {

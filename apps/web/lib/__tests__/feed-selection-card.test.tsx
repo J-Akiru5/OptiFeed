@@ -43,7 +43,12 @@ describe("FeedSelectionCard (#1046)", () => {
 				mode="automatic"
 				feedProfileId={null}
 				profiles={PROFILES}
-				active={{ key: "grower", label: "Grower", source: "growth", advisory: true }}
+				active={{
+					feedProfileId: "p-grower",
+					label: "Grower",
+					source: "growth",
+					advisory: true,
+				}}
 				recommendedLabel="Grower"
 			/>,
 		);
@@ -65,7 +70,12 @@ describe("FeedSelectionCard (#1046)", () => {
 				mode="automatic"
 				feedProfileId={null}
 				profiles={PROFILES}
-				active={{ key: "grower", label: "Grower", source: "growth", advisory: true }}
+				active={{
+					feedProfileId: "p-grower",
+					label: "Grower",
+					source: "growth",
+					advisory: true,
+				}}
 			/>,
 		);
 
@@ -87,7 +97,12 @@ describe("FeedSelectionCard (#1046)", () => {
 				mode="automatic"
 				feedProfileId={null}
 				profiles={PROFILES}
-				active={{ key: "grower", label: "Grower", source: "growth", advisory: true }}
+				active={{
+					feedProfileId: "p-grower",
+					label: "Grower",
+					source: "growth",
+					advisory: true,
+				}}
 			/>,
 		);
 
@@ -105,7 +120,12 @@ describe("FeedSelectionCard (#1046)", () => {
 				mode="manual"
 				feedProfileId="p-grower"
 				profiles={PROFILES}
-				active={{ key: "grower", label: "Grower", source: "manual", advisory: false }}
+				active={{
+					feedProfileId: "p-grower",
+					label: "Grower",
+					source: "manual",
+					advisory: false,
+				}}
 			/>,
 		);
 
@@ -126,7 +146,12 @@ describe("FeedSelectionCard (#1046)", () => {
 				mode="manual"
 				feedProfileId="p-grower"
 				profiles={PROFILES}
-				active={{ key: "grower", label: "Grower", source: "manual", advisory: false }}
+				active={{
+					feedProfileId: "p-grower",
+					label: "Grower",
+					source: "manual",
+					advisory: false,
+				}}
 			/>,
 		);
 		expect(screen.getByRole("combobox")).toBeDisabled();

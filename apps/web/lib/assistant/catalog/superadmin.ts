@@ -183,7 +183,7 @@ export const superadminActions = {
 		id: "superadmin.remote_feed",
 		label: "Feed a device remotely",
 		description:
-			"Dispense one manual dose on any feeder on the platform. The offline check, one-in-flight rule, device g/s limit and daily cap all apply.",
+			"Dispense one manual dose on any feeder on the platform. The offline check, one-in-flight rule and device g/s limit apply.",
 		params:
 			"deviceId: string; deviceLabel?: string; grams: number; reason: string (at least 10 characters)",
 		schema: z.object({

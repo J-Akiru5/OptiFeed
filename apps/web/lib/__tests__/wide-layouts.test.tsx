@@ -236,8 +236,8 @@ describe("feeding schedule page (#247)", () => {
 		}
 		expect(html).toContain("Device Offline");
 		expect(html).toContain("Feed Now");
-		// The only gram cap is the daily ceiling; the helper names it.
-		expect(html).toContain("remaining daily ceiling");
+		// The daily feed ceiling was removed, so no remaining-allowance hint renders.
+		expect(html).not.toContain("remaining daily ceiling");
 	});
 
 	it("warns on the schedule page when the unit is in safe mode", async () => {

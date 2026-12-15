@@ -393,6 +393,10 @@ model FeedProfile {
 	farmId          String
 	name            String
 	classification  String
+	// Editable growth band for automatic feed-type selection (issue #1055).
+	// Null means the type is only used when picked manually or by a schedule.
+	minAvgWeightG   Float?
+	maxAvgWeightG   Float?
 	pelletSizeMm    Float?
 	description     String?
 	archivedAt      DateTime?
@@ -1217,10 +1221,61 @@ model CalibrationRun {
   feedRequest          FeedRequest?    @relation(fields: [feedRequestId], references: [id], onDelete: SetNull)
   feedingSchedules     FeedingSchedule[]
   feedEvents           FeedEvent[]
+  testSeries           CalibrationTestSeries?
 
   @@index([deviceId, createdAt])
   @@index([sessionId])
   @@index([feedProfileId, accepted, createdAt])
+}
+
+/// One multi-sample timed feed test (for example a 10 s test with 8–10 weighed
+/// outputs) saved atomically with its `CalibrationRun`. The ordered samples are
+/// stored in `CalibrationSample`; the summary statistics are denormalised here
+/// so a saved series can be audited without recomputing from the samples.
+model CalibrationTestSeries {
+  id                          String              @id @default(cuid())
+  calibrationRunId            String              @unique
+  sampleCount                 Int
+  meanGrams                   Float
+  medianGrams                 Float
+  minGrams                    Float
+  maxGrams                    Float
+  rangeGrams                  Float
+  sampleStdDevGrams           Float?
+  meanRateGPerSecond          Float
+  medianRateGPerSecond        Float
+  minRateGPerSecond           Float
+  maxRateGPerSecond           Float
+  sampleStdDevRateGPerSecond  Float?
+  plusMinusGrams              Float?
+  plusMinusRateGPerSecond     Float?
+  plusMinusPctOfMean          Float?
+  recommendedRateGPerSecond   Float
+  selectedRateGPerSecond      Float
+  /// "mean" or "median" — the statistic the operator chose to save.
+  rateStrategy                String
+  createdAt                   DateTime            @default(now())
+
+  calibrationRun CalibrationRun       @relation(fields: [calibrationRunId], references: [id], onDelete: Cascade)
+  samples        CalibrationSample[]
+
+  @@index([createdAt])
+}
+
+/// One ordered weighing in a `CalibrationTestSeries`. `sampleIndex` is 1-based
+/// and preserves the order the operator entered; deviations are relative to the
+/// series mean and stored in both grams and grams per second.
+model CalibrationSample {
+  id                     String                @id @default(cuid())
+  seriesId               String
+  sampleIndex            Int
+  measuredGrams          Float
+  rateGPerSecond         Float
+  deviationGrams         Float
+  deviationRateGPerSecond Float
+  series                 CalibrationTestSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+
+  @@unique([seriesId, sampleIndex])
 }
 
 /// Water temperature history for the dashboard trend (issue #188), one row per

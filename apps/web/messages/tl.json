@@ -554,6 +554,8 @@
 			"dailyCeilingSaved": "Na-save ang pang-araw-araw na hangganan.",
 			"dailyCeilingError": "Hindi ma-save ang pang-araw-araw na hangganan.",
 			"dailyCeilingUnlimited": "Unlimited (walang daily limit)",
+			"dispensingLimits": "Mga limitasyon sa pagdispense",
+			"dispensingLimitsDesc": "Magtakda ng opsyonal na per-device na guard para sa hourly doses, minimum gap, relay time at motor pulse. Iwanang blangko ang field para gamitin ang platform/firmware default.",
 			"dispensingLimitsMaxPerHourLabel": "Pinakamaraming dispense kada oras (1-60, 0 = unlimited)",
 			"dispensingLimitsMaxPerHourHint": "1-60 na buong dispense kada oras. Iwanang blangko para gamitin ang default.",
 			"dispensingLimitsMinGapLabel": "Pinakamaikling agwat sa pagitan ng dispense (s)",
@@ -2225,7 +2227,9 @@
 			"hopperLow": "Mababa na ang laman ng hopper ({level}%). Isiping magdagdag ng pakain sa lalong madaling panahon.",
 			"hopperCritical": "Kritikal na ang baba ng laman ng hopper ({level}%)! Magdagdag ng pakain para maiwasan ang makaligtaang pagpapakain.",
 			"limitHint": "Hangganan ng Magpakain Ngayon: {limit} g ({reason}).",
+			"limitHintUnlimited": "Walang pang-araw-araw na hangganan ng gramo ang Feed Now (unlimited).",
 			"limitInputHint": "Maglagay ng hindi hihigit sa {limit} g — natitirang pang-araw-araw na hangganan ngayon.",
+			"limitInputHintUnlimited": "Maglagay ng dose na ilalabas - walang nakatakdang daily ceiling.",
 			"limitReasonDaily": "natitirang pang-araw-araw na hangganan",
 			"changeInSettings": "Palitan ito sa Mga Setting > Pond o ang pang-araw-araw na hangganan ng device sa Mga Setting > Hardware.",
 			"limitClamped": "Ipinapadala ang {grams}, nilimitahan ng natitirang pang-araw-araw na hangganan ngayon.",
@@ -4397,12 +4401,12 @@
 			},
 			"safety": {
 				"title": "Mga safety cap sa pagpapakain",
-				"description": "Mga ceiling sa server side para sa bawat feed command. Mabababa lang ang mga ito kaysa sa hard-coded maximum, hindi kailanman maiaangat.",
+				"description": "Mga ceiling sa server side para sa bawat feed command. Maaaring higpitan sa loob ng naka-compile na firmware envelope, pero hindi maaaring itaas lampas dito.",
 				"maxDispenseLabel": "Maximum na relay time (ms)",
 				"maxDispenseHint": "Buong millisecond mula {min} hanggang {max}.",
 				"dailyCapLabel": "Factor ng pang-araw-araw na allowance",
 				"dailyCapHint": "Isang fraction mula {min} hanggang {max} ng hard daily cap.",
-				"hardMaxNote": "Hard-coded maximum: {ms} ms bawat dose at factor na {factor}. Palaging ginagamit ng reader ang mas mababa sa setting na ito at sa hard maximum.",
+				"hardMaxNote": "Fixed envelope: {ms} ms bawat dose, at factor na {factor} na ginagamit lamang sa finite na daily cap.",
 				"save": "I-save ang mga safety cap",
 				"saved": "Na-save ang mga safety cap sa pagpapakain.",
 				"invalid": "Suriin ang dalawang value: dapat nasa loob ng pinapayagang range ang mga ito."
@@ -4478,15 +4482,15 @@
 			},
 			"firmwareGates": {
 				"title": "Mga safety gate ng firmware",
-				"description": "Ang mga limit na ipinapatupad ng firmware ng feeder sa field. Nananatili ang bawat value sa loob ng fixed na safety envelope: maaaring higpitan o luwagan ang isang value sa loob nito, pero walang setting dito na makakapag-disable ng guard.",
+				"description": "Ang mga limit na ipinapatupad ng firmware ng feeder sa field. Nananatili ang bawat value sa loob ng fixed na safety envelope; ang 0 ay unlimited lamang para sa daily grams at hourly dispenses, habang nananatiling active ang minimum gap, relay, motor floor at physical interlocks.",
 				"fields": {
 					"min_dispense_gap_s": {
 						"label": "Pinakamababang agwat sa pagitan ng mga dose (s)",
-						"hint": "Buong segundo mula {min} hanggang {max}. Hindi kailanman tumatanggap ang firmware ng mas mababa sa 10 s."
+						"hint": "Buong segundo mula {min} hanggang {max}. Hindi kailanman tumatanggap ang firmware ng mas mababa sa 1 s."
 					},
 					"max_dispenses_per_hour": {
 						"label": "Pinakamataas na bilang ng dose bawat rolling hour",
-						"hint": "Buong numero mula {min} hanggang {max}. Hindi kailanman tumatanggap ang firmware ng higit sa 6."
+						"hint": "Buong numero mula {min} hanggang {max}. 0 ang ibig sabihin ay unlimited. Kung hindi 0, hindi kailanman tumatanggap ang firmware ng higit sa 60."
 					},
 					"brownout_hold_s": {
 						"label": "Paghinto pagkatapos ng brownout (s)",
@@ -4521,7 +4525,7 @@
 				"saved": "Na-save ang mga safety gate ng firmware. Ipapataw ng mga device sa susunod nilang poll.",
 				"invalidField": "Dapat nasa pagitan ng {min} at {max} ang {field}.",
 				"failed": "Hindi ma-save ang mga safety gate ng firmware.",
-				"note": "Ipapataw ng mga device ang pagbabago sa susunod nilang poll (mga kada 5 s). Ang absolute envelope — relay on-time, ang 5,000 g daily hard guard, ang relay overrun trip at ang mga pin — ay naka-compile sa firmware at hindi kailanman maaaring itaas mula rito."
+				"note": "Ipapataw ng mga device ang pagbabago sa susunod nilang poll (mga kada 5 s). Ang naka-compile na envelope - 1 s minimum gap, hanggang 3,600,000 ms relay, 50,000 g/araw o 60 dose/oras - kasama ang relay-overrun, safe-mode, brownout at pin guards, ay hindi malalampasan mula rito. Ang 0 ay unlimited lamang para sa daily grams at hourly doses."
 			},
 			"otaPolicy": {
 				"title": "Patakaran sa OTA rollout",
@@ -4996,7 +5000,7 @@
 			"exceptionsTitle": "Mga aksyong walang step-up",
 			"exceptionsDescription": "Binabago nito ang setting ng buong platform na may nakasulat na dahilan at audit na may bago/pagkatapos. Naibabalik ito at wala itong hinahawakang datos ng tenant, kaya hindi na ito humihingi ng password muli.",
 			"notes": {
-				"feedingCaps": "Ang oras ng dispense at arawang dami ng pagkain ay maaari lamang ibaba sa ilalim ng hard maximum. Naibabalik, kailangan ang dahilan, may audit.",
+				"feedingCaps": "Ang oras ng dispense at arawang dami ng pagkain ay nananatili sa loob ng naka-compile na firmware envelope. Naibabalik, kailangan ang dahilan, may audit.",
 				"featureFlag": "Binubuksan o pinapatay ang feature ng platform. Naibabalik, kailangan ang dahilan, may audit.",
 				"firmwareGates": "Nagtatakda ng pinakamababang firmware na maaaring patakbuhin ng device. Naibabalik, kailangan ang dahilan, may audit.",
 				"otaPolicy": "Ginagalaw ang OTA check, signal, window at timeout limits sa loob ng envelope ng firmware. Nabe-revert, kailangan ang dahilan, may audit.",

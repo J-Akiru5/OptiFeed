@@ -40,7 +40,10 @@ export function ScheduleControls({
 	const [isPendingFeed, startFeedTransition] = useTransition();
 	const [feedSuccess, setFeedSuccess] = useState(false);
 
-	const dispenseGrams = Math.min(gramsPerFeeding, feedNowLimit?.effectiveG ?? gramsPerFeeding);
+	const dailyUnlimited = feedNowLimit?.unlimited === true;
+	const dispenseGrams = dailyUnlimited
+		? gramsPerFeeding
+		: Math.min(gramsPerFeeding, feedNowLimit?.effectiveG ?? gramsPerFeeding);
 	const feedGramsLabel = formatFeedGrams(dispenseGrams);
 	const feedDurationSeconds =
 		gramsPerSecond && gramsPerSecond > 0 && dispenseGrams > 0
@@ -182,10 +185,12 @@ export function ScheduleControls({
 				)}
 				{feedNowLimit && (
 					<p className="mt-2 text-[11px] font-medium text-gray-500 dark:text-gray-400">
-						{tModal("limitHint", {
-							limit: formatFeedGrams(feedNowLimit.effectiveG),
-							reason: tModal("limitReasonDaily"),
-						})}{" "}
+						{dailyUnlimited
+							? tModal("limitHintUnlimited")
+							: tModal("limitHint", {
+									limit: formatFeedGrams(feedNowLimit.effectiveG),
+									reason: tModal("limitReasonDaily"),
+								})}{" "}
 						<Link
 							href="/dashboard/settings/pond"
 							className="font-semibold underline underline-offset-2 text-[#0A3D62] hover:text-[#E85A2A] dark:text-[#8fc0ea]"

@@ -1209,7 +1209,9 @@
 			"hopperLow": "Hopper level is low ({level}%). Consider refilling soon.",
 			"hopperCritical": "Hopper level is critically low ({level}%)! Refill to avoid missed feedings.",
 			"limitHint": "Feed Now limit: {limit} g ({reason}).",
+			"limitHintUnlimited": "Feed Now has no daily gram ceiling (unlimited).",
 			"limitInputHint": "Enter at most {limit} g — today's remaining daily ceiling.",
+			"limitInputHintUnlimited": "Enter the dose to dispense - no daily ceiling is configured.",
 			"limitReasonDaily": "remaining daily ceiling",
 			"changeInSettings": "Change it in Settings > Pond or the device daily ceiling in Settings > Hardware.",
 			"limitClamped": "Sending {grams}, capped by today's remaining daily ceiling.",
@@ -2351,6 +2353,8 @@
 			"dailyCeilingSaved": "Daily ceiling saved.",
 			"dailyCeilingError": "Could not save the daily ceiling.",
 			"dailyCeilingUnlimited": "Unlimited (no daily limit)",
+			"dispensingLimits": "Dispensing limits",
+			"dispensingLimitsDesc": "Set optional per-device guards for hourly doses, minimum gap, relay time and motor pulse. Leave a field blank to use the platform/firmware default.",
 			"dispensingLimitsMaxPerHourLabel": "Maximum dispenses per hour (1-60, 0 = unlimited)",
 			"dispensingLimitsMaxPerHourHint": "1-60 whole dispenses per hour. Leave blank to use the default.",
 			"dispensingLimitsMinGapLabel": "Minimum gap between dispenses (s)",
@@ -4534,12 +4538,12 @@
 			},
 			"safety": {
 				"title": "Feeding safety caps",
-				"description": "Server-side ceilings for every feed command. They can only be lowered below the hard-coded maximum, never raised.",
+				"description": "Server-side ceilings for every feed command. They can be tightened inside the compiled firmware envelope, never raised beyond it.",
 				"maxDispenseLabel": "Maximum relay time (ms)",
 				"maxDispenseHint": "Whole milliseconds from {min} to {max}.",
 				"dailyCapLabel": "Daily allowance factor",
 				"dailyCapHint": "A fraction from {min} to {max} of the hard daily cap.",
-				"hardMaxNote": "Hard-coded maximum: {ms} ms per dose and a factor of {factor}. The reader always uses the lower of this setting and the hard maximum.",
+				"hardMaxNote": "Fixed envelope: {ms} ms per dose, and a factor of {factor} applied only to a finite daily cap.",
 				"save": "Save safety caps",
 				"saved": "Feeding safety caps saved.",
 				"invalid": "Check both values: they must be inside the allowed range."
@@ -4615,15 +4619,15 @@
 			},
 			"firmwareGates": {
 				"title": "Firmware safety gates",
-				"description": "The limits the feeder firmware enforces in the field. Every value stays inside a fixed safety envelope: a value can be tightened or relaxed within it, but no setting here can disable a guard.",
+				"description": "The limits the feeder firmware enforces in the field. Every value stays inside a fixed safety envelope; 0 means unlimited only for daily grams and hourly dispenses, while the minimum gap, relay, motor floor and physical interlocks stay enforced.",
 				"fields": {
 					"min_dispense_gap_s": {
 						"label": "Minimum gap between doses (s)",
-						"hint": "Whole seconds from {min} to {max}. The firmware never accepts less than 10 s."
+						"hint": "Whole seconds from {min} to {max}. The firmware never accepts less than 1 s."
 					},
 					"max_dispenses_per_hour": {
 						"label": "Maximum doses per rolling hour",
-						"hint": "Whole number from {min} to {max}. The firmware never accepts more than 6."
+						"hint": "Whole number from {min} to {max}. 0 means unlimited. Otherwise the firmware accepts at most 60."
 					},
 					"brownout_hold_s": {
 						"label": "Hold after a brownout (s)",
@@ -4658,7 +4662,7 @@
 				"saved": "Firmware safety gates saved. Devices apply them on their next poll.",
 				"invalidField": "{field} must be between {min} and {max}.",
 				"failed": "The firmware safety gates could not be saved.",
-				"note": "Devices apply a change on their next poll (about every 5 s). The absolute envelope — relay on-time, the 5,000 g daily hard guard, the relay overrun trip and the pins — is compiled into the firmware and can never be raised from here."
+				"note": "Devices apply a change on their next poll (about every 5 s). The compiled envelope - 1 s minimum gap, up to 3,600,000 ms relay time, 50,000 g/day or 60 doses/hour - plus the relay-overrun, safe-mode, brownout and pin guards cannot be escaped from here. 0 means unlimited only for daily grams and hourly doses."
 			},
 			"otaPolicy": {
 				"title": "OTA rollout policy",
@@ -5423,7 +5427,7 @@
 			"exceptionsTitle": "Actions without step-up",
 			"exceptionsDescription": "These change platform-wide settings with a written reason and a before/after audit entry. They are reversible and reach no tenant data, so they do not ask for the password again.",
 			"notes": {
-				"feedingCaps": "Dispense time and daily feed volume can only be lowered below the hard maximum. Reversible, reason required, audited.",
+				"feedingCaps": "Dispense time and daily feed volume stay inside the compiled firmware envelope. Reversible, reason required, audited.",
 				"featureFlag": "Enables or disables a platform feature. Reversible, reason required, audited.",
 				"firmwareGates": "Sets the minimum firmware a device may run. Reversible, reason required, audited.",
 				"otaPolicy": "Moves the OTA check, signal, window and timeout limits inside the firmware envelope. Reversible, reason required, audited.",

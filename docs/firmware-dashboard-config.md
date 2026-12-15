@@ -1,7 +1,8 @@
 # Firmware 1.7.0 — dashboard-driven device configuration (I-100)
 
 Status: implemented in `mission/I-100-firmware-dashboard-config` (branch from
-`develop` v1.34.0). **Not flashed.** A reflash needs Jeff's explicit yes.
+`develop` v1.34.0). Updated for configurable dispensing limits (#1049).
+**Not flashed.** A reflash needs Jeff's explicit yes.
 
 Governing decisions: E38 (the daily ceiling is the only gram cap), E35 (Wi-Fi
 RSSI is stored), E36 (alerts follow the platform connectivity policy), I-95
@@ -115,11 +116,11 @@ leave. In particular:
 
 | Guard | Bound |
 |---|---|
-| relay on-time | `max_dispense_ms` ≤ 300,000 ms (5 min), ≥ 5,000 ms |
+| relay on-time | `max_dispense_ms` 5,000-3,600,000 ms (1 h sanity envelope) |
 | calibration | ≤ 5,000 g and ≤ 600,000 ms (10 min) |
-| daily hard guard | `max_grams_per_day` ≤ 5,000 g |
-| minimum dose gap | ≥ 10 s |
-| doses per rolling hour | ≤ 6 |
+| daily guard | `max_grams_per_day` 0 = unlimited, otherwise 1-50,000 g |
+| minimum dose gap | >= 1 s |
+| doses per rolling hour | 0 = unlimited, otherwise 1-60 |
 | safe-mode threshold | 2–10 abnormal resets in the 60 s–24 h window |
 | post-brownout hold | ≥ 10 s (it can be lengthened, never disabled) |
 | OTA near-feed guard | ≥ 5 min either side of a scheduled feed (never disabled) |
@@ -175,11 +176,12 @@ change.
 
 | Config values | Source |
 |---|---|
-| `max_grams_per_day` | `resolveDailyCapG({ EnergyDevice.dailyCapG, hopperCapacityG, dailyCapFactor })` — the same single daily-cap calculation as the dashboard |
-| `max_dispense_ms` | `PlatformSetting` `feeding.limits.maxDispenseMs` (reader clamps to 300,000) |
+| `max_grams_per_day` | `resolveDailyCapG({ EnergyDevice.dailyCapG, hopperCapacityG, dailyCapFactor })` - the same single daily-cap calculation as the dashboard; `0` stays unlimited instead of becoming a cap |
+| `max_dispense_ms` | per-device resolved relay limit: `EnergyDevice.maxDispenseMs` (or the gate default `300,000`) capped by the platform ceiling `feeding.limits.maxDispenseMs` (5,000-3,600,000 ms) |
 | `grams_per_feeding`, `button_feed_grams`, `grams_per_second`, `temp_offset_c` | `EnergyDevice` columns |
 | `hopper_full_cm`, `hopper_empty_cm` | `EnergyDevice` columns (null → default geometry) |
-| `min_dispense_gap_s`, `max_dispenses_per_hour`, `brownout_hold_s`, `safe_mode_*`, `motor_min_pulse_ms` | `PlatformSetting` `firmware.gates`, edited in Superadmin → Settings → Firmware safety gates |
+| `min_dispense_gap_s`, `max_dispenses_per_hour`, `motor_min_pulse_ms` | `PlatformSetting` `firmware.gates` defaults overlaid by the optional `EnergyDevice` columns (`minDispenseGapS`, `maxDispensesPerHour` with `0` = unlimited, `motorMinPulseMs`); null inherits the default. Edited in Device settings > Hardware by a role holding `control_feeder` |
+| `brownout_hold_s`, `safe_mode_*` | `PlatformSetting` `firmware.gates`, edited in Superadmin > Settings > Firmware safety gates |
 | `ota_check_interval_s`, `ota_min_uptime_s`, `ota_min_rssi_dbm`, `ota_feed_guard_min`, `ota_window_start_min`, `ota_window_end_min`, `ota_min_free_heap_bytes`, `ota_no_data_timeout_ms`, `ota_download_timeout_ms`, `ota_health_check_timeout_ms` | `PlatformSetting` `firmware.gates` (same row as the gates), edited in Superadmin → Settings → OTA rollout policy (#660) |
 | `weak_after_min`, `offline_after_min` | `PlatformSetting` `device.status` (I-95), diagnostics only: the server still classifies connectivity and E36 keeps alerts on the platform policy |
 | `hopper_low_pct` | `OrgSetting.hopperLowPct` — device pond → pond owner (farm) → active organization → row (the same chain ingest alerts use). Cached per device for 60 s; a missing/unreadable org returns 20 % |
@@ -211,6 +213,36 @@ filter warns at the organization's threshold instead of the compile-time 20 %.
 - **Envelope**: the org row is 5–50, inside the firmware's 1–90; the server
   still clamps through `normalizeFirmwareValues`, and 1.6.x firmware ignores the
   field entirely.
+
+## Configurable dispensing limits (#1049)
+
+`EnergyDevice` carries four additive nullable columns beside `dailyCapG`:
+`maxDispensesPerHour`, `minDispenseGapS`, `maxDispenseMs` and
+`motorMinPulseMs`. `NULL` inherits the platform/firmware default;
+`dailyCapG = 0` and `maxDispensesPerHour = 0` are the explicit unlimited
+sentinels. Server resolution lives in `lib/settings/dispensing-limits.ts` and
+folds the platform `feeding.limits` ceiling and the `firmware.gates` default
+together with the per-device override before every command, schedule,
+calibration and config-sync check. The device firmware receives the resolved
+values in the same `config` object and validates them against the widened
+envelope above; an invalid whole object is rejected and the last-good NVS copy
+stays in force. The v2 schedule schema uses the same sanity envelope (50,000 g
+per day or dose, 3,600,000 ms per dose).
+
+Device settings > Hardware exposes the daily ceiling (with an **Unlimited**
+option stored as `0`) and a **Dispensing limits** form for the four optional
+overrides. Both save through `control_feeder`-gated server actions that validate
+the envelope, scope the device to the caller's pond owner, update the device row
+and append a `DeviceStateEvent` audit entry in the same transaction
+(`daily_cap_changed` / `dispensing_limits_changed`). The superadmin
+`feeding.limits` ceiling remains available for platform operators and stores
+its own `PlatformAuditLog` entry; it can only tighten a device, never raise the
+firmware envelope. Calibration keeps its separate 5,000 g / 600,000 ms ceiling.
+
+Zero is valid only as an unlimited sentinel for daily grams and hourly
+dispenses. Gap, relay and pulse reject zero; negative, NaN, fractional and
+above-envelope inputs are rejected with field-level feedback rather than clamped
+on the device.
 
 ## Superadmin UI
 
@@ -319,12 +351,10 @@ which recomputes it and records both in the `hopper_calibrated` event.
 `MAX_GRAMS_PER_DISPENSE` (1,000 g) is gone. The firmware derives
 
 ```
-max_grams_per_dose = min(max_grams_per_day, max_dispense_ms / 1000 × grams_per_second)
+max_grams_per_dose = min(max_grams_per_day, max_dispense_ms / 1000 * grams_per_second)
 ```
 
-so a dose up to the remaining daily ceiling is accepted, still bounded by the
-relay-time envelope. A dose that would run past the envelope is refused with
-`dose_time_exceeds_cap`; `grams_out_of_range` now only covers a non-positive
+When `max_grams_per_day = 0` (unlimited), the daily term is omitted and the dose is bounded only by the relay-time envelope (`grams_per_second * max_dispense_ms`), never by zero. Otherwise a dose up to the remaining daily ceiling is accepted, still bounded by the relay-time envelope. A dose that would run past the envelope is refused with `dose_time_exceeds_cap`; `grams_out_of_range` now only covers a non-positive
 dose or one above the derived ceiling. The server keeps its own relay-time check
 when queueing a manual feed, so a request that cannot physically run is never
 queued.
@@ -342,7 +372,7 @@ firmware refuses a dose below it.
 | Key | `motor_min_pulse_ms` |
 | Envelope | 50–2,000 ms, whole milliseconds |
 | Default | 250 ms |
-| Applied from | `PlatformSetting` `firmware.gates`, edited in Superadmin → Settings → Firmware safety gates |
+| Applied from | `EnergyDevice.motorMinPulseMs` when set, otherwise `PlatformSetting` `firmware.gates`; edited in Device settings > Hardware or Superadmin > Settings > Firmware safety gates |
 | Enforced in | `fw::DispenseGate::evaluate` (`firmware/firmware-main/safety.h`), limits filled by `applyConfigToRuntime()` |
 | Refusal | `feed_refused` with `reason: "dose_below_min_pulse"` (distinct from `dose_time_exceeds_cap` and from `safe_mode`) |
 | Serial | `[FEED] 0.50g needs 125ms of relay, below the 250ms motor floor`, then `[FEED] REFUSED dose_below_min_pulse: 0g from dashboard` |

@@ -80,6 +80,7 @@ describe("ScheduleControls", () => {
 	it("caps the fixed Feed Now dose to the remaining daily ceiling and shows the reason", async () => {
 		actionMocks.requestFeed.mockResolvedValue({ success: true });
 		const feedNowLimit: FeedNowLimit = {
+			unlimited: false,
 			effectiveG: 400,
 			dailyCapG: 2000,
 			usedTodayG: 1600,
@@ -115,6 +116,7 @@ describe("ScheduleControls", () => {
 				initialIsPaused={false}
 				gramsPerFeeding={150}
 				feedNowLimit={{
+					unlimited: false,
 					effectiveG: 400,
 					dailyCapG: 2000,
 					usedTodayG: 1600,
@@ -140,6 +142,7 @@ describe("ScheduleControls", () => {
 				initialIsPaused={false}
 				gramsPerFeeding={1500}
 				feedNowLimit={{
+					unlimited: false,
 					effectiveG: 5000,
 					dailyCapG: 5000,
 					usedTodayG: 0,
@@ -153,6 +156,33 @@ describe("ScheduleControls", () => {
 
 		await waitFor(() => {
 			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 1500);
+		});
+	});
+
+	it("does not clamp the fixed dose when the daily limit is explicitly unlimited", async () => {
+		actionMocks.requestFeed.mockResolvedValue({ success: true });
+
+		render(
+			<ScheduleControls
+				deviceId="device-1"
+				initialIsPaused={false}
+				gramsPerFeeding={12000}
+				feedNowLimit={{
+					unlimited: true,
+					effectiveG: 50_000,
+					dailyCapG: 0,
+					usedTodayG: 0,
+					remainingDailyG: 50_000,
+				}}
+			/>,
+		);
+
+		expect(screen.getByText(/no daily gram ceiling \(unlimited\)/)).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Feed Now" }));
+		fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+		await waitFor(() => {
+			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 12000);
 		});
 	});
 });

@@ -7,7 +7,7 @@ import {
 } from "@/components/calibration/CalibrationNumberField";
 import { dashboardButtonPrimary } from "@/components/dashboard/dashboard-classes";
 import { useReportUnsavedChanges } from "@/components/settings/unsaved-changes";
-import { DEFAULT_DAILY_CAP_G } from "@/lib/limits";
+import { DAILY_CAP_MIN_G, DEFAULT_DAILY_CAP_G, MAX_FEED_GRAMS_PER_DAY_PER_DEVICE } from "@/lib/limits";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
@@ -27,13 +27,13 @@ interface DeviceDailyCapFormProps {
 }
 
 const UNLIMITED_DAILY_CAP_G = 0;
-const MAX_DAILY_CAP_G = 50_000;
+const MAX_DAILY_CAP_G = MAX_FEED_GRAMS_PER_DAY_PER_DEVICE;
 const DAILY_CAP_STEP_G = 50;
 
 // Whole grams only, matching the schema, and a 50 g stepper because a ceiling
 // is tuned in coarse increments rather than 1 g at a time.
 const DAILY_CAP_RULES = {
-	min: 1,
+	min: DAILY_CAP_MIN_G,
 	max: MAX_DAILY_CAP_G,
 	decimals: 0,
 	step: DAILY_CAP_STEP_G,

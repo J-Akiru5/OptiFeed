@@ -406,11 +406,11 @@ The pure logic lives in two header-only modules and is covered on the host:
 | Rule | Constant | Default | Behaviour |
 |---|---|---|---|
 | Relay OFF at boot | `RELAY_OFF` | active HIGH board | The pin is driven OFF before `pinMode`, again after it, and once more in a shutdown handler registered with `esp_register_shutdown_handler`, so every software reset, panic reboot, OTA install reboot and `ESP.restart()` opens the contacts first. |
-| Dose hard stop | `MAX_DISPENSE_MS` | 300 000 ms (600 000 ms for a calibration-flagged dose) | A dose longer than the cap is **refused**, never truncated (a slow calibration must not halve a valid dose). |
+| Dose hard stop | `MAX_DISPENSE_MS` | 300 000 ms default (envelope 5 000–3 600 000 ms; 600 000 ms for a calibration-flagged dose) | A dose longer than the configured cap is **refused**, never truncated (a slow calibration must not halve a valid dose). Per-device overrides are bounded by this envelope. |
 | Relay overrun | `RELAY_OVERRUN_GRACE_MS` | 2 000 ms | If the relay is still on `expected duration + 2 s`, `kickWatchdog()` forces it OFF at the next network boundary (a blocking HTTPS call can delay `loop()`), logs `[SAFETY] relay overrun` and reports `feed_refused` with reason `relay_overrun`. |
-| Minimum gap, any source | `MIN_DISPENSE_GAP_MS` | 10 000 ms | A second dose from button, schedule or dashboard inside 10 s is refused with reason `too_soon`. |
-| Hourly ceiling, any source | `MAX_DISPENSES_PER_HOUR` | 6 | The seventh dose in a rolling hour is refused with reason `hourly_limit`. |
-| Daily gram cap | `MAX_GRAMS_PER_DAY` | 5 000 g | Unchanged, now enforced inside the same gate as the two limits above. |
+| Minimum gap, any source | `MIN_DISPENSE_GAP_MS` / `min_dispense_gap_s` | 10 000 ms (envelope 1–3 600 s) | A second dose from button, schedule or dashboard inside the configured gap is refused with reason `too_soon`. |
+| Hourly ceiling, any source | `MAX_DISPENSES_PER_HOUR` / `max_dispenses_per_hour` | 6 (envelope 0–60; 0 = unlimited) | When finite, the next dose past the rolling-hour ceiling is refused with reason `hourly_limit`. |
+| Daily gram cap | `MAX_GRAMS_PER_DAY` / `max_grams_per_day` | 5 000 g (envelope 0 or 1–50 000 g; 0 = unlimited) | When finite, a dose over the remaining day's allowance is refused with reason `daily_gram_cap_exceeded`; enforced inside the same gate as the two limits above. |
 | Post-brownout hold | `BROWNOUT_HOLD_MS` | 60 000 ms | After a brownout reset every trigger is refused with reason `brownout_hold` for the first 60 s. The hardware brownout detector stays enabled. |
 | Button noise | `BUTTON_NOISE_WINDOW_MS` / `BUTTON_NOISE_MAX` / `BUTTON_DISABLE_MS` | 60 s / 5 / 10 min | 1.5.3's 50 ms confirmation is kept. More than five rejected glitches in a minute disable the button for ten minutes (`[BUTTON] disabled: noisy line`); the heartbeat reports `button_disabled`. |
 | Hopper samples | `HOPPER_SAMPLE_COUNT` | 5 | Median, with samples outside `2 cm .. empty + 10 cm` rejected. Fewer than three plausible samples is an **unknown** cycle, never 0 %. |
@@ -423,9 +423,10 @@ The pure logic lives in two header-only modules and is covered on the host:
 | Offline queue | `EVENT_QUEUE_SIZE` | 50 | Bounded; when full it drops the **oldest** unsynced entry (never the newest) and counts the loss in `diag.queue_drops`. |
 | HTTP retry | `HTTP_RETRY_BASE_MS` / `HTTP_RETRY_CAP_MS` | 5 s / 5 min | Every non-OTA call (heartbeat, feed poll, schedule sync, event flush, refusal report, schedule ack) backs off exponentially with +-20 % jitter, capped at five minutes. Retries are non-blocking: `loop()` keeps running. OTA keeps its own 1 h -> 6 h -> 24 h update ladder. |
 
-The pure protections are checked by `pio test -d firmware -e native`
-(27 tests): range rejection, median, persistence, hysteresis/hold, the 10 s gap,
-the hourly ceiling, the daily cap, safe-mode entry/exit, the button disable, the
+The pure protections are checked by the PlatformIO native suites (`pio test -d firmware -e native`):
+range rejection, median, persistence, hysteresis/hold, the minimum gap,
+the hourly ceiling (including 0 unlimited and 60/hour), the daily cap
+(including 0 unlimited), safe-mode entry/exit, the button disable, the
 token buckets and the retry backoff.
 
 ### Safe mode

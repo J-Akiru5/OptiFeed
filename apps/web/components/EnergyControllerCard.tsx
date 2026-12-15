@@ -64,10 +64,13 @@ export function EnergyControllerCard({
 	recalibrationDaysOverdue = 0,
 	feedNowLimit = null,
 }: EnergyControllerCardProps) {
+	const dailyUnlimited = feedNowLimit?.unlimited === true;
 	const initialFeedGrams =
 		Number.isFinite(gramsPerFeeding) && gramsPerFeeding > 0 ? gramsPerFeeding : 150;
 	const [feedGrams, setFeedGrams] = useState(() =>
-		Math.min(initialFeedGrams, feedNowLimit?.effectiveG ?? initialFeedGrams),
+		feedNowLimit && !dailyUnlimited
+			? Math.min(initialFeedGrams, feedNowLimit.effectiveG)
+			: initialFeedGrams,
 	);
 	const [isPending, startTransition] = useTransition();
 	const [feedSent, setFeedSent] = useState(false);
@@ -86,11 +89,14 @@ export function EnergyControllerCard({
 	const now = useElapsedNow();
 
 	// The daily ceiling is the only gram cap: the input accepts whatever is
-	// left of today's allowance. Without a limit, only the sanity bound applies.
-	const maxFeedGrams = feedNowLimit
-		? Math.max(0, feedNowLimit.effectiveG)
-		: MAX_ACCEPTED_FEED_GRAMS;
-	const overLimit = feedNowLimit !== null && feedGrams > feedNowLimit.effectiveG + 1e-9;
+	// left of today's allowance. Without a limit, or with an explicit unlimited
+	// setting (#1049), only the request sanity bound applies.
+	const maxFeedGrams =
+		feedNowLimit && !dailyUnlimited
+			? Math.max(0, feedNowLimit.effectiveG)
+			: MAX_ACCEPTED_FEED_GRAMS;
+	const overLimit =
+		feedNowLimit !== null && !dailyUnlimited && feedGrams > feedNowLimit.effectiveG + 1e-9;
 
 	const dispenseSeconds =
 		gramsPerSecond && gramsPerSecond > 0 && feedGrams > 0
@@ -281,9 +287,11 @@ export function EnergyControllerCard({
 								data-testid="feed-now-limit-hint"
 								className="mt-1 text-[11px] font-medium text-gray-500 dark:text-gray-400"
 							>
-								{tLimit("limitInputHint", {
-									limit: formatFeedGrams(feedNowLimit.effectiveG),
-								})}{" "}
+								{dailyUnlimited
+									? tLimit("limitInputHintUnlimited")
+									: tLimit("limitInputHint", {
+											limit: formatFeedGrams(feedNowLimit.effectiveG),
+										})}{" "}
 								<Link
 									href="/dashboard/settings/pond"
 									className="font-semibold underline underline-offset-2 text-[#0A3D62] hover:text-[#E85A2A] dark:text-[#8fc0ea]"

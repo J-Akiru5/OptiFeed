@@ -1209,7 +1209,9 @@
 			"hopperLow": "Manubo ang hopper level ({level}%). Paminsaron ang pag-refill madali.",
 			"hopperCritical": "Grabe kamanubo ang hopper level ({level}%)! Mag-refill agud malikawan ang wala nga pagpakaon.",
 			"limitHint": "Limit sang Feed Now: {limit} g ({reason}).",
+			"limitHintUnlimited": "Wala sing adlaw-adlaw nga limit sang gramo ang Feed Now (unlimited).",
 			"limitInputHint": "Isulod ang pinakamataas {limit} g — natirang daily ceiling sang subong.",
+			"limitInputHintUnlimited": "Isulod ang dosis nga ibubo - wala sing naka-set nga daily ceiling.",
 			"limitReasonDaily": "natirang daily ceiling",
 			"changeInSettings": "Ilisan sa Settings > Pond ukon ang device daily ceiling sa Settings > Hardware.",
 			"limitClamped": "Nagapadala sang {grams}, ginkapon sang natirang daily ceiling sang subong.",
@@ -2409,6 +2411,8 @@
 			"dailyCeilingSaved": "Naisave ang limit sang pakaon.",
 			"dailyCeilingError": "Indi maisave ang limit sang pakaon.",
 			"dailyCeilingUnlimited": "Unlimited (wala sing daily limit)",
+			"dispensingLimits": "Mga limitasyon sa pagdispense",
+			"dispensingLimitsDesc": "Mag-set sang opsyonal nga per-device nga guard para sa oras-oras nga dosis, pinakamalip-ot nga agwat, relay time kag motor pulse. Ibilin blangko ang field para gamiton ang platform/firmware default.",
 			"dispensingLimitsMaxPerHourLabel": "Pinakamadamo nga dispense kada oras (1-60, 0 = unlimited)",
 			"dispensingLimitsMaxPerHourHint": "1-60 ka bug-os nga dispense kada oras. Ibilin blangko para gamiton ang default.",
 			"dispensingLimitsMinGapLabel": "Pinakamubo nga agwat sa ulot sang dispense (s)",
@@ -4534,12 +4538,12 @@
 			},
 			"safety": {
 				"title": "Mga safety cap sang pagpakaon",
-				"description": "Server-side nga ceiling para sa tanan nga feed command. Pwede lang ini ipaubos sa hard-coded maximum, indi pwede ipataas.",
+				"description": "Server-side nga ceiling para sa tanan nga feed command. Pwede ini huguton sa sulod sang naka-compile nga firmware envelope, pero indi gid mapataas labaw sini.",
 				"maxDispenseLabel": "Pinakalawig nga relay time (ms)",
 				"maxDispenseHint": "Bug-os nga millisecond halin {min} hasta {max}.",
 				"dailyCapLabel": "Factor sang adlaw-adlaw nga allowance",
 				"dailyCapHint": "Fraction halin {min} hasta {max} sang hard daily cap.",
-				"hardMaxNote": "Hard-coded maximum: {ms} ms kada dose kag factor nga {factor}. Ang reader permi nagagamit sang mas manubo sa setting kag hard maximum.",
+				"hardMaxNote": "Permanente nga envelope: {ms} ms kada dose, kag factor nga {factor} nga ginagamit lamang sa finite nga daily cap.",
 				"save": "I-save ang safety caps",
 				"saved": "Na-save ang safety cap sang pagpakaon.",
 				"invalid": "Tsekan ang duha ka value: dapat sa sulod sang allowed range."
@@ -4615,15 +4619,15 @@
 			},
 			"firmwareGates": {
 				"title": "Mga limitasyon sang firmware para sa kaluwasan",
-				"description": "Ang mga limitasyon nga ginapatuman sang feeder sa uma. Ang tagsa ka balor yara sa sulod sang permanente nga safety envelope: puede mo ini huguton ukon huklason sa sulod sini, pero wala sing setting diri ang makapatay sang guard.",
+				"description": "Ang mga limitasyon nga ginapatuman sang feeder sa uma. Ang tagsa ka balor yara sa sulod sang permanente nga safety envelope; ang 0 unlimited lamang para sa adlaw-adlaw nga gramo kag oras-oras nga dosis, samtang nagapadayon ang minimum gap, relay, motor floor kag physical interlocks.",
 				"fields": {
 					"min_dispense_gap_s": {
 						"label": "Pinakamalip-ot nga pagitan sang mga dosis (s)",
-						"hint": "Bug-os nga segundo halin {min} hasta {max}. Indi gid magbaton ang firmware sang kubos sa 10 s."
+						"hint": "Bug-os nga segundo halin {min} hasta {max}. Indi gid magbaton ang firmware sang kubos sa 1 s."
 					},
 					"max_dispenses_per_hour": {
 						"label": "Pinakamataas nga dosis kada nagaligid nga oras",
-						"hint": "Bug-os nga numero halin {min} hasta {max}. Indi gid magbaton ang firmware sang sobra sa 6."
+						"hint": "Bug-os nga numero halin {min} hasta {max}. 0 ang buot silingon unlimited. Kon indi 0, indi gid magbaton ang firmware sang sobra sa 60."
 					},
 					"brownout_hold_s": {
 						"label": "Hold pagkatapos sang brownout (s)",
@@ -4658,7 +4662,7 @@
 				"saved": "Na-save ang mga limitasyon sang firmware. Makita ini sang mga device sa ila masunod nga poll.",
 				"invalidField": "{field} dapat yara sa {min} hasta {max}.",
 				"failed": "Indi ma-save ang mga limitasyon sang firmware.",
-				"note": "Ginailapat sang mga device ang pagbag-o sa ila masunod nga poll (mga kada 5 s). Ang permanente nga envelope — relay on-time, ang 5,000 g nga adlaw-adlaw nga hard guard, ang relay overrun trip kag ang mga pin — naka-compile sa firmware kag indi gid madugangan halin diri."
+				"note": "Ginailapat sang mga device ang pagbag-o sa ila masunod nga poll (mga kada 5 s). Ang naka-compile nga envelope - 1 s nga pinakamalip-ot nga agwat, hasta 3,600,000 ms nga relay, 50,000 g/adlaw ukon 60 ka dosis/oras - kaupod sang relay-overrun, safe-mode, brownout kag pin guards, indi malapas halin diri. Ang 0 unlimited lamang para sa adlaw-adlaw nga gramo kag oras-oras nga dosis."
 			},
 			"otaPolicy": {
 				"title": "Polisiya sang OTA rollout",
@@ -5423,7 +5427,7 @@
 			"exceptionsTitle": "Mga aksyon nga wala sing step-up",
 			"exceptionsDescription": "Ginabag-o sini ang seting sang bug-os nga platform upod ang nakasulat nga rason kag audit nga may antes/despues. Mabalik ini kag wala nagatandog sang datos sang tenant, gani wala na nagapangayo sang password liwat.",
 			"notes": {
-				"feedingCaps": "Ang oras sang dispense kag ang inadlaw nga pagkain mabuhinan lamang sa idalom sang hard maximum. Mabalik, kinahanglan ang rason, may audit.",
+				"feedingCaps": "Ang oras sang dispense kag ang inadlaw nga pagkain yara sa sulod sang naka-compile nga firmware envelope. Mabalik, kinahanglan ang rason, may audit.",
 				"featureFlag": "Nagapaandar ukon nagapatay sang feature sang platform. Mabalik, kinahanglan ang rason, may audit.",
 				"firmwareGates": "Nagaset sang pinakamanubo nga firmware nga sarang maandar sang device. Mabalik, kinahanglan ang rason, may audit.",
 				"otaPolicy": "Ginabalhin ang OTA check, signal, window kag timeout limits sa sulod sang envelope sang firmware. Mabalik, kinahanglan ang rason, may audit.",

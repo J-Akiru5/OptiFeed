@@ -272,18 +272,18 @@ export function formatZodError(error: z.ZodError): string {
 }
 
 /**
- * The daily feed allowance for one device.
+ * The daily feed allowance for one device (#1049).
  *
- * The farmer/admin ceiling (`EnergyDevice.dailyCapG`) defaults to 2,000 g and
- * may be raised to the hard guard (5,000 g, matching the firmware's
- * `MAX_GRAMS_PER_DAY`). The platform setting (`dailyCapFactor`) may only lower
- * the result, and a calibrated hopper is the final physical limit.
+ * The farmer/admin ceiling (`EnergyDevice.dailyCapG`) defaults to 2,000 g, may
+ * be raised to the 50,000 g configurable envelope, or set to 0 for unlimited
+ * (no daily gram ceiling). The platform setting (`dailyCapFactor`) may only
+ * lower a finite result, and a calibrated hopper is the final physical limit.
  */
 
 export const dailyCapSchema = z
 	.number("Daily feed ceiling must be a number")
 	.int("Daily feed ceiling must be a whole number")
-	.min(DAILY_CAP_MIN_G, `Daily feed ceiling must be at least ${DAILY_CAP_MIN_G} g`)
+	.min(0, `Daily feed ceiling must be 0 (unlimited) or at least ${DAILY_CAP_MIN_G} g`)
 	.max(
 		MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
 		`Daily feed ceiling cannot exceed ${MAX_FEED_GRAMS_PER_DAY_PER_DEVICE} g`,

@@ -476,7 +476,14 @@ model EnergyDevice {
   hopperJumpPct             Float? // a jump larger than this % is treated as noise
   hopperPersistCycles       Int? // consecutive samples before the state flips
   hopperStateHoldS          Int? // how long a hopper state is held before flipping
-  dailyCapG                 Int? // pond's daily feed ceiling; null → DEFAULT_DAILY_CAP_G (2000)
+  dailyCapG                 Int? // daily gram ceiling; null → 2000, 0 = unlimited (no daily limit)
+  // Issue #1049: per-device dispensing limits. Null uses the platform/firmware
+  // default (6/hour, 10 s, 300000 ms, 250 ms); maxDispensesPerHour 0 = unlimited;
+  // maxDispenseMs is still capped by the platform feeding cap.
+  maxDispensesPerHour       Int?
+  minDispenseGapS           Int?
+  maxDispenseMs             Int?
+  motorMinPulseMs           Int?
   gramsPerSecond            Float     @default(4.0) // motor dispense rate — pushed via poll response
   tempOffsetC               Float     @default(0) // DS18B20 calibration offset in °C
   minFeedTempC              Float?    // warn-only: flag feeding below this calibrated water temp (°C)

@@ -110,4 +110,15 @@ describe("resolvePondFeeding", () => {
 
 		expect(source?.dailyCapG).toBe(2000);
 	});
+
+	it("preserves 0 as unlimited instead of reporting a 0 g allowance", async () => {
+		const row = pondRow("pond-a", 86);
+		row.energyDevices[0].dailyCapG = 0 as never;
+		mockPond.findUnique.mockResolvedValue(row as never);
+		mockLimits.mockResolvedValue({ maxDispenseMs: 3_600_000, dailyCapFactor: 0.5 });
+
+		const source = await resolvePondFeeding("pond-a");
+
+		expect(source?.dailyCapG).toBe(0);
+	});
 });

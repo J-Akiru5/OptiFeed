@@ -97,8 +97,8 @@ beforeEach(() => {
 });
 
 describe("feed schema sanity bound", () => {
-	it("is the 5,000 g daily guard, not a per-request gram cap", () => {
-		expect(MAX_ACCEPTED_FEED_GRAMS).toBe(5000);
+	it("is the 50,000 g request sanity bound, not a per-request feeding policy (#1049)", () => {
+		expect(MAX_ACCEPTED_FEED_GRAMS).toBe(50000);
 	});
 });
 
@@ -574,6 +574,21 @@ describe("runTargetCheck", () => {
 			error: expect.stringContaining("Daily feed limit"),
 		});
 		expect(mockFeedRequest.create).not.toHaveBeenCalled();
+	});
+
+	it("honours a per-device unlimited daily cap (0) and a raised relay limit (#1049)", async () => {
+		mockEnergyDevice.findFirst.mockResolvedValue(
+			onlineDevice({
+				dailyCapG: 0,
+				maxDispenseMs: 1_800_000,
+				gramsPerSecond: 1,
+			}) as never,
+		);
+		mockFeedRequest.aggregate.mockResolvedValue({ _sum: { grams: 5_000 } } as never);
+
+		const result = await runTargetCheck("device-1", 500, SESSION_ID);
+
+		expect(result).toMatchObject({ success: true, targetGrams: 500, durationMs: 500_000 });
 	});
 
 	it("rejects an offline device and a fallow pond", async () => {

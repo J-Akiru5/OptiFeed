@@ -39,8 +39,12 @@ describe("predictionUpperBound", () => {
 		expect(predictionUpperBound(2, 500)).toBe(250);
 	});
 
-	it("returns the daily hard guard when feedsPerDay is 0", () => {
-		expect(predictionUpperBound(0, null)).toBe(5000);
+	it("returns the 50,000 g request sanity bound when feedsPerDay is 0 (#1049)", () => {
+		expect(predictionUpperBound(0, null)).toBe(50000);
+	});
+
+	it("treats dailyCapG 0 as unlimited rather than a 0 g allowance", () => {
+		expect(predictionUpperBound(2, null, 0)).toBe(50000);
 	});
 });
 

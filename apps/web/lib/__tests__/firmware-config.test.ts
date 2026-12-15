@@ -123,15 +123,25 @@ describe("normalizeFirmwareValues", () => {
 		expect(value.max_dispenses_per_hour).toBe(6);
 	});
 
-	it("clamps an out-of-range stored value into the envelope", () => {
+	it("clamps an out-of-range stored value into the #1049 envelope", () => {
 		const value = normalizeFirmwareValues({
-			min_dispense_gap_s: 1,
+			min_dispense_gap_s: 0,
 			max_dispenses_per_hour: 99,
-			max_grams_per_day: 9000,
+			max_grams_per_day: 90_000,
 		});
-		expect(value.min_dispense_gap_s).toBe(10);
-		expect(value.max_dispenses_per_hour).toBe(6);
-		expect(value.max_grams_per_day).toBe(5000);
+		expect(value.min_dispense_gap_s).toBe(1);
+		expect(value.max_dispenses_per_hour).toBe(60);
+		expect(value.max_grams_per_day).toBe(50_000);
+		// The new lower/higher configurable bounds are accepted, including the
+		// unlimited sentinels for hourly dispenses and daily grams.
+		const widened = normalizeFirmwareValues({
+			min_dispense_gap_s: 1,
+			max_dispenses_per_hour: 0,
+			max_grams_per_day: 0,
+		});
+		expect(widened.min_dispense_gap_s).toBe(1);
+		expect(widened.max_dispenses_per_hour).toBe(0);
+		expect(widened.max_grams_per_day).toBe(0);
 	});
 
 	it("repairs inverted hopper geometry and an inverted OTA window", () => {
@@ -187,10 +197,52 @@ describe("buildFirmwareConfig", () => {
 	});
 
 	it("clamps a bad device row instead of sending it to the device", () => {
-		const config = build({ gramsPerSecond: 5000, dailyCapG: 50_000, maxDispenseMs: 45 });
+		const config = build({ gramsPerSecond: 5000, dailyCapG: 999_999, maxDispenseMs: 45 });
 		expect(config.grams_per_second).toBe(50);
-		expect(config.max_grams_per_day).toBe(5000);
+		expect(config.max_grams_per_day).toBe(50_000);
 		expect(config.max_dispense_ms).toBe(5000);
+	});
+
+	it("accepts the configurable 50,000 g and 1-hour envelopes and passes 0 unlimited through", () => {
+		const high = build({
+			dailyCapG: 50_000,
+			maxDispenseMs: 3_600_000,
+		});
+		expect(high.max_grams_per_day).toBe(50_000);
+		expect(high.max_dispense_ms).toBe(3_600_000);
+
+		const unlimited = build({ dailyCapG: 0 });
+		expect(unlimited.max_grams_per_day).toBe(0);
+	});
+
+	it("overlays resolved per-device min gap, hourly limit and motor floor", () => {
+		const config = buildFirmwareConfig({
+			device: {
+				...DEVICE,
+				maxDispensesPerHour: 0,
+				minDispenseGapS: 1,
+				motorMinPulseMs: 50,
+			},
+			gates: FIRMWARE_DEFAULTS,
+		});
+		expect(config.max_dispenses_per_hour).toBe(0);
+		expect(config.min_dispense_gap_s).toBe(1);
+		expect(config.motor_min_pulse_ms).toBe(50);
+	});
+
+	it("keeps stored gate values when per-device limit fields are absent", () => {
+		const config = buildFirmwareConfig({
+			device: DEVICE,
+			gates: {
+				...FIRMWARE_DEFAULTS,
+				max_dispenses_per_hour: 12,
+				min_dispense_gap_s: 20,
+				motor_min_pulse_ms: 400,
+			},
+		});
+		expect(config.max_dispenses_per_hour).toBe(12);
+		expect(config.min_dispense_gap_s).toBe(20);
+		expect(config.motor_min_pulse_ms).toBe(400);
 	});
 
 	it("falls back to the default geometry when the two hopper values are inverted", () => {

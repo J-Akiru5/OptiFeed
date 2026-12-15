@@ -115,6 +115,8 @@ const FOREIGN_KEYS: Record<string, { column: string; table: string; nullable?: b
 		{ column: "feedProfileId", table: "FeedProfile", nullable: true },
 		{ column: "feedRequestId", table: "FeedRequest", nullable: true },
 	],
+	CalibrationTestSeries: [{ column: "calibrationRunId", table: "CalibrationRun" }],
+	CalibrationSample: [{ column: "seriesId", table: "CalibrationTestSeries" }],
 	FeedingSchedule: [
 		{ column: "deviceId", table: "EnergyDevice" },
 		{ column: "pondId", table: "Pond" },

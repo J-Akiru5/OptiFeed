@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Feed-type calibration can record a full timed test series and its statistics.** The Admin → Settings → Calibration panel now supports a timed multi-sample entry (for example a 10 s test with 10 weighed outputs) with per-sample rate and deviation, mean, median, min/max/range, sample standard deviation (n - 1), ± error in g/g/s/percentage, CV, standard error and 95% CI. The recommended rate is the median (robust to one outlier); the operator can explicitly choose the mean. Saving recomputes everything server-side and writes the accepted `CalibrationRun`, a new `CalibrationTestSeries` with ordered `CalibrationSample` rows, and the audited `feed_calibration_created` event in one transaction. The existing single-weighing flow is unchanged; the additive migration is `20261215150000_add_calibration_test_series`. See `docs/calibrations/feed-test-series-statistics.md`.
+
 ### Changed
 
 - **The daily feed ceiling is removed from the app.** `EnergyDevice.dailyCapG` is no longer read or written (the column stays in the schema, unused), the platform `dailyCapFactor` is ignored, and Feed Now, schedule, biomass, growth-plan, prediction, calibration and dispense-all paths no longer block, clip or display a per-day gram allowance. The hardware/pond/admin ceiling controls, the assistant `settings.propose` (`daily_feed_cap`) tool and the daily factor in the superadmin feeding safety form are gone; that form keeps only the relay-time cap. The #1049 configurable dispensing limits remain: the hourly cap (0 = unlimited), minimum gap, maximum relay run, motor minimum pulse, per-device overrides and the platform relay ceiling stay in Settings; only the daily-grams field is unused now that the ceiling is gone. Relay-time, offline, fallow, safe-mode, RBAC and the 5,000 g input sanity bound are unchanged. The firmware daily gate is a follow-up change on its own branch.

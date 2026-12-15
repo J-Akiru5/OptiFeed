@@ -5,26 +5,37 @@ import { requirePermission } from "@/lib/auth/permissions";
 import { getCurrentPondOwnerId, getCurrentUser, requireWriteAccess } from "@/lib/auth/session";
 import { requireTenantAdmin } from "@/lib/auth/tenant-admin";
 import {
+	type CalibrationRateStrategy,
+	computeCalibrationSeriesStatistics,
+	selectCalibrationSeriesGrams,
+	selectCalibrationSeriesRate,
+} from "@/lib/calibration/statistics";
+import {
 	type CalibrationHistoryFilter,
 	type CalibrationRunDto,
 	type CalibrationRunInput,
+	type CalibrationTestSeriesDto,
 	type FeedProfileDto,
 	type FeedProfileInput,
 	type FeedTypeCalibrationDto,
 	type FeedTypeCalibrationInput,
+	type FeedTypeCalibrationSeriesInput,
 	calculateGramsPerSecond,
 	calibrationHistoryFilterSchema,
 	calibrationRunInputSchema,
 	calibrationRunSelect,
+	calibrationTestSeriesSelect,
 	feedProfileInputSchema,
 	feedProfileSelect,
 	feedTypeCalibrationInputSchema,
+	feedTypeCalibrationSeriesInputSchema,
 	isDispenseRateWithinEnvelope,
 	loadCalibrationRuns,
 	loadFeedProfiles,
 	loadLatestAcceptedCalibration,
 	summarizeFeedTypeCalibration,
 	toCalibrationRunDto,
+	toCalibrationTestSeriesDto,
 	toFeedProfileDto,
 	validateGrowthBand,
 } from "@/lib/feeding/profiles";
@@ -66,6 +77,16 @@ export type FeedTypeCalibrationListResult =
 	| ActionFailure;
 export type FeedTypeCalibrationSaveResult =
 	| { success: true; calibration: CalibrationRunDto; feedType: string; rateGPerSecond: number }
+	| ActionFailure;
+export type FeedTypeCalibrationSeriesSaveResult =
+	| {
+			success: true;
+			calibration: CalibrationRunDto;
+			series: CalibrationTestSeriesDto;
+			feedType: string;
+			rateGPerSecond: number;
+			rateStrategy: CalibrationRateStrategy;
+	  }
 	| ActionFailure;
 
 export type FeedProfileDeleteResult =
@@ -755,6 +776,15 @@ export async function listFeedTypeCalibrations(): Promise<FeedTypeCalibrationLis
 						},
 					}),
 				]);
+				const latestAcceptedRun = runs.find(
+					(run) => run.accepted && run.gramsPerSecondAfter !== null && run.gramsPerSecondAfter > 0,
+				);
+				const latestSeriesRecord = latestAcceptedRun
+					? await prisma.calibrationTestSeries.findFirst({
+							where: { calibrationRunId: latestAcceptedRun.id },
+							select: calibrationTestSeriesSelect,
+						})
+					: null;
 				return summarizeFeedTypeCalibration({
 					feedProfileId: profile.id,
 					feedType: profile.name,
@@ -762,6 +792,7 @@ export async function listFeedTypeCalibrations(): Promise<FeedTypeCalibrationLis
 					runs: runs.map(toCalibrationRunDto),
 					pendingCount,
 					deviceCount: deviceIds.length,
+					latestSeries: latestSeriesRecord ? toCalibrationTestSeriesDto(latestSeriesRecord) : null,
 				});
 			}),
 		);
@@ -899,6 +930,204 @@ export async function saveFeedTypeCalibration(
 		const denied = actionDenialResult(error);
 		if (denied) return denied;
 		console.error("Failed to save feed-type calibration:", error);
+		return { success: false, error: "Could not save the calibration." };
+	}
+}
+
+/**
+ * Save one multi-sample timed feed test for one feed type.
+ *
+ * The client sends the ordered weighed outputs and which statistic to save
+ * (`median` — the recommended robust default — or `mean`); the server
+ * recomputes every statistic, rejects invalid samples/count/duration and
+ * out-of-envelope rates, then writes the accepted `CalibrationRun`, the
+ * `CalibrationTestSeries` with its ordered `CalibrationSample` rows, and the
+ * `feed_calibration_created` audit event in one transaction.
+ *
+ * History semantics are preserved: `CalibrationRun.measuredGrams` and
+ * `gramsPerSecondAfter` are the chosen summary mass/rate so
+ * `gramsPerSecondAfter === measuredGrams / (durationMs / 1000)` holds exactly
+ * like a single weighing, and `errorPct` remains the change against the
+ * previous accepted rate. Existing single-sample saves are untouched and simply
+ * have no series row.
+ */
+export async function saveFeedTypeCalibrationSeries(
+	input: FeedTypeCalibrationSeriesInput,
+): Promise<FeedTypeCalibrationSeriesSaveResult> {
+	try {
+		await requireTenantAdmin({ onDenied: "throw" });
+		await requireWriteAccess();
+		await requirePermission("manage_schedule");
+		const { ownerId, farmId, actorId } = await writeContext();
+		if (!farmId) return { success: false, error: "Farm not found." };
+
+		const parsed = feedTypeCalibrationSeriesInputSchema.safeParse(input);
+		if (!parsed.success) return { success: false, error: formatZodError(parsed.error) };
+		const values = parsed.data;
+		const durationSeconds = values.durationMs / 1000;
+
+		let statistics: ReturnType<typeof computeCalibrationSeriesStatistics>;
+		try {
+			statistics = computeCalibrationSeriesStatistics(values.samples, durationSeconds);
+		} catch (error) {
+			return {
+				success: false,
+				error: error instanceof Error ? error.message : "The calibration test series is invalid.",
+			};
+		}
+
+		const rateStrategy: CalibrationRateStrategy = values.rateStrategy;
+		const selectedGrams = selectCalibrationSeriesGrams(statistics, rateStrategy);
+		const rate = selectCalibrationSeriesRate(statistics, rateStrategy);
+		if (!isDispenseRateWithinEnvelope(rate)) {
+			return {
+				success: false,
+				error: `Selected ${rateStrategy} rate ${round2(rate)} g/s is outside the supported ${GRAMS_PER_SECOND_MIN}–${GRAMS_PER_SECOND_MAX} g/s range. Check the recorded samples and test duration.`,
+			};
+		}
+
+		const profile = await findOwnedProfile(prisma, farmId, values.feedProfileId, true);
+		if (!profile) {
+			return {
+				success: false,
+				error: "Feed type not found or archived. Create or restore it before saving a calibration.",
+			};
+		}
+
+		const device = await findAuditDevice(prisma, ownerId, values.deviceId);
+		if (!device) return { success: false, error: "Feeder not found for this farm." };
+
+		const previous = await prisma.calibrationRun.findFirst({
+			where: { deviceId: device.id, feedProfileId: profile.id, accepted: true },
+			orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+			select: { id: true, gramsPerSecondAfter: true },
+		});
+		const previousRate = previous?.gramsPerSecondAfter ?? null;
+		const errorPct =
+			previousRate !== null && previousRate > 0
+				? round2(((rate - previousRate) / previousRate) * 100)
+				: null;
+		const statisticsWithNominal =
+			previousRate !== null && previousRate > 0
+				? computeCalibrationSeriesStatistics(values.samples, durationSeconds, {
+						nominalRateGPerSecond: previousRate,
+					})
+				: statistics;
+		const sessionId = crypto.randomUUID();
+
+		const saved = await prisma.$transaction(async (tx) => {
+			const created = await tx.calibrationRun.create({
+				data: {
+					deviceId: device.id,
+					feedProfileId: profile.id,
+					sessionId,
+					attempt: 1,
+					kind: "RATE_TEST",
+					durationMs: values.durationMs,
+					measuredGrams: selectedGrams,
+					gramsPerSecondBefore: previousRate ?? 0,
+					gramsPerSecondAfter: rate,
+					errorPct,
+					accepted: true,
+					createdById: actorId,
+				},
+				select: calibrationRunSelect,
+			});
+			const seriesRecord = await tx.calibrationTestSeries.create({
+				data: {
+					calibrationRunId: created.id,
+					sampleCount: statisticsWithNominal.sampleCount,
+					meanGrams: statisticsWithNominal.meanGrams,
+					medianGrams: statisticsWithNominal.medianGrams,
+					minGrams: statisticsWithNominal.minGrams,
+					maxGrams: statisticsWithNominal.maxGrams,
+					rangeGrams: statisticsWithNominal.rangeGrams,
+					sampleStdDevGrams: statisticsWithNominal.sampleStdDevGrams,
+					meanRateGPerSecond: statisticsWithNominal.meanRateGPerSecond,
+					medianRateGPerSecond: statisticsWithNominal.medianRateGPerSecond,
+					minRateGPerSecond: statisticsWithNominal.minRateGPerSecond,
+					maxRateGPerSecond: statisticsWithNominal.maxRateGPerSecond,
+					sampleStdDevRateGPerSecond: statisticsWithNominal.sampleStdDevRateGPerSecond,
+					plusMinusGrams: statisticsWithNominal.plusMinusGrams,
+					plusMinusRateGPerSecond: statisticsWithNominal.plusMinusRateGPerSecond,
+					plusMinusPctOfMean: statisticsWithNominal.plusMinusPctOfMean,
+					recommendedRateGPerSecond: statisticsWithNominal.recommendedRateGPerSecond,
+					selectedRateGPerSecond: rate,
+					rateStrategy,
+					samples: {
+						create: statisticsWithNominal.samples.map((sample) => ({
+							sampleIndex: sample.index,
+							measuredGrams: sample.measuredGrams,
+							rateGPerSecond: sample.rateGPerSecond,
+							deviationGrams: sample.deviationGrams,
+							deviationRateGPerSecond: sample.deviationRateGPerSecond,
+						})),
+					},
+				},
+				select: calibrationTestSeriesSelect,
+			});
+			const calibration = toCalibrationRunDto(created);
+			const series = toCalibrationTestSeriesDto(seriesRecord);
+			await tx.deviceStateEvent.create({
+				data: {
+					deviceId: device.id,
+					eventType: "feed_calibration_created",
+					source: "user",
+					actorId,
+					farmId,
+					metadata: {
+						calibrationRunId: created.id,
+						calibrationSeriesId: series.id,
+						feedProfileId: profile.id,
+						feedType: profile.name,
+						sessionId,
+						durationMs: values.durationMs,
+						measuredGrams: selectedGrams,
+						gramsPerSecond: rate,
+						accepted: true,
+						method: "admin_feed_type_series",
+						rateStrategy,
+						sampleCount: statisticsWithNominal.sampleCount,
+						samples: values.samples,
+						meanGrams: statisticsWithNominal.meanGrams,
+						medianGrams: statisticsWithNominal.medianGrams,
+						minGrams: statisticsWithNominal.minGrams,
+						maxGrams: statisticsWithNominal.maxGrams,
+						rangeGrams: statisticsWithNominal.rangeGrams,
+						sampleStdDevGrams: statisticsWithNominal.sampleStdDevGrams,
+						meanRateGPerSecond: statisticsWithNominal.meanRateGPerSecond,
+						medianRateGPerSecond: statisticsWithNominal.medianRateGPerSecond,
+						sampleStdDevRateGPerSecond: statisticsWithNominal.sampleStdDevRateGPerSecond,
+						plusMinusGrams: statisticsWithNominal.plusMinusGrams,
+						plusMinusRateGPerSecond: statisticsWithNominal.plusMinusRateGPerSecond,
+						plusMinusPctOfMean: statisticsWithNominal.plusMinusPctOfMean,
+						recommendedRateGPerSecond: statisticsWithNominal.recommendedRateGPerSecond,
+						selectedRateGPerSecond: rate,
+						meanErrorVsNominalPct: statisticsWithNominal.meanErrorVsNominalPct,
+						recommendedErrorVsNominalPct: statisticsWithNominal.recommendedErrorVsNominalPct,
+						previousCalibrationRunId: previous?.id ?? null,
+						previousGramsPerSecond: previousRate,
+					},
+				},
+			});
+			return { calibration, series };
+		});
+
+		revalidateFeedProfiles();
+		revalidateFeedTypeCalibration();
+		return {
+			success: true,
+			calibration: saved.calibration,
+			series: saved.series,
+			feedType: profile.name,
+			rateGPerSecond: rate,
+			rateStrategy,
+		};
+	} catch (error) {
+		rethrowIfNavigationError(error);
+		const denied = actionDenialResult(error);
+		if (denied) return denied;
+		console.error("Failed to save feed-type calibration series:", error);
 		return { success: false, error: "Could not save the calibration." };
 	}
 }

@@ -92,6 +92,12 @@ const byMembershipFk = (scope: TenantExportScope) => ({
 const byDevicePond = (scope: TenantExportScope) => ({
 	device: { pondId: { in: scope.pondIds } },
 });
+const byCalibrationRunDevicePond = (scope: TenantExportScope) => ({
+	calibrationRun: { device: { pondId: { in: scope.pondIds } } },
+});
+const byCalibrationSeriesScope = (scope: TenantExportScope) => ({
+	series: { calibrationRun: { device: { pondId: { in: scope.pondIds } } } },
+});
 const byScheduleDevicePond = (scope: TenantExportScope) => ({
 	schedule: { device: { pondId: { in: scope.pondIds } } },
 });
@@ -631,6 +637,52 @@ export const BACKUP_TABLES: readonly BackupTable[] = [
 			"feedRequestId",
 		],
 		tenantWhere: byDevicePond,
+	},
+	{
+		name: "CalibrationTestSeries",
+		scope: "tenant",
+		key: "id",
+		model: prisma.calibrationTestSeries,
+		columns: [
+			"id",
+			"calibrationRunId",
+			"sampleCount",
+			"meanGrams",
+			"medianGrams",
+			"minGrams",
+			"maxGrams",
+			"rangeGrams",
+			"sampleStdDevGrams",
+			"meanRateGPerSecond",
+			"medianRateGPerSecond",
+			"minRateGPerSecond",
+			"maxRateGPerSecond",
+			"sampleStdDevRateGPerSecond",
+			"plusMinusGrams",
+			"plusMinusRateGPerSecond",
+			"plusMinusPctOfMean",
+			"recommendedRateGPerSecond",
+			"selectedRateGPerSecond",
+			"rateStrategy",
+			"createdAt",
+		],
+		tenantWhere: byCalibrationRunDevicePond,
+	},
+	{
+		name: "CalibrationSample",
+		scope: "tenant",
+		key: "id",
+		model: prisma.calibrationSample,
+		columns: [
+			"id",
+			"seriesId",
+			"sampleIndex",
+			"measuredGrams",
+			"rateGPerSecond",
+			"deviationGrams",
+			"deviationRateGPerSecond",
+		],
+		tenantWhere: byCalibrationSeriesScope,
 	},
 	{
 		name: "FeedingSchedule",

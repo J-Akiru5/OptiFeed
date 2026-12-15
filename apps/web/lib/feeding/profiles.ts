@@ -1,4 +1,11 @@
-import { CALIBRATION_ACTUAL_GRAMS_MAX } from "@/lib/limits";
+import type { CalibrationRateStrategy } from "@/lib/calibration/statistics";
+import {
+	CALIBRATION_ACTUAL_GRAMS_MAX,
+	CALIBRATION_SERIES_SAMPLE_COUNT_MAX,
+	CALIBRATION_SERIES_SAMPLE_COUNT_MIN,
+	CALIBRATION_TEST_SECONDS_MAX,
+	CALIBRATION_TEST_SECONDS_MIN,
+} from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { z } from "zod";
 
@@ -36,6 +43,8 @@ export interface FeedTypeCalibrationDto {
 	deviceCount: number;
 	/** Runs recorded but not yet approved. */
 	pendingCount: number;
+	/** Full multi-sample series behind the newest accepted run, when it was recorded as a series. */
+	latestSeries: CalibrationTestSeriesDto | null;
 }
 
 export interface FeedTypeCalibrationSummaryInput {
@@ -46,6 +55,7 @@ export interface FeedTypeCalibrationSummaryInput {
 	runs: readonly CalibrationRunDto[];
 	pendingCount: number;
 	deviceCount: number;
+	latestSeries?: CalibrationTestSeriesDto | null;
 }
 
 /**
@@ -74,6 +84,7 @@ export function summarizeFeedTypeCalibration(
 			lastCalibratedAt: null,
 			testDurationMs: null,
 			testMeasuredGrams: null,
+			latestSeries: null,
 		};
 	}
 
@@ -99,6 +110,7 @@ export function summarizeFeedTypeCalibration(
 			testDurationMs: null,
 			testMeasuredGrams: null,
 			calibratedDeviceCount,
+			latestSeries: null,
 		};
 	}
 	return {
@@ -109,6 +121,7 @@ export function summarizeFeedTypeCalibration(
 		testDurationMs: latest.durationMs,
 		testMeasuredGrams: latest.measuredGrams,
 		calibratedDeviceCount,
+		latestSeries: input.latestSeries ?? null,
 	};
 }
 
@@ -225,6 +238,52 @@ export const feedTypeCalibrationInputSchema = z.object({
 
 export type FeedTypeCalibrationInput = z.input<typeof feedTypeCalibrationInputSchema>;
 
+export const calibrationRateStrategySchema = z.enum(["mean", "median"]);
+
+/**
+ * A multi-sample timed feed test as the admin series form submits it. The
+ * server recomputes every statistic from the ordered `samples`; the client
+ * never sends a precomputed rate, which keeps an outlier or a tampered payload
+ * from being saved silently.
+ */
+export const feedTypeCalibrationSeriesInputSchema = z.object({
+	feedProfileId: z.string("Feed type is required.").trim().min(1, "Feed type is required."),
+	durationMs: z
+		.number("Calibration duration must be a number.")
+		.int("Calibration duration must be a whole number of milliseconds.")
+		.min(
+			CALIBRATION_TEST_SECONDS_MIN * 1000,
+			`Calibration duration must be at least ${CALIBRATION_TEST_SECONDS_MIN} seconds.`,
+		)
+		.max(
+			CALIBRATION_TEST_SECONDS_MAX * 1000,
+			`Calibration duration must be at most ${CALIBRATION_TEST_SECONDS_MAX} seconds.`,
+		),
+	samples: z
+		.array(
+			z
+				.number("Measured grams must be a number.")
+				.finite("Measured grams must be finite.")
+				.positive("Measured grams must be greater than zero.")
+				.max(
+					CALIBRATION_ACTUAL_GRAMS_MAX,
+					`Measured grams must be at most ${CALIBRATION_ACTUAL_GRAMS_MAX} g.`,
+				),
+		)
+		.min(
+			CALIBRATION_SERIES_SAMPLE_COUNT_MIN,
+			`A calibration series needs at least ${CALIBRATION_SERIES_SAMPLE_COUNT_MIN} sample.`,
+		)
+		.max(
+			CALIBRATION_SERIES_SAMPLE_COUNT_MAX,
+			`A calibration series can have at most ${CALIBRATION_SERIES_SAMPLE_COUNT_MAX} samples.`,
+		),
+	rateStrategy: calibrationRateStrategySchema.default("median"),
+	deviceId: z.string().trim().min(1, "Feeder is required.").optional(),
+});
+
+export type FeedTypeCalibrationSeriesInput = z.input<typeof feedTypeCalibrationSeriesInputSchema>;
+
 export type FeedProfileInput = z.input<typeof feedProfileInputSchema>;
 export type CalibrationRunInput = z.input<typeof calibrationRunInputSchema>;
 export type CalibrationHistoryFilter = z.input<typeof calibrationHistoryFilterSchema>;
@@ -281,6 +340,73 @@ export interface CalibrationRunDto {
 	createdAt: string;
 }
 
+export interface CalibrationSampleDto {
+	/** 1-based position in the recorded series. */
+	index: number;
+	measuredGrams: number;
+	rateGPerSecond: number;
+	deviationGrams: number;
+	deviationRateGPerSecond: number;
+}
+
+export interface CalibrationTestSeriesDto {
+	id: string;
+	calibrationRunId: string;
+	sampleCount: number;
+	meanGrams: number;
+	medianGrams: number;
+	minGrams: number;
+	maxGrams: number;
+	rangeGrams: number;
+	sampleStdDevGrams: number | null;
+	meanRateGPerSecond: number;
+	medianRateGPerSecond: number;
+	minRateGPerSecond: number;
+	maxRateGPerSecond: number;
+	sampleStdDevRateGPerSecond: number | null;
+	plusMinusGrams: number | null;
+	plusMinusRateGPerSecond: number | null;
+	plusMinusPctOfMean: number | null;
+	recommendedRateGPerSecond: number;
+	selectedRateGPerSecond: number;
+	rateStrategy: CalibrationRateStrategy;
+	createdAt: string;
+	samples: CalibrationSampleDto[];
+}
+
+export interface CalibrationSampleRecord {
+	sampleIndex: number;
+	measuredGrams: number;
+	rateGPerSecond: number;
+	deviationGrams: number;
+	deviationRateGPerSecond: number;
+}
+
+export interface CalibrationTestSeriesRecord {
+	id: string;
+	calibrationRunId: string;
+	sampleCount: number;
+	meanGrams: number;
+	medianGrams: number;
+	minGrams: number;
+	maxGrams: number;
+	rangeGrams: number;
+	sampleStdDevGrams: number | null;
+	meanRateGPerSecond: number;
+	medianRateGPerSecond: number;
+	minRateGPerSecond: number;
+	maxRateGPerSecond: number;
+	sampleStdDevRateGPerSecond: number | null;
+	plusMinusGrams: number | null;
+	plusMinusRateGPerSecond: number | null;
+	plusMinusPctOfMean: number | null;
+	recommendedRateGPerSecond: number;
+	selectedRateGPerSecond: number;
+	rateStrategy: string;
+	createdAt: Date;
+	samples: CalibrationSampleRecord[];
+}
+
 export const feedProfileSelect = {
 	id: true,
 	farmId: true,
@@ -307,6 +433,40 @@ export const calibrationRunSelect = {
 	createdAt: true,
 } as const;
 
+export const calibrationTestSeriesSelect = {
+	id: true,
+	calibrationRunId: true,
+	sampleCount: true,
+	meanGrams: true,
+	medianGrams: true,
+	minGrams: true,
+	maxGrams: true,
+	rangeGrams: true,
+	sampleStdDevGrams: true,
+	meanRateGPerSecond: true,
+	medianRateGPerSecond: true,
+	minRateGPerSecond: true,
+	maxRateGPerSecond: true,
+	sampleStdDevRateGPerSecond: true,
+	plusMinusGrams: true,
+	plusMinusRateGPerSecond: true,
+	plusMinusPctOfMean: true,
+	recommendedRateGPerSecond: true,
+	selectedRateGPerSecond: true,
+	rateStrategy: true,
+	createdAt: true,
+	samples: {
+		orderBy: { sampleIndex: "asc" },
+		select: {
+			sampleIndex: true,
+			measuredGrams: true,
+			rateGPerSecond: true,
+			deviationGrams: true,
+			deviationRateGPerSecond: true,
+		},
+	},
+} as const;
+
 export function toFeedProfileDto(profile: FeedProfileRecord): FeedProfileDto {
 	return {
 		...profile,
@@ -331,6 +491,45 @@ export function toCalibrationRunDto(run: CalibrationRunRecord): CalibrationRunDt
 		accepted: run.accepted,
 		createdById: run.createdById,
 		createdAt: run.createdAt.toISOString(),
+	};
+}
+
+function toRateStrategy(value: string): CalibrationRateStrategy {
+	return value === "mean" ? "mean" : "median";
+}
+
+export function toCalibrationTestSeriesDto(
+	series: CalibrationTestSeriesRecord,
+): CalibrationTestSeriesDto {
+	return {
+		id: series.id,
+		calibrationRunId: series.calibrationRunId,
+		sampleCount: series.sampleCount,
+		meanGrams: series.meanGrams,
+		medianGrams: series.medianGrams,
+		minGrams: series.minGrams,
+		maxGrams: series.maxGrams,
+		rangeGrams: series.rangeGrams,
+		sampleStdDevGrams: series.sampleStdDevGrams,
+		meanRateGPerSecond: series.meanRateGPerSecond,
+		medianRateGPerSecond: series.medianRateGPerSecond,
+		minRateGPerSecond: series.minRateGPerSecond,
+		maxRateGPerSecond: series.maxRateGPerSecond,
+		sampleStdDevRateGPerSecond: series.sampleStdDevRateGPerSecond,
+		plusMinusGrams: series.plusMinusGrams,
+		plusMinusRateGPerSecond: series.plusMinusRateGPerSecond,
+		plusMinusPctOfMean: series.plusMinusPctOfMean,
+		recommendedRateGPerSecond: series.recommendedRateGPerSecond,
+		selectedRateGPerSecond: series.selectedRateGPerSecond,
+		rateStrategy: toRateStrategy(series.rateStrategy),
+		createdAt: series.createdAt.toISOString(),
+		samples: series.samples.map((sample) => ({
+			index: sample.sampleIndex,
+			measuredGrams: sample.measuredGrams,
+			rateGPerSecond: sample.rateGPerSecond,
+			deviationGrams: sample.deviationGrams,
+			deviationRateGPerSecond: sample.deviationRateGPerSecond,
+		})),
 	};
 }
 

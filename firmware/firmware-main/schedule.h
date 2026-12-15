@@ -30,18 +30,21 @@ namespace fw {
 
 static const int kScheduleSchemaVersion = 2;
 
-// Explicit device envelope. These are implementation limits, not feeding
-// policy caps: the server rejects configurations above them with a readable
-// reason instead of truncating.
+// Explicit device envelope. These are implementation/sanity limits, not
+// operator policy or feeding caps: the server rejects configurations above
+// them with a readable reason instead of truncating. The gram/relay sanity
+// bounds mirror the widened `config.h` envelopes; the effective daily and
+// hourly caps, minimum gap and motor floor are enforced by deviceConfig and
+// DispenseGate at runtime.
 static const uint8_t kMaxSchedules = 8;
 static const uint8_t kMaxAllocationsPerSchedule = 24;
 static const uint8_t kMaxTotalAllocations = 48;
 static const uint8_t kScheduleIdMaxLen = 47;
 static const float kScheduleMinRateGps = 0.5f;
 static const float kScheduleMaxRateGps = 50.0f;
-static const float kScheduleHardMaxGramsPerDay = 5000.0f;
-static const float kScheduleHardMaxGramsPerDose = 5000.0f;
-static const uint32_t kScheduleHardMaxDispenseMs = 300000UL;
+static const float kScheduleHardMaxGramsPerDay = 50000.0f;
+static const float kScheduleHardMaxGramsPerDose = 50000.0f;
+static const uint32_t kScheduleHardMaxDispenseMs = 3600000UL;
 static const int kScheduleChecksumLength = 64;
 
 enum class ScheduleParseStatus : uint8_t {

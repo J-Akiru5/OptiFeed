@@ -68,6 +68,7 @@ import { formatFeedAmountLabel } from "@/lib/feed-figures";
 import { feedSourceKey } from "@/lib/feed-sources";
 import { IN_FLIGHT_FEED_STATUSES } from "@/lib/feed/commands";
 import { getFeedNowLimitForDevice } from "@/lib/feed/feed-now-limit";
+import { loadActiveFeedType } from "@/lib/feeding/feed-selection";
 import { getLiveCountForPond, mortalityRatePct } from "@/lib/growth/live-count";
 import type { DashboardSnapshotData } from "@/lib/offline/snapshots";
 import {
@@ -252,6 +253,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 		deviceHealth,
 		liveCount,
 		pendingCommandCount,
+		feedSelection,
 	] = await Promise.all([
 		resolveCurrentSchedule(pond.id, energyDevice?.id ?? null),
 		energyDevice
@@ -296,6 +298,15 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 					},
 				})
 			: Promise.resolve(0),
+		// #1046: the active feed type (automatic recommendation or manual
+		// pick), so the Feed Now and Dispense All confirmations name it.
+		energyDevice
+			? loadActiveFeedType({
+					deviceId: energyDevice.id,
+					pondId: pond.id,
+					farmId: pond.ownerId,
+				})
+			: Promise.resolve(null),
 	]);
 
 	// #574: the hopper reading is only current while its sensor answers, so the
@@ -545,6 +556,10 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 	// exactly `hopperLowPct` the bell and the dashboard no longer disagree.
 	const hopperLevelPercent = energyDevice?.feedLevelPercent ?? null;
 	const hopperLow = hopperIsLow(hopperLevelPercent, orgSettings.settings.hopperLowPct);
+
+	// #1046: the feed type every confirmation on this page names, whether the
+	// selection is automatic (growth-based) or the farmer's manual pick.
+	const activeFeedTypeName = feedSelection?.active.label ?? null;
 
 	// #819: one ordered list for the sidebar. Every kind owns a real destination
 	// (see lib/dashboard/alerts.ts), so the dashboard body no longer grows a
@@ -889,6 +904,7 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 							isFallow={pond.isFallow}
 							gramsPerSecond={energyDevice?.gramsPerSecond}
 							feedNowLimit={feedNowLimit}
+							activeFeedTypeName={activeFeedTypeName}
 							data-onboard="feed-now"
 						/>
 					</div>
@@ -1165,6 +1181,8 @@ export default async function DashboardHomePage({ searchParams }: DashboardHomeP
 									recalibrationDue={recalibration.isOverdue}
 									recalibrationDaysOverdue={recalibration.daysOverdue}
 									feedNowLimit={feedNowLimit}
+									activeFeedTypeName={activeFeedTypeName}
+									hopperLevelPercent={hopper?.levelPercent ?? hopperLevelPercent}
 								/>
 							</ControlPanel>
 							<TimeCalibrationForm deviceId={energyDevice.id} canWrite={writeAccess} />

@@ -174,8 +174,10 @@ export function compileSchedule(
 	if (inputErrors.length > 0) throw new Error(inputErrors.join(" "));
 	const mode = input.allocationMode ?? "equal";
 	const allocations = sortAllocations(input.allocations);
-	const dailyCapNote =
-		context.dailyCapG === null ? null : `the ${context.dailyCapG} g daily ceiling`;
+	// #1049: dailyCapG 0 is the unlimited sentinel (same as null here). There is
+	// no hidden 5000 g/day portal cap; only a positive resolved cap is enforced.
+	const hasDailyCap = context.dailyCapG !== null && context.dailyCapG > 0;
+	const dailyCapNote = hasDailyCap ? `the ${context.dailyCapG} g daily ceiling` : null;
 	if (mode === "equal" && (!Number.isFinite(dailyFeedG) || dailyFeedG <= 0)) {
 		throw new Error("Daily feed requirement must be a positive, finite number.");
 	}
@@ -216,12 +218,7 @@ export function compileSchedule(
 	const totalGrams = roundGrams(
 		compiledAllocations.reduce((sum, allocation) => sum + allocation.grams, 0),
 	);
-	if (totalGrams > 5000) {
-		throw new Error(
-			`This schedule dispenses ${totalGrams} g/day, over the device's 5000 g/day ceiling.`,
-		);
-	}
-	if (context.dailyCapG !== null && totalGrams > context.dailyCapG) {
+	if (hasDailyCap && context.dailyCapG !== null && totalGrams > context.dailyCapG) {
 		throw new Error(`This schedule dispenses ${totalGrams} g/day, over ${dailyCapNote}.`);
 	}
 
@@ -331,12 +328,9 @@ export function compileDevicePayload(input: DeviceConfigInput, rev: number): Dev
 		}
 	}
 	const dailyTotalG = roundGrams(compiled.reduce((sum, schedule) => sum + schedule.dailyFeedG, 0));
-	if (dailyTotalG > 5000) {
-		throw new Error(
-			`The enabled schedules total ${dailyTotalG} g/day, over the device's 5000 g daily ceiling. Reduce allocations or feeding rates.`,
-		);
-	}
-	if (input.dailyCapG !== null && dailyTotalG > input.dailyCapG) {
+	// #1049: only a positive resolved daily cap limits the day; 0 (unlimited)
+	// and null (no cap supplied) do not impose a hidden 5000 g portal ceiling.
+	if (input.dailyCapG !== null && input.dailyCapG > 0 && dailyTotalG > input.dailyCapG) {
 		throw new Error(
 			`The enabled schedules total ${dailyTotalG} g/day, over the ${input.dailyCapG} g daily ceiling. Reduce allocations or feeding rates.`,
 		);

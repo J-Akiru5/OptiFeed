@@ -218,25 +218,34 @@ void test_out_of_range_field_rejects_the_whole_object(void) {
   const char *badKey = nullptr;
   ConfigStatus status = ConfigStatus::OK;
 
-  // Above the daily hard guard: env must refuse, not clamp.
+  // Above the widened daily guard: env must refuse, not clamp.
   DeviceConfig config = applyJson(
       "{\"config\":{\"version\":1,\"rev\":9,\"min_dispense_gap_s\":20,"
-      "\"max_grams_per_day\":6000}}",
+      "\"max_grams_per_day\":50001}}",
       status, badKey, defaultDeviceConfig());
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
   TEST_ASSERT_EQUAL_STRING("max_grams_per_day", badKey);
   TEST_ASSERT_EQUAL_FLOAT(10.0f, config.minDispenseGapS);  // untouched
 
-  // The dashboard can never shorten the safety gap below 10 s...
+  // 0 < daily < 1 is outside the "0 (unlimited) or 1..50000" contract.
   status = ConfigStatus::OK;
-  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"min_dispense_gap_s\":1}}", status, badKey,
+  badKey = nullptr;
+  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"max_grams_per_day\":0.5}}", status, badKey,
+            defaultDeviceConfig());
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
+  TEST_ASSERT_EQUAL_STRING("max_grams_per_day", badKey);
+
+  // The dashboard can never shorten the safety gap below 1 s...
+  status = ConfigStatus::OK;
+  badKey = nullptr;
+  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"min_dispense_gap_s\":0}}", status, badKey,
             defaultDeviceConfig());
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
   TEST_ASSERT_EQUAL_STRING("min_dispense_gap_s", badKey);
 
-  // ...raise the hourly ceiling above 6...
+  // ...raise the hourly ceiling above 60...
   status = ConfigStatus::OK;
-  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"max_dispenses_per_hour\":20}}", status);
+  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"max_dispenses_per_hour\":61}}", status);
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
 
   // ...disable the post-brownout hold or the OTA near-feed guard...
@@ -247,15 +256,119 @@ void test_out_of_range_field_rejects_the_whole_object(void) {
   applyJson("{\"config\":{\"version\":1,\"rev\":9,\"ota_feed_guard_min\":0}}", status);
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
 
-  // ...lengthen the relay beyond 300 s...
+  // ...lengthen the relay beyond 3,600,000 ms (one hour)...
   status = ConfigStatus::OK;
-  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"max_dispense_ms\":600000}}", status);
+  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"max_dispense_ms\":3600001}}", status);
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
 
-  // ...or raise the dose above the 5,000 g envelope.
+  // ...or raise the daily ceiling above the 50,000 g envelope.
   status = ConfigStatus::OK;
-  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"max_grams_per_day\":5001}}", status);
+  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"max_grams_per_day\":50001}}", status);
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
+
+  // Calibration envelope is unchanged.
+  status = ConfigStatus::OK;
+  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"calibration_max_grams\":5001}}", status);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
+  status = ConfigStatus::OK;
+  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"calibration_max_dispense_ms\":600001}}",
+            status);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
+}
+
+void test_widened_envelope_and_zero_unlimited_bounds(void) {
+  // Defaults stay unchanged; only the envelopes widened (#1049).
+  const ConfigFieldSpec *gap = findConfigSpec("min_dispense_gap_s");
+  const ConfigFieldSpec *hourly = findConfigSpec("max_dispenses_per_hour");
+  const ConfigFieldSpec *daily = findConfigSpec("max_grams_per_day");
+  const ConfigFieldSpec *relay = findConfigSpec("max_dispense_ms");
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, gap->minValue);
+  TEST_ASSERT_EQUAL_FLOAT(3600.0f, gap->maxValue);
+  TEST_ASSERT_TRUE(gap->integer);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, hourly->minValue);
+  TEST_ASSERT_EQUAL_FLOAT(60.0f, hourly->maxValue);
+  TEST_ASSERT_TRUE(hourly->integer);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, daily->minValue);
+  TEST_ASSERT_EQUAL_FLOAT(50000.0f, daily->maxValue);
+  TEST_ASSERT_FALSE(daily->integer);
+  TEST_ASSERT_EQUAL_FLOAT(5000.0f, relay->minValue);
+  TEST_ASSERT_EQUAL_FLOAT(3600000.0f, relay->maxValue);
+  TEST_ASSERT_TRUE(relay->integer);
+  TEST_ASSERT_EQUAL_FLOAT(50.0f, findConfigSpec("motor_min_pulse_ms")->minValue);
+  TEST_ASSERT_EQUAL_FLOAT(2000.0f, findConfigSpec("motor_min_pulse_ms")->maxValue);
+
+  // Lower/upper widened bounds, including 0 = unlimited daily/hourly.
+  ConfigStatus status = ConfigStatus::MISSING;
+  DeviceConfig config = applyJson(
+      "{\"config\":{\"version\":1,\"rev\":1,\"min_dispense_gap_s\":1,"
+      "\"max_dispenses_per_hour\":0,\"max_grams_per_day\":0,"
+      "\"max_dispense_ms\":3600000,\"motor_min_pulse_ms\":50}}",
+      status);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK, (int)status);
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, config.minDispenseGapS);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, config.maxDispensesPerHour);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, config.maxGramsPerDay);
+  TEST_ASSERT_EQUAL_FLOAT(3600000.0f, config.maxDispenseMs);
+  TEST_ASSERT_EQUAL_FLOAT(50.0f, config.motorMinPulseMs);
+
+  status = ConfigStatus::MISSING;
+  config = applyJson(
+      "{\"config\":{\"version\":1,\"rev\":2,\"min_dispense_gap_s\":3600,"
+      "\"max_dispenses_per_hour\":60,\"max_grams_per_day\":50000,"
+      "\"max_dispense_ms\":3600000,\"motor_min_pulse_ms\":2000,"
+      "\"calibration_max_grams\":5000,\"calibration_max_dispense_ms\":600000}}",
+      status);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK, (int)status);
+  TEST_ASSERT_EQUAL_FLOAT(3600.0f, config.minDispenseGapS);
+  TEST_ASSERT_EQUAL_FLOAT(60.0f, config.maxDispensesPerHour);
+  TEST_ASSERT_EQUAL_FLOAT(50000.0f, config.maxGramsPerDay);
+  TEST_ASSERT_EQUAL_FLOAT(3600000.0f, config.maxDispenseMs);
+  TEST_ASSERT_EQUAL_FLOAT(2000.0f, config.motorMinPulseMs);
+  TEST_ASSERT_EQUAL_FLOAT(5000.0f, config.calibrationMaxGrams);
+  TEST_ASSERT_EQUAL_FLOAT(600000.0f, config.calibrationMaxDispenseMs);
+
+  // A relay cap above five minutes (600 s) is inside the widened envelope.
+  status = ConfigStatus::MISSING;
+  config = applyJson("{\"config\":{\"version\":1,\"rev\":3,\"max_dispense_ms\":600000}}",
+                     status);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK, (int)status);
+  TEST_ASSERT_EQUAL_FLOAT(600000.0f, config.maxDispenseMs);
+}
+
+void test_invalid_object_keeps_the_last_good_config(void) {
+  DeviceConfig lastGood = defaultDeviceConfig();
+  lastGood.minDispenseGapS = 30.0f;
+  lastGood.maxDispensesPerHour = 30.0f;
+  lastGood.maxGramsPerDay = 12000.0f;
+  lastGood.maxDispenseMs = 600000.0f;
+  lastGood.motorMinPulseMs = 400.0f;
+
+  // One valid-looking change alongside one out-of-range field rejects all.
+  const char *badKey = nullptr;
+  ConfigStatus status = ConfigStatus::OK;
+  const DeviceConfig rejected = applyJson(
+      "{\"config\":{\"version\":1,\"rev\":42,\"min_dispense_gap_s\":1,"
+      "\"max_dispenses_per_hour\":60,\"max_grams_per_day\":50001}}",
+      status, badKey, lastGood);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
+  TEST_ASSERT_EQUAL_STRING("max_grams_per_day", badKey);
+  TEST_ASSERT_EQUAL_FLOAT(30.0f, rejected.minDispenseGapS);
+  TEST_ASSERT_EQUAL_FLOAT(30.0f, rejected.maxDispensesPerHour);
+  TEST_ASSERT_EQUAL_FLOAT(12000.0f, rejected.maxGramsPerDay);
+  TEST_ASSERT_EQUAL_FLOAT(600000.0f, rejected.maxDispenseMs);
+  TEST_ASSERT_EQUAL_FLOAT(400.0f, rejected.motorMinPulseMs);
+
+  // A below-minimum gap rejects the whole object and keeps the last-good copy.
+  status = ConfigStatus::OK;
+  badKey = nullptr;
+  const DeviceConfig rejectedGap = applyJson(
+      "{\"config\":{\"version\":1,\"rev\":43,\"max_grams_per_day\":0,"
+      "\"min_dispense_gap_s\":0}}",
+      status, badKey, lastGood);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
+  TEST_ASSERT_EQUAL_STRING("min_dispense_gap_s", badKey);
+  TEST_ASSERT_EQUAL_FLOAT(12000.0f, rejectedGap.maxGramsPerDay);
+  TEST_ASSERT_EQUAL_FLOAT(30.0f, rejectedGap.minDispenseGapS);
 }
 
 void test_inverted_hopper_geometry_is_rejected(void) {
@@ -354,6 +467,25 @@ void test_no_per_dose_cap_daily_is_the_only_gram_cap(void) {
 
   config.maxDispenseMs = 120000.0f;
   TEST_ASSERT_EQUAL_FLOAT(1200.0f, effectiveMaxGramsPerDose(config));
+
+  // daily = 0 means unlimited: the relay-time envelope bounds the dose, not 0.
+  config = defaultDeviceConfig();
+  config.maxGramsPerDay = 0.0f;
+  TEST_ASSERT_EQUAL_FLOAT(1200.0f, effectiveMaxGramsPerDose(config));
+
+  // A relay envelope past five minutes widens that bound with the rate.
+  config.maxDispenseMs = 3600000.0f;
+  TEST_ASSERT_EQUAL_FLOAT(14400.0f, effectiveMaxGramsPerDose(config));
+  config.gramsPerSecond = 10.0f;
+  TEST_ASSERT_EQUAL_FLOAT(36000.0f, effectiveMaxGramsPerDose(config));
+
+  // Per-feed rates used by explicit-duration schedule commands share the rule.
+  config.maxGramsPerDay = 50000.0f;
+  TEST_ASSERT_EQUAL_FLOAT(36000.0f, effectiveMaxGramsPerDoseAtRate(config, 10.0f));
+  config.maxGramsPerDay = 0.0f;
+  TEST_ASSERT_EQUAL_FLOAT(21600.0f, effectiveMaxGramsPerDoseAtRate(config, 6.0f));
+  config.maxDispenseMs = 120000.0f;
+  TEST_ASSERT_EQUAL_FLOAT(720.0f, effectiveMaxGramsPerDoseAtRate(config, 6.0f));
 }
 
 void test_gate_accepts_a_dose_above_one_thousand_grams(void) {
@@ -453,13 +585,41 @@ void test_nvs_roundtrip_preserves_every_field(void) {
   }
 }
 
+void test_nvs_roundtrip_preserves_widened_limits(void) {
+  ConfigStatus status = ConfigStatus::MISSING;
+  const DeviceConfig applied = applyJson(
+      "{\"config\":{\"version\":1,\"rev\":11,\"min_dispense_gap_s\":1,"
+      "\"max_dispenses_per_hour\":0,\"max_grams_per_day\":0,"
+      "\"max_dispense_ms\":3600000,\"motor_min_pulse_ms\":50}}",
+      status);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK, (int)status);
+
+  JsonDocument doc;
+  writeConfigJson(applied, doc);
+  DeviceConfig restored;
+  const char *badKey = nullptr;
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK, (int)restoreConfig(doc, restored, &badKey));
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, restored.minDispenseGapS);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, restored.maxDispensesPerHour);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, restored.maxGramsPerDay);
+  TEST_ASSERT_EQUAL_FLOAT(3600000.0f, restored.maxDispenseMs);
+  TEST_ASSERT_EQUAL_FLOAT(50.0f, restored.motorMinPulseMs);
+}
+
 void test_corrupt_nvs_copy_falls_back_to_defaults(void) {
   JsonDocument doc;
-  deserializeJson(doc, "{\"min_dispense_gap_s\":1,\"max_grams_per_day\":9000}");
+  deserializeJson(doc, "{\"min_dispense_gap_s\":0,\"max_grams_per_day\":50001}");
   DeviceConfig restored;
   const char *badKey = nullptr;
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE,
                         (int)restoreConfig(doc, restored, &badKey));
+  TEST_ASSERT_EQUAL_STRING("min_dispense_gap_s", badKey);
+
+  JsonDocument badDaily;
+  deserializeJson(badDaily, "{\"max_grams_per_day\":0.5}");
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE,
+                        (int)restoreConfig(badDaily, restored, &badKey));
+  TEST_ASSERT_EQUAL_STRING("max_grams_per_day", badKey);
 
   JsonDocument malformed;
   deserializeJson(malformed, "{\"max_grams_per_day\":\"huge\"}");
@@ -504,6 +664,8 @@ int main(int, char **) {
   RUN_TEST(test_fractional_integer_field_is_malformed);
   RUN_TEST(test_nan_patch_is_rejected);
   RUN_TEST(test_out_of_range_field_rejects_the_whole_object);
+  RUN_TEST(test_widened_envelope_and_zero_unlimited_bounds);
+  RUN_TEST(test_invalid_object_keeps_the_last_good_config);
   RUN_TEST(test_inverted_hopper_geometry_is_rejected);
   RUN_TEST(test_inverted_ota_window_is_rejected);
   RUN_TEST(test_motor_min_pulse_envelope_and_default);
@@ -511,6 +673,7 @@ int main(int, char **) {
   RUN_TEST(test_gate_accepts_a_dose_above_one_thousand_grams);
   RUN_TEST(test_dispense_gate_refuses_a_dose_below_the_motor_floor);
   RUN_TEST(test_nvs_roundtrip_preserves_every_field);
+  RUN_TEST(test_nvs_roundtrip_preserves_widened_limits);
   RUN_TEST(test_corrupt_nvs_copy_falls_back_to_defaults);
   RUN_TEST(test_partial_nvs_copy_fills_gaps_with_defaults);
   return UNITY_END();

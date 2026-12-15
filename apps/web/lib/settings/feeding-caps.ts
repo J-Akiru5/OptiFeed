@@ -1,4 +1,9 @@
-import { MAX_DISPENSE_MS } from "@/lib/limits";
+import {
+	DAILY_CAP_FACTOR_MAX,
+	DAILY_CAP_FACTOR_MIN,
+	MAX_DISPENSE_MS,
+	MAX_DISPENSE_MS_MIN,
+} from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { cache } from "react";
 
@@ -22,13 +27,13 @@ export const FEEDING_CAPS_KEY = "feeding.limits";
 /** The absolute upper bounds. Nothing may exceed these. */
 export const FEEDING_CAPS_HARD_MAX = {
 	maxDispenseMs: MAX_DISPENSE_MS,
-	dailyCapFactor: 1,
+	dailyCapFactor: DAILY_CAP_FACTOR_MAX,
 } as const;
 
 /** Lower bounds keep a lowered cap operationally usable. */
 export const FEEDING_CAPS_MIN = {
-	maxDispenseMs: 5_000,
-	dailyCapFactor: 0.1,
+	maxDispenseMs: MAX_DISPENSE_MS_MIN,
+	dailyCapFactor: DAILY_CAP_FACTOR_MIN,
 } as const;
 
 export type FeedingCaps = {

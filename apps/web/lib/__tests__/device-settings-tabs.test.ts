@@ -21,6 +21,7 @@ describe("device settings tabs (#403)", () => {
 			expect(DEVICE_SETTINGS_TABS).toContain(tab);
 		}
 		expect(tabForAnchor("#daily-ceiling")).toBe("feeding");
+		expect(tabForAnchor("#dispensing-limits")).toBe("feeding");
 		expect(tabForAnchor("hopper-calibration")).toBe("calibration");
 		expect(tabForAnchor("#nope")).toBeNull();
 		expect(tabForAnchor("")).toBeNull();

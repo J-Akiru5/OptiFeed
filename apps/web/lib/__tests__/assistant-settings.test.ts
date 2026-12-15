@@ -57,10 +57,17 @@ describe("the closed setting registry", () => {
 		expect(
 			assistantSettingSchema.safeParse({ setting: "daily_feed_cap", value: "4500" }).success,
 		).toBe(true);
+		// #1049: 0 is the unlimited sentinel; 50,000 g is the top of the envelope.
+		expect(assistantSettingSchema.safeParse({ setting: "daily_feed_cap", value: 0 }).success).toBe(
+			true,
+		);
+		expect(
+			assistantSettingSchema.safeParse({ setting: "daily_feed_cap", value: 50_000 }).success,
+		).toBe(true);
 		expect(assistantSettingSchema.safeParse({ setting: "org_name", value: "Farm" }).success).toBe(
 			false,
 		);
-		expect(assistantSettingSchema.safeParse({ setting: "daily_feed_cap", value: 0 }).success).toBe(
+		expect(assistantSettingSchema.safeParse({ setting: "daily_feed_cap", value: -1 }).success).toBe(
 			false,
 		);
 		expect(
@@ -81,6 +88,19 @@ describe("the closed setting registry", () => {
 });
 
 describe("daily feed cap proposals", () => {
+	it("describes 0 as unlimited rather than 0 g/day (#1049)", () => {
+		const card = getSettingDefinition("daily_feed_cap")?.describe(0, {
+			...context,
+			currentDailyCapG: 4500,
+		});
+		expect(card?.summary).toContain("from 4500 g/day to Unlimited (no daily limit)");
+		expect(card?.fields).toEqual([
+			{ label: "Setting", value: "Daily feed ceiling" },
+			{ label: "From", value: "4500 g/day" },
+			{ label: "To", value: "Unlimited (no daily limit)" },
+		]);
+	});
+
 	it("describes the old and new ceiling", () => {
 		const card = getSettingDefinition("daily_feed_cap")?.describe(4500, context);
 		expect(card?.summary).toContain("4000 g/day");

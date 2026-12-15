@@ -119,12 +119,13 @@ export type PondDailyCapSource = "device" | "platform" | "hopper";
 
 export interface PondDeviceConstraints {
 	deviceId: string;
-	/** The stored ceiling; null means the 2,000 g default. */
+	/** The stored ceiling; null means the 2,000 g default, 0 means unlimited. */
 	configuredDailyCapG: number | null;
-	/** The ceiling actually enforced by `resolveDailyCapG`. */
+	/** The ceiling actually enforced by `resolveDailyCapG`; 0 = unlimited. */
 	effectiveDailyCapG: number;
 	dailyCapSource: PondDailyCapSource;
 	gramsPerSecond: number;
+	/** Resolved per-device relay-time limit. */
 	maxDispenseMs: number;
 	hopperCapacityG: number | null;
 }
@@ -163,6 +164,19 @@ export function buildPondDeviceConstraints(
 		hopperCapacityG: input.hopperCapacityG,
 		dailyCapFactor: factor,
 	});
+	if (configured === 0) {
+		// 0 is the explicit unlimited sentinel: neither the platform factor nor
+		// the hopper turns it into a finite daily ceiling.
+		return {
+			deviceId: input.deviceId,
+			configuredDailyCapG: input.configuredDailyCapG,
+			effectiveDailyCapG: 0,
+			dailyCapSource: "device",
+			gramsPerSecond: input.gramsPerSecond,
+			maxDispenseMs: input.maxDispenseMs,
+			hopperCapacityG: hopper,
+		};
+	}
 	const platformCapped = configured * factor;
 	// `hopper <= platformCapped` (not `<`) is deliberate: when the two tie, the
 	// hopper is the physical reason the ceiling cannot be raised from this form.
@@ -229,7 +243,12 @@ export function detectDoseViolation({
 	if (maxDoseG !== null && grams > maxDoseG + EPSILON_G) return "relay-time";
 
 	const dailyG = grams * feedsPerDay;
-	if (Number.isFinite(dailyG) && dailyG > constraints.effectiveDailyCapG + EPSILON_G) {
+	// effectiveDailyCapG 0 is the unlimited sentinel, not a 0 g allowance.
+	if (
+		constraints.effectiveDailyCapG > 0 &&
+		Number.isFinite(dailyG) &&
+		dailyG > constraints.effectiveDailyCapG + EPSILON_G
+	) {
 		return "daily-ceiling";
 	}
 	return null;
@@ -297,7 +316,7 @@ export function detectPondDeviceConflicts(
 		route: HARDWARE_SETTINGS_ROUTE,
 	};
 
-	if (dailyG > constraints.effectiveDailyCapG + EPSILON_G) {
+	if (constraints.effectiveDailyCapG > 0 && dailyG > constraints.effectiveDailyCapG + EPSILON_G) {
 		const aboveHardMax = dailyG > MAX_FEED_GRAMS_PER_DAY_PER_DEVICE;
 		const canUsePondValue = constraints.dailyCapSource === "device" && !aboveHardMax;
 		conflicts.push({

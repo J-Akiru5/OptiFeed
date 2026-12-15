@@ -19,11 +19,12 @@ import {
 	TARGET_CHECK_GRAMS_MAX,
 	TARGET_CHECK_GRAMS_MIN,
 	TARGET_CHECK_TOLERANCE_PCT,
-	resolveDailyCapG,
 } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
+import { getFirmwareGates } from "@/lib/settings/firmware-gates";
 import { revalidatePath } from "next/cache";
 
 export interface CalibrationTestResult {
@@ -227,6 +228,10 @@ export async function runCalibrationTest(
 				lastSeenAt: true,
 				hopperCapacityG: true,
 				dailyCapG: true,
+				maxDispensesPerHour: true,
+				minDispenseGapS: true,
+				maxDispenseMs: true,
+				motorMinPulseMs: true,
 				pond: { select: { isFallow: true } },
 			},
 		});
@@ -287,10 +292,15 @@ export async function runCalibrationTest(
 			return { success: false, error: TEST_DOSE_RANGE_ERROR };
 		}
 
-		// Calibration has its own relay ceiling: 10 minutes, versus 5 minutes for
-		// an ordinary feed. The platform feeding cap still governs normal doses;
-		// this exception exists so a slow auger can be measured in one run.
-		const limits = await getFeedingLimits();
+		// Calibration has its own relay ceiling: 10 minutes, versus the ordinary
+		// per-device relay cap. The calibration envelope still governs this test
+		// so a slow auger can be measured in one run.
+		const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
+		const resolved = resolveDispensingLimits({
+			device,
+			feedingCaps: limits,
+			gates: firmwareGates,
+		});
 		if (testSeconds * 1000 > CALIBRATION_MAX_DISPENSE_MS) {
 			return {
 				success: false,
@@ -308,12 +318,8 @@ export async function runCalibrationTest(
 			_sum: { grams: true },
 		});
 		const usedTodayG = today._sum.grams ?? 0;
-		const dailyCapG = resolveDailyCapG({
-			configuredCapG: device.dailyCapG,
-			hopperCapacityG: device.hopperCapacityG,
-			dailyCapFactor: limits.dailyCapFactor,
-		});
-		if (usedTodayG + testGrams > dailyCapG) {
+		const dailyCapG = resolved.dailyCapG;
+		if (dailyCapG > 0 && usedTodayG + testGrams > dailyCapG) {
 			return {
 				success: false,
 				error: `Daily feed limit reached — ${Math.round(dailyCapG)} g/day cap with ${Math.round(usedTodayG)} g already used today. Try again after midnight (Asia/Manila).`,
@@ -380,6 +386,10 @@ export async function runTargetCheck(
 				lastSeenAt: true,
 				hopperCapacityG: true,
 				dailyCapG: true,
+				maxDispensesPerHour: true,
+				minDispenseGapS: true,
+				maxDispenseMs: true,
+				motorMinPulseMs: true,
 				pond: { select: { isFallow: true } },
 			},
 		});
@@ -437,12 +447,20 @@ export async function runTargetCheck(
 		}
 
 		const checkGrams = round1(targetGrams);
-		const limits = await getFeedingLimits();
+		const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
+		const resolved = resolveDispensingLimits({
+			device,
+			feedingCaps: limits,
+			gates: firmwareGates,
+		});
+		// A calibration target still stays inside both the configured per-device
+		// relay limit and the calibration envelope.
+		const maxDispenseMs = Math.min(resolved.maxDispenseMs, CALIBRATION_MAX_DISPENSE_MS);
 		const durationMs = Math.round((checkGrams / device.gramsPerSecond) * 1000);
-		if (durationMs > limits.maxDispenseMs) {
+		if (durationMs > maxDispenseMs) {
 			return {
 				success: false,
-				error: `That target needs more than ${limits.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Enter a smaller target.`,
+				error: `That target needs more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Enter a smaller target.`,
 			};
 		}
 
@@ -456,12 +474,8 @@ export async function runTargetCheck(
 			_sum: { grams: true },
 		});
 		const usedTodayG = today._sum.grams ?? 0;
-		const dailyCapG = resolveDailyCapG({
-			configuredCapG: device.dailyCapG,
-			hopperCapacityG: device.hopperCapacityG,
-			dailyCapFactor: limits.dailyCapFactor,
-		});
-		if (usedTodayG + checkGrams > dailyCapG) {
+		const dailyCapG = resolved.dailyCapG;
+		if (dailyCapG > 0 && usedTodayG + checkGrams > dailyCapG) {
 			return {
 				success: false,
 				error: `Daily feed limit reached — ${Math.round(dailyCapG)} g/day cap with ${Math.round(usedTodayG)} g already used today. Try again after midnight (Asia/Manila).`,

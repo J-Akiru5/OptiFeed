@@ -11,7 +11,9 @@ vi.mock("@/lib/settings/device-status", () => ({
 vi.mock("@/lib/settings/feeding-caps", () => ({
 	getFeedingLimits: vi.fn(async () => ({
 		dailyCapFactor: 1,
-		maxDispenseMs: 300_000,
+		// Platform default/hard max is the 1-hour envelope (#1049); the per-device
+		// default relay remains the 300,000 ms firmware gate value.
+		maxDispenseMs: 3_600_000,
 	})),
 }));
 
@@ -210,5 +212,29 @@ describe("createManualFeedRequest atomicity", () => {
 			grams: 150,
 			triggerSource: "feed-command-atomic-test",
 		});
+	});
+
+	it("treats dailyCapG 0 as unlimited (#1049)", async () => {
+		const { db, client } = setup({ dailyCapG: 0 });
+		seedRequest(db, { id: "already-fed", grams: 2500, status: "completed" });
+
+		const outcome = await createManualFeedRequest(client, INPUT);
+
+		expect(outcome).toMatchObject({ ok: true, alreadyPending: false });
+		expect(db.tables.feedRequests).toHaveLength(2);
+	});
+
+	it("honours the per-device maxDispenseMs override (#1049)", async () => {
+		const { db, client } = setup({ dailyCapG: 0 });
+		const device = db.tables.energyDevices.find((row) => row.id === DEVICE_A_1);
+		if (!device) throw new Error("fixture device is missing");
+		// 6,000 g at 4 g/s = 1,500 s, inside a raised 30-minute relay cap but far
+		// past the old 5-minute / 300,000 ms default.
+		(device as { maxDispenseMs?: number | null }).maxDispenseMs = 1_800_000;
+
+		const outcome = await createManualFeedRequest(client, { ...INPUT, grams: 6000 });
+
+		expect(outcome).toMatchObject({ ok: true, alreadyPending: false });
+		expect(db.tables.feedRequests[0]?.grams).toBe(6000);
 	});
 });

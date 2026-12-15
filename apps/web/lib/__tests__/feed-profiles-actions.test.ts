@@ -34,6 +34,7 @@ const { db, mocks } = vi.hoisted(() => {
 
 vi.mock("@/lib/prisma", () => ({ default: db }));
 vi.mock("@/lib/auth/permissions", () => ({ requirePermission: mocks.requirePermission }));
+vi.mock("@/lib/auth/tenant-admin", () => ({ requireTenantAdmin: vi.fn() }));
 vi.mock("@/lib/auth/session", () => ({
 	getCurrentPondOwnerId: mocks.getCurrentPondOwnerId,
 	getCurrentUser: mocks.getCurrentUser,

@@ -43,6 +43,12 @@ export interface AssistantSettingDefinition {
 	execute(value: unknown): Promise<AssistantExecuteResult>;
 }
 
+function formatDailyCapG(value: number | null): string {
+	if (value === null) return "not set";
+	if (value === 0) return "Unlimited (no daily limit)";
+	return `${value} g/day`;
+}
+
 const dailyFeedCap: AssistantSettingDefinition = {
 	key: "daily_feed_cap",
 	label: "Daily feed ceiling",
@@ -57,18 +63,18 @@ const dailyFeedCap: AssistantSettingDefinition = {
 	requiresLiveDevice: false,
 	describe(value, context) {
 		const next = dailyCapSchema.parse(value);
-		const current = context.currentDailyCapG;
-		const from = current === null ? "not set" : `${current} g/day`;
+		const from = formatDailyCapG(context.currentDailyCapG);
+		const to = formatDailyCapG(next);
 		const headsUp =
 			context.deviceOnline === false
 				? " The feeder is offline right now; the new ceiling saves immediately and applies when it reconnects."
 				: "";
 		return {
-			summary: `Change the daily feed ceiling from ${from} to ${next} g/day.${headsUp}`,
+			summary: `Change the daily feed ceiling from ${from} to ${to}.${headsUp}`,
 			fields: [
 				{ label: "Setting", value: "Daily feed ceiling" },
 				{ label: "From", value: from },
-				{ label: "To", value: `${next} g/day` },
+				{ label: "To", value: to },
 			],
 		};
 	},
@@ -87,7 +93,7 @@ const dailyFeedCap: AssistantSettingDefinition = {
 		// Confirm from the action's own result rather than assuming the value.
 		return {
 			success: true,
-			message: `Daily feed ceiling is now ${result.dailyCapG ?? next} g/day.`,
+			message: `Daily feed ceiling is now ${formatDailyCapG(result.dailyCapG ?? next)}.`,
 		};
 	},
 };

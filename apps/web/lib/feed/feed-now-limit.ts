@@ -1,6 +1,7 @@
 import { manilaDayRange } from "@/lib/feed/day";
-import { type FeedNowLimit, resolveDailyCapG, resolveFeedNowLimitG } from "@/lib/limits";
+import { type FeedNowLimit, resolveFeedNowLimitG } from "@/lib/limits";
 import prisma from "@/lib/prisma";
+import { resolveDispensingLimits } from "@/lib/settings/dispensing-limits";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
 
 /**
@@ -19,6 +20,13 @@ export interface FeedNowLimitDevice {
 
 export async function getFeedNowLimitForDevice(device: FeedNowLimitDevice): Promise<FeedNowLimit> {
 	const limits = await getFeedingLimits();
+	const resolved = resolveDispensingLimits({
+		device: {
+			dailyCapG: device.dailyCapG,
+			hopperCapacityG: device.hopperCapacityG,
+		},
+		feedingCaps: limits,
+	});
 	const day = manilaDayRange();
 
 	// The dialog only needs the limit; if the usage read fails (for example in
@@ -40,11 +48,7 @@ export async function getFeedNowLimitForDevice(device: FeedNowLimitDevice): Prom
 	}
 
 	return resolveFeedNowLimitG({
-		dailyCapG: resolveDailyCapG({
-			configuredCapG: device.dailyCapG,
-			hopperCapacityG: device.hopperCapacityG,
-			dailyCapFactor: limits.dailyCapFactor,
-		}),
+		dailyCapG: resolved.dailyCapG,
 		usedTodayG,
 	});
 }

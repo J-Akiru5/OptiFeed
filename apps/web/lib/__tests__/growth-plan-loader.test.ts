@@ -152,9 +152,9 @@ describe("a fully configured pond", () => {
 	it("derives the device ceiling from the hopper and the daily cap", async () => {
 		const loaded = await loadGrowthPlanForPond("pond-1");
 
-		// 6,000 g configured (capped at the 5,000 g guard) over 3 meals is the
-		// daily ceiling shared three ways; there is no 1,000 g per-request cap.
-		expect(loaded?.plan.device.maxGramsPerFeeding).toBeCloseTo(1666.7, 1);
+		// #1049: 6,000 g is inside the 50,000 g configurable envelope (no 5,000 g
+		// silent wall); over 3 meals it is 2,000 g per meal.
+		expect(loaded?.plan.device.maxGramsPerFeeding).toBeCloseTo(2000, 1);
 	});
 });
 

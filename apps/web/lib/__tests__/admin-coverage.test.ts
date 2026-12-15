@@ -316,10 +316,27 @@ describe("adminUpdateDeviceDailyCap", () => {
 	it("rejects a cap outside the writable window before reading the device", async () => {
 		const findFirst = vi.spyOn(client().energyDevice, "findFirst");
 
-		const result = await adminUpdateDeviceDailyCap(DEVICE_A_1, 100);
+		const result = await adminUpdateDeviceDailyCap(DEVICE_A_1, -1);
 
-		expect(result).toEqual({ success: false, error: expect.stringContaining("500") });
+		expect(result).toEqual({ success: false, error: expect.stringContaining("at least 1") });
 		expect(findFirst).not.toHaveBeenCalled();
+	});
+
+	it("stores 0 as unlimited and audits it", async () => {
+		const result = await adminUpdateDeviceDailyCap(DEVICE_A_1, 0);
+
+		expect(result).toEqual({ success: true, dailyCapG: 0 });
+		const device = tenancy().tables.energyDevices.find((row) => row.id === DEVICE_A_1);
+		expect((device as { dailyCapG?: number } | undefined)?.dailyCapG).toBe(0);
+		const event = tenancy().tables.deviceStateEvents.find(
+			(row) => row.eventType === "daily_cap_changed" && row.deviceId === DEVICE_A_1,
+		);
+		expect(event).toMatchObject({
+			deviceId: DEVICE_A_1,
+			source: "user",
+			actorId: ADMIN_A_ID,
+			metadata: { dailyCapG: 0, changedBy: "admin" },
+		});
 	});
 
 	it("returns a generic error when the transaction fails", async () => {

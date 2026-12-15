@@ -212,19 +212,40 @@ describe("requestFeed", () => {
 		expect(mockFeedRequest.create).not.toHaveBeenCalled();
 	});
 
-	it("rejects absurd input above the 5,000 g sanity bound", async () => {
+	it("rejects absurd input above the 50,000 g sanity bound (#1049)", async () => {
 		mockEnergyDevice.findFirst.mockResolvedValue(onlineDevice());
 		// biome-ignore lint/suspicious/noExplicitAny: test mock
 		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
 
 		const { requestFeed } = await import("@/lib/actions/energy");
-		const result = await requestFeed("device-1", 5001);
+		const result = await requestFeed("device-1", 50001);
 
 		expect(result).toEqual({
 			success: false,
-			error: "Feed amount cannot exceed 5000 g.",
+			error: "Feed amount cannot exceed 50000 g.",
 		});
 		expect(mockFeedRequest.create).not.toHaveBeenCalled();
+	});
+
+	it("accepts a dose above 5,000 g when the configurable ceiling allows it", async () => {
+		mockEnergyDevice.findFirst.mockResolvedValue(
+			onlineDevice({ gramsPerFeeding: 8000, dailyCapG: 20000, gramsPerSecond: 50 }),
+		);
+		// biome-ignore lint/suspicious/noExplicitAny: test mock
+		mockFeedRequest.updateMany.mockResolvedValue({ count: 0 } as any);
+		// biome-ignore lint/suspicious/noExplicitAny: test mock
+		mockFeedRequest.create.mockResolvedValue({ id: "req-1" } as any);
+		// biome-ignore lint/suspicious/noExplicitAny: test mock
+		mockDeviceStateEvent.create.mockResolvedValue({} as any);
+		mockDeviceStateEvent.findFirst.mockResolvedValue(null);
+
+		const { requestFeed } = await import("@/lib/actions/energy");
+		const result = await requestFeed("device-1", 8000);
+
+		expect(result).toEqual({ success: true });
+		expect(mockFeedRequest.create).toHaveBeenCalledWith({
+			data: { deviceId: "device-1", grams: 8000, status: "pending" },
+		});
 	});
 
 	it("allows a dose above 1,000 g when the daily ceiling allows it", async () => {

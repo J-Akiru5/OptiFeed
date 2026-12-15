@@ -1,7 +1,5 @@
 import { normalizeFirmwareValues, type FirmwareValues } from "@/lib/firmware/config";
 import {
-	DAILY_CAP_FACTOR_MAX,
-	DAILY_CAP_FACTOR_MIN,
 	DEFAULT_DEVICE_MAX_DISPENSE_MS,
 	DEFAULT_MAX_DISPENSES_PER_HOUR,
 	DEFAULT_MIN_DISPENSE_GAP_S,
@@ -13,7 +11,6 @@ import {
 	MIN_DISPENSE_GAP_S_MIN,
 	MOTOR_MIN_PULSE_MS_MAX,
 	MOTOR_MIN_PULSE_MS_MIN,
-	resolveDailyCapG,
 } from "@/lib/limits-core";
 
 /**
@@ -26,18 +23,14 @@ import {
  *      non-null. Values are clamped to the shared firmware envelope as a
  *      second line of defence (the write action validates strictly first).
  *   3. Platform `feeding.limits.maxDispenseMs` is a ceiling on the resolved
- *      relay time (it can only lower it) and `dailyCapFactor` only lowers a
- *      finite daily ceiling.
- *   4. `dailyCapG` is resolved through `resolveDailyCapG`: null -> 2000 g,
- *      0 -> unlimited (no daily limit), finite values factor/hopper capped.
+ *      relay time (it can only lower it).
  *
- * `maxDispensesPerHour = 0` and `dailyCapG = 0` are explicit unlimited
- * sentinels. Every consumer must treat 0 as unlimited, never as "none allowed".
+ * `maxDispensesPerHour = 0` is an explicit unlimited sentinel; every consumer
+ * must treat 0 as unlimited, never as "none allowed". The legacy daily feed
+ * ceiling was removed by PR #1053 and is not resolved or enforced here.
  */
 
 export interface DeviceDispensingLimitColumns {
-	dailyCapG?: number | null;
-	hopperCapacityG?: number | null;
 	maxDispensesPerHour?: number | null;
 	minDispenseGapS?: number | null;
 	maxDispenseMs?: number | null;
@@ -56,8 +49,6 @@ export interface DispensingLimitsInput {
 }
 
 export interface ResolvedDispensingLimits {
-	/** Effective daily gram ceiling; 0 = unlimited (no daily limit). */
-	dailyCapG: number;
 	/** Effective dispenses per rolling hour; 0 = unlimited. */
 	maxDispensesPerHour: number;
 	/** Minimum seconds between dispenses. */
@@ -123,8 +114,8 @@ function resolveOverride(
 }
 
 /**
- * Combine platform caps, gate defaults, device overrides and the daily cap
- * into the exact numbers the server enforces and the device receives.
+ * Combine platform caps, gate defaults and device overrides into the exact
+ * numbers the server enforces and the device receives.
  */
 export function resolveDispensingLimits(input: DispensingLimitsInput): ResolvedDispensingLimits {
 	const device = input.device ?? {};
@@ -166,20 +157,7 @@ export function resolveDispensingLimits(input: DispensingLimitsInput): ResolvedD
 		MOTOR_MIN_PULSE_MS_MAX,
 	);
 
-	const rawFactor = finiteNumberOrNull(input.feedingCaps?.dailyCapFactor);
-	const dailyCapFactor =
-		rawFactor === null
-			? DAILY_CAP_FACTOR_MAX
-			: clampNumber(rawFactor, DAILY_CAP_FACTOR_MIN, DAILY_CAP_FACTOR_MAX);
-
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor,
-	});
-
 	return {
-		dailyCapG,
 		maxDispensesPerHour,
 		minDispenseGapS,
 		maxDispenseMs,

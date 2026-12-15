@@ -65,22 +65,15 @@ const feedingCapsSchema = z.object({
 			FEEDING_CAPS_HARD_MAX.maxDispenseMs,
 			`Relay time cannot exceed the hard-coded maximum of ${FEEDING_CAPS_HARD_MAX.maxDispenseMs} ms`,
 		),
-	dailyCapFactor: z
-		.number()
-		.min(FEEDING_CAPS_MIN.dailyCapFactor)
-		.max(
-			FEEDING_CAPS_HARD_MAX.dailyCapFactor,
-			"The daily allowance factor cannot exceed the hard-coded maximum of 1",
-		),
 });
 
 /**
- * Save the feeding safety caps. The payload must be inside
- * `[min, hardMax]`; the reader additionally clamps, so a hand-edited row still
- * cannot raise a cap.
+ * Save the feeding safety cap. The payload must be inside `[min, hardMax]`;
+ * the reader additionally clamps, so a hand-edited row still cannot raise a
+ * cap.
  */
 export async function setFeedingSafetyCaps(
-	input: { maxDispenseMs: number; dailyCapFactor: number },
+	input: { maxDispenseMs: number },
 	reason: string,
 ): Promise<ConfigActionResult> {
 	await requirePlatformAdmin();
@@ -92,7 +85,7 @@ export async function setFeedingSafetyCaps(
 	}
 	if (!isWithinFeedingCaps(parsed.data)) {
 		return {
-			error: `Feeding caps can only be lowered below the hard-coded maximum of ${FEEDING_CAPS_HARD_MAX.maxDispenseMs} ms and a daily factor of ${FEEDING_CAPS_HARD_MAX.dailyCapFactor}.`,
+			error: `Feeding caps can only be lowered below the hard-coded maximum of ${FEEDING_CAPS_HARD_MAX.maxDispenseMs} ms.`,
 		};
 	}
 
@@ -121,7 +114,7 @@ export async function setFeedingSafetyCaps(
 			targetId: FEEDING_CAPS_KEY,
 			reason: parsedReason.data,
 			temporaryGrant: actor.temporaryGrant,
-			before: { ...before },
+			before: { maxDispenseMs: before.maxDispenseMs },
 			after: { ...parsed.data },
 		});
 	});

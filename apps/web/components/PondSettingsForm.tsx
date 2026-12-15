@@ -13,10 +13,9 @@ import {
 	loadPondSettingsDraft,
 	savePondSettingsDraft,
 } from "@/lib/actions/pond-draft";
-import { updateDeviceDailyCap, updatePondSettings } from "@/lib/actions/settings";
+import { updatePondSettings } from "@/lib/actions/settings";
 import { formatFarmDateTime } from "@/lib/date-local";
 import { requestHelpTarget } from "@/lib/help/reveal";
-import { MAX_FEED_GRAMS_PER_DAY_PER_DEVICE } from "@/lib/limits-core";
 import {
 	POND_SETTINGS_ERROR_KEYS,
 	type PondDeviceConflict,
@@ -185,7 +184,6 @@ export function PondSettingsForm({
 	const [hydrated, setHydrated] = useState(false);
 	const [fieldErrors, setFieldErrors] = useState<PondSettingsFieldError[]>([]);
 	const [serverError, setServerError] = useState<string | null>(null);
-	const [appliedCeilingG, setAppliedCeilingG] = useState<number | null>(null);
 	const [isPending, startTransition] = useTransition();
 	const [success, setSuccess] = useState(false);
 
@@ -286,12 +284,6 @@ export function PondSettingsForm({
 		feedsPerDay: parsed.ok ? parsed.values.feedsPerDay : Number.NaN,
 	});
 	const conflicts = device ? detectPondDeviceConflicts(preview, device) : [];
-	const visibleConflicts = conflicts.filter(
-		(conflict) =>
-			conflict.code !== "daily-ceiling" ||
-			appliedCeilingG === null ||
-			appliedCeilingG < conflict.pondValueG,
-	);
 
 	const gramFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
 	const densityFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
@@ -327,34 +319,13 @@ export function PondSettingsForm({
 	const savedPlanAlreadyOver =
 		savedPerMealG !== null && deviceMaxDoseG !== null && savedPerMealG > deviceMaxDoseG;
 
-	const conflictTitle = (conflict: PondDeviceConflict) => {
-		switch (conflict.code) {
-			case "daily-ceiling":
-				return t("conflicts.dailyTitle");
-			case "relay-time":
-				return t("conflicts.relayTitle");
-		}
-	};
+	const conflictTitle = (_conflict: PondDeviceConflict) => t("conflicts.relayTitle");
 
-	const conflictMessage = (conflict: PondDeviceConflict) => {
-		const values = { pond: grams(conflict.pondValueG), device: grams(conflict.deviceValueG) };
-		switch (conflict.code) {
-			case "daily-ceiling":
-				return t("errors.deviceDailyCeiling", values);
-			case "relay-time":
-				return t("errors.deviceRelayTime", values);
-		}
-	};
-
-	const conflictReason = (conflict: PondDeviceConflict) => {
-		if (conflict.code !== "daily-ceiling") return null;
-		if (conflict.aboveHardMax) {
-			return t("conflicts.aboveHardMax", { max: grams(MAX_FEED_GRAMS_PER_DAY_PER_DEVICE) });
-		}
-		if (device?.dailyCapSource === "platform") return t("conflicts.platformCap");
-		if (device?.dailyCapSource === "hopper") return t("conflicts.hopperCap");
-		return null;
-	};
+	const conflictMessage = (conflict: PondDeviceConflict) =>
+		t("errors.deviceRelayTime", {
+			pond: grams(conflict.pondValueG),
+			device: grams(conflict.deviceValueG),
+		});
 
 	const focusField = (field: PondSettingsField) => {
 		const element = document.getElementById(pondFieldSpec(field).inputId);
@@ -425,21 +396,6 @@ export function PondSettingsForm({
 		});
 	};
 
-	const applyPondValue = (conflict: PondDeviceConflict) => {
-		if (!conflict.canUsePondValue || conflict.pondValueToApplyG === null) return;
-		const value = conflict.pondValueToApplyG;
-		startTransition(async () => {
-			const result = await updateDeviceDailyCap(conflict.deviceId, value);
-			if (result.success) {
-				setAppliedCeilingG(result.dailyCapG ?? value);
-				toast.success(t("conflicts.usePondValueDone", { value: grams(value) }));
-				router.refresh();
-				return;
-			}
-			toast.error(result.error ?? t("saveError"));
-		});
-	};
-
 	const discardDraft = () => {
 		clearPondDraft(sessionStorageOrNull(), pond.id);
 		void discardPondSettingsDraft(pond.id).catch(() => undefined);
@@ -449,11 +405,10 @@ export function PondSettingsForm({
 		setRestoredAt(null);
 		setFieldErrors([]);
 		setServerError(null);
-		setAppliedCeilingG(null);
 		toast.success(t("draftDiscarded"));
 	};
 
-	const hasProblems = fieldErrors.length > 0 || visibleConflicts.length > 0 || serverError !== null;
+	const hasProblems = fieldErrors.length > 0 || conflicts.length > 0 || serverError !== null;
 
 	return (
 		<form
@@ -536,14 +491,6 @@ export function PondSettingsForm({
 					</div>
 					<div>
 						<dt className="text-[10px] font-black tracking-wider text-[#3D5568] uppercase dark:text-gray-400">
-							{t("derivedDeviceCeiling")}
-						</dt>
-						<dd className="mt-0.5 text-sm font-bold text-[#3D5568] dark:text-gray-300">
-							{device ? `${grams(device.effectiveDailyCapG)}/day` : "—"}
-						</dd>
-					</div>
-					<div>
-						<dt className="text-[10px] font-black tracking-wider text-[#3D5568] uppercase dark:text-gray-400">
 							{t("derivedDeviceMaxDose")}
 						</dt>
 						<dd className="mt-0.5 text-sm font-bold text-[#3D5568] dark:text-gray-300">
@@ -591,7 +538,7 @@ export function PondSettingsForm({
 								</li>
 							);
 						})}
-						{visibleConflicts.map((conflict) => (
+						{conflicts.map((conflict) => (
 							<li key={`${conflict.code}:${conflict.deviceId}`}>
 								<Link
 									href={conflict.href}
@@ -603,7 +550,7 @@ export function PondSettingsForm({
 								</Link>
 							</li>
 						))}
-						{serverError && fieldErrors.length === 0 && visibleConflicts.length === 0 && (
+						{serverError && fieldErrors.length === 0 && conflicts.length === 0 && (
 							<li className="text-[#C42B3A] dark:text-red-300">{serverError}</li>
 						)}
 					</ul>
@@ -613,9 +560,7 @@ export function PondSettingsForm({
 			<div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
 				{POND_SETTINGS_FIELDS.map((spec) => {
 					const errors = fieldErrors.filter((error) => error.field === spec.field);
-					const fieldConflicts = visibleConflicts.filter(
-						(conflict) => conflict.field === spec.field,
-					);
+					const fieldConflicts = conflicts.filter((conflict) => conflict.field === spec.field);
 					const messages = [
 						...errors.map((error) => t(POND_SETTINGS_ERROR_KEYS[error.code])),
 						...fieldConflicts.map((conflict) => conflictMessage(conflict)),
@@ -668,9 +613,9 @@ export function PondSettingsForm({
 			</div>
 
 			{/* The conflict cards: pond value first, device value second. */}
-			{visibleConflicts.length > 0 && (
+			{conflicts.length > 0 && (
 				<ul className="space-y-3">
-					{visibleConflicts.map((conflict) => (
+					{conflicts.map((conflict) => (
 						<li
 							key={`${conflict.code}:${conflict.deviceId}`}
 							className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-900/50 dark:bg-amber-950/30"
@@ -685,39 +630,20 @@ export function PondSettingsForm({
 							<p className="mt-2 text-xs font-bold text-amber-900 dark:text-amber-100">
 								{conflictMessage(conflict)}
 							</p>
-							{conflict.code === "relay-time" &&
-								savedPlanAlreadyOver &&
-								deviceMaxDoseG !== null && (
-									<p className="mt-1 text-xs font-medium text-amber-900 dark:text-amber-200">
-										{t("conflicts.preExisting", {
-											saved: grams(savedPerMealG ?? 0),
-											max: grams(deviceMaxDoseG),
-										})}
-									</p>
-								)}
-							{conflict.code === "relay-time" && conflict.suggestedFeedsPerDay !== null && (
+							{savedPlanAlreadyOver && deviceMaxDoseG !== null && (
+								<p className="mt-1 text-xs font-medium text-amber-900 dark:text-amber-200">
+									{t("conflicts.preExisting", {
+										saved: grams(savedPerMealG ?? 0),
+										max: grams(deviceMaxDoseG),
+									})}
+								</p>
+							)}
+							{conflict.suggestedFeedsPerDay !== null && (
 								<p className="mt-1 text-xs font-medium text-amber-900 dark:text-amber-200">
 									{t("conflicts.suggestedFeeds", { count: conflict.suggestedFeedsPerDay })}
 								</p>
 							)}
-							{conflictReason(conflict) && (
-								<p className="mt-1 text-xs font-medium text-amber-900 dark:text-amber-200">
-									{conflictReason(conflict)}
-								</p>
-							)}
 							<div className="mt-3 flex flex-wrap items-center gap-2">
-								{conflict.canUsePondValue && (
-									<button
-										type="button"
-										disabled={isPending || !canWrite}
-										onClick={() => applyPondValue(conflict)}
-										className={cn(dashboardButtonPrimary, "min-h-10 px-3 text-xs")}
-									>
-										{t("conflicts.usePondValue", {
-											value: grams(conflict.pondValueToApplyG ?? conflict.pondValueG),
-										})}
-									</button>
-								)}
 								<Link
 									href={conflict.href}
 									onClick={() => requestHelpTarget(conflict.target, conflict.route)}

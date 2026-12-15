@@ -34,7 +34,6 @@ const prediction = computeDeterministicPrediction(
 		latestFcr: 2.01,
 		currentGrams: 355,
 		hopperCapacityG: 4659,
-		dailyCapG: 4659,
 		lastSampleAt: new Date("2026-12-06T01:00:00Z"),
 		isFallow: false,
 		cycle: null,

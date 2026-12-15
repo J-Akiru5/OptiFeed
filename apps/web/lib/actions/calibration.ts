@@ -5,7 +5,6 @@ import { getCurrentPondOwnerId, getCurrentUser, requireWriteAccess } from "@/lib
 import { isValidRecalibrationIntervalDays } from "@/lib/calibration/recalibration";
 import { isValidCalibrationSessionId } from "@/lib/calibration/session";
 import { STALE_DISPATCHED_MS } from "@/lib/constants";
-import { manilaDayRange } from "@/lib/date-local";
 import { calibrationBlockError, getCalibrationGate } from "@/lib/device-recovery";
 import { isDeviceUnreachable } from "@/lib/device-status";
 import {
@@ -227,7 +226,6 @@ export async function runCalibrationTest(
 				gramsPerSecond: true,
 				lastSeenAt: true,
 				hopperCapacityG: true,
-				dailyCapG: true,
 				maxDispensesPerHour: true,
 				minDispenseGapS: true,
 				maxDispenseMs: true,
@@ -295,34 +293,10 @@ export async function runCalibrationTest(
 		// Calibration has its own relay ceiling: 10 minutes, versus the ordinary
 		// per-device relay cap. The calibration envelope still governs this test
 		// so a slow auger can be measured in one run.
-		const [limits, firmwareGates] = await Promise.all([getFeedingLimits(), getFirmwareGates()]);
-		const resolved = resolveDispensingLimits({
-			device,
-			feedingCaps: limits,
-			gates: firmwareGates,
-		});
 		if (testSeconds * 1000 > CALIBRATION_MAX_DISPENSE_MS) {
 			return {
 				success: false,
 				error: `The test dose would run longer than the ${CALIBRATION_MAX_DISPENSE_MS / 1000} s calibration relay limit. Choose a shorter test.`,
-			};
-		}
-
-		const day = manilaDayRange();
-		const today = await prisma.feedRequest.aggregate({
-			where: {
-				deviceId,
-				status: { in: ["pending", "dispatched", "completed"] },
-				createdAt: { gte: day.start, lt: day.end },
-			},
-			_sum: { grams: true },
-		});
-		const usedTodayG = today._sum.grams ?? 0;
-		const dailyCapG = resolved.dailyCapG;
-		if (dailyCapG > 0 && usedTodayG + testGrams > dailyCapG) {
-			return {
-				success: false,
-				error: `Daily feed limit reached — ${Math.round(dailyCapG)} g/day cap with ${Math.round(usedTodayG)} g already used today. Try again after midnight (Asia/Manila).`,
 			};
 		}
 
@@ -356,7 +330,7 @@ export async function runCalibrationTest(
  * weighed output with the target and correct grams per second from the error.
  *
  * This is the same dispense path as the test dose (an ordinary FeedRequest),
- * with the same daily cap and in-flight/offline guards. MAX_DISPENSE_MS is
+ * with the same in-flight/offline/relay guards. MAX_DISPENSE_MS is
  * checked here because the dose is derived from the entered target rather than
  * a bounded test duration.
  */
@@ -385,7 +359,6 @@ export async function runTargetCheck(
 				gramsPerSecond: true,
 				lastSeenAt: true,
 				hopperCapacityG: true,
-				dailyCapG: true,
 				maxDispensesPerHour: true,
 				minDispenseGapS: true,
 				maxDispenseMs: true,
@@ -461,24 +434,6 @@ export async function runTargetCheck(
 			return {
 				success: false,
 				error: `That target needs more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Enter a smaller target.`,
-			};
-		}
-
-		const day = manilaDayRange();
-		const today = await prisma.feedRequest.aggregate({
-			where: {
-				deviceId,
-				status: { in: ["pending", "dispatched", "completed"] },
-				createdAt: { gte: day.start, lt: day.end },
-			},
-			_sum: { grams: true },
-		});
-		const usedTodayG = today._sum.grams ?? 0;
-		const dailyCapG = resolved.dailyCapG;
-		if (dailyCapG > 0 && usedTodayG + checkGrams > dailyCapG) {
-			return {
-				success: false,
-				error: `Daily feed limit reached — ${Math.round(dailyCapG)} g/day cap with ${Math.round(usedTodayG)} g already used today. Try again after midnight (Asia/Manila).`,
 			};
 		}
 

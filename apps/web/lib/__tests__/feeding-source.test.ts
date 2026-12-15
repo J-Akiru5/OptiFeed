@@ -90,35 +90,4 @@ describe("resolvePondFeeding", () => {
 		const source = await resolvePondFeeding("pond-a");
 		expect(source?.population).toBeNull();
 	});
-
-	it("resolves the daily ceiling through the one cap function", async () => {
-		mockPond.findUnique.mockResolvedValue(pondRow("pond-a", 86) as never);
-		mockLimits.mockResolvedValue({ maxDispenseMs: 300_000, dailyCapFactor: 0.5 });
-
-		const source = await resolvePondFeeding("pond-a");
-
-		// configured 3,000 g, platform factor 0.5 -> 1,500 g
-		expect(source?.dailyCapG).toBe(1500);
-	});
-
-	it("falls back to the 2,000 g default when the device has no ceiling", async () => {
-		const row = pondRow("pond-a", 86);
-		row.energyDevices[0].dailyCapG = null as never;
-		mockPond.findUnique.mockResolvedValue(row as never);
-
-		const source = await resolvePondFeeding("pond-a");
-
-		expect(source?.dailyCapG).toBe(2000);
-	});
-
-	it("preserves 0 as unlimited instead of reporting a 0 g allowance", async () => {
-		const row = pondRow("pond-a", 86);
-		row.energyDevices[0].dailyCapG = 0 as never;
-		mockPond.findUnique.mockResolvedValue(row as never);
-		mockLimits.mockResolvedValue({ maxDispenseMs: 3_600_000, dailyCapFactor: 0.5 });
-
-		const source = await resolvePondFeeding("pond-a");
-
-		expect(source?.dailyCapG).toBe(0);
-	});
 });

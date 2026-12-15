@@ -52,7 +52,7 @@ function formatGrams(grams: number): string {
 }
 
 /**
- * The physical button's dose, beside the daily feed ceiling (issue #658).
+ * The physical button's dose (issue #658).
  *
  * The input is the value a save writes; the block underneath is what the
  * device reported. A write is only a promise until the unit polls, so the last

@@ -19,8 +19,8 @@ import { toast } from "sonner";
  * Dispense All (issue #1046).
  *
  * One button on the feeder control views that empties the hopper, capped by
- * the server to the remaining daily allowance, the hopper estimate and the
- * relay window. The states are explicit — confirming → queued → dispensing →
+ * the server to the hopper estimate, the relay window and the request sanity
+ * bound. The states are explicit — confirming → queued → dispensing →
  * finished / stopped / failed — because "the feeder is doing something" is
  * exactly what a farmer needs to see, and a second tap while a request is in
  * flight is refused both here (disabled button) and by the one-pending-per-

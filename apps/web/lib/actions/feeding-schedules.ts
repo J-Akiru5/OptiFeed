@@ -115,7 +115,6 @@ async function rebuildDeviceSchedule(db: Db, deviceId: string): Promise<SyncResu
 		feedingCaps: limits,
 		gates: firmwareGates,
 	});
-	const dailyCapG = resolved.dailyCapG;
 
 	try {
 		const schedules: Array<{
@@ -212,7 +211,6 @@ async function rebuildDeviceSchedule(db: Db, deviceId: string): Promise<SyncResu
 		const payload = compileDevicePayload(
 			{
 				schedules,
-				dailyCapG,
 				maxDispenseMs: resolved.maxDispenseMs,
 				minPulseMs: resolved.motorMinPulseMs,
 				legacyCompatibility: {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+﻿import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { db, mocks } = vi.hoisted(() => ({
 	db: {
@@ -11,7 +11,6 @@ const { db, mocks } = vi.hoisted(() => ({
 		requireWriteAccess: vi.fn(),
 		requirePermission: vi.fn(),
 		getCurrentPondOwnerId: vi.fn(),
-		getFeedNowLimitForDevice: vi.fn(),
 		getFeedingLimits: vi.fn(),
 		getFirmwareGates: vi.fn(),
 		createManualFeedRequest: vi.fn(),
@@ -24,9 +23,6 @@ vi.mock("@/lib/auth/permissions", () => ({ requirePermission: mocks.requirePermi
 vi.mock("@/lib/auth/session", () => ({
 	getCurrentPondOwnerId: mocks.getCurrentPondOwnerId,
 	requireWriteAccess: mocks.requireWriteAccess,
-}));
-vi.mock("@/lib/feed/feed-now-limit", () => ({
-	getFeedNowLimitForDevice: mocks.getFeedNowLimitForDevice,
 }));
 vi.mock("@/lib/settings/feeding-caps", () => ({
 	getFeedingLimits: mocks.getFeedingLimits,
@@ -61,13 +57,6 @@ beforeEach(() => {
 	mocks.requireWriteAccess.mockResolvedValue(undefined);
 	mocks.requirePermission.mockResolvedValue(undefined);
 	mocks.getCurrentPondOwnerId.mockResolvedValue("farm-1");
-	mocks.getFeedNowLimitForDevice.mockResolvedValue({
-		unlimited: false,
-		effectiveG: 2_000,
-		dailyCapG: 2_000,
-		usedTodayG: 0,
-		remainingDailyG: 2_000,
-	});
 	mocks.getFeedingLimits.mockResolvedValue({ maxDispenseMs: 300_000, dailyCapFactor: 1 });
 	mocks.getFirmwareGates.mockResolvedValue({});
 	db.energyDevice.findFirst.mockResolvedValue(DEVICE);
@@ -82,13 +71,13 @@ beforeEach(() => {
 });
 
 describe("dispenseAllFeed", () => {
-	it("queues the computed whole-hopper amount through the manual feed command", async () => {
+	it("queues the computed hopper amount through the manual feed command, capped by the relay window", async () => {
 		const result = await dispenseAllFeed("dev-1");
 
 		expect(result).toEqual({
 			success: true,
 			requestId: "req-1",
-			grams: 2_000,
+			grams: 3_000,
 			alreadyPending: false,
 		});
 		expect(mocks.requirePermission).toHaveBeenCalledWith("control_feeder");
@@ -96,7 +85,7 @@ describe("dispenseAllFeed", () => {
 			db,
 			expect.objectContaining({
 				deviceId: "dev-1",
-				grams: 2_000,
+				grams: 3_000,
 				farmId: "farm-1",
 				actorId: "farm-1",
 				triggerSource: "dispense_all",
@@ -125,13 +114,6 @@ describe("dispenseAllFeed", () => {
 			hopperCapacityG: 20_000,
 			maxDispenseMs: 600_000,
 		});
-		mocks.getFeedNowLimitForDevice.mockResolvedValueOnce({
-			unlimited: true,
-			effectiveG: 50_000,
-			dailyCapG: 0,
-			usedTodayG: 0,
-			remainingDailyG: 50_000,
-		});
 		mocks.getFeedingLimits.mockResolvedValueOnce({
 			maxDispenseMs: 3_600_000,
 			dailyCapFactor: 1,
@@ -141,23 +123,23 @@ describe("dispenseAllFeed", () => {
 
 		// 10 g/s x 600 s = 6,000 g, above the 300,000 ms default but inside
 		// the device override. The platform ceiling itself is 1 hour here.
-		expect(result).toMatchObject({ success: true, grams: 6_000 });
+		expect(result).toMatchObject({ success: true, grams: 5_000 });
 		expect(mocks.createManualFeedRequest).toHaveBeenCalledWith(
 			db,
-			expect.objectContaining({ grams: 6_000 }),
+			expect.objectContaining({ grams: 5_000 }),
 		);
 	});
 
-	it("surfaces the command path's refusal (offline, safe mode, daily cap)", async () => {
+	it("surfaces the command path's refusal (offline, safe mode)", async () => {
 		mocks.createManualFeedRequest.mockResolvedValueOnce({
 			ok: false,
 			code: "offline",
-			error: "Device is offline — feed request rejected.",
+			error: "Device is offline ΓÇö feed request rejected.",
 		});
 		const result = await dispenseAllFeed("dev-1");
 		expect(result).toEqual({
 			success: false,
-			error: "Device is offline — feed request rejected.",
+			error: "Device is offline ΓÇö feed request rejected.",
 		});
 		expect(mocks.revalidatePath).not.toHaveBeenCalled();
 	});
@@ -172,7 +154,7 @@ describe("getDispenseAllPreview", () => {
 	it("previews the same grams the action would queue", async () => {
 		db.energyDevice.findFirst.mockResolvedValueOnce({ ...DEVICE, feedLevelPercent: 25 });
 		const preview = await getDispenseAllPreview("dev-1");
-		expect(preview).toMatchObject({ success: true, grams: 2_000, hopperEmpty: false });
+		expect(preview).toMatchObject({ success: true, grams: 2_500, hopperEmpty: false });
 	});
 
 	it("flags an empty hopper", async () => {
@@ -269,7 +251,7 @@ describe("getFeedRequestState", () => {
 		["completed", "completed"],
 		["expired", "stopped"],
 		["refused", "refused"],
-	])("maps %s → %s", async (status, expected) => {
+	])("maps %s ΓåÆ %s", async (status, expected) => {
 		db.feedRequest.findFirst.mockResolvedValueOnce({ id: "req-1", status, grams: 100 });
 		const result = await getFeedRequestState("req-1");
 		expect(result).toMatchObject({ success: true, state: expected, status });

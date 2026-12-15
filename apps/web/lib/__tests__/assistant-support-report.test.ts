@@ -118,7 +118,6 @@ describe("support.file_report", () => {
 				currentGrams: null,
 				currentFeedsPerDay: null,
 				currentRatePct: null,
-				currentDailyCapG: null,
 				deviceOnline: null,
 			},
 		);

@@ -117,7 +117,6 @@ export async function updateScheduleCommand(
 			feedingCaps: limits,
 			gates: firmwareGates,
 		});
-		const dailyCapG = resolved.dailyCapG;
 		const maxDispenseMs = resolved.maxDispenseMs;
 
 		// The dose the feeder will run after this change (#430): the derived one
@@ -138,20 +137,12 @@ export async function updateScheduleCommand(
 			constraints: {
 				gramsPerSecond: device.gramsPerSecond,
 				maxDispenseMs,
-				effectiveDailyCapG: dailyCapG,
 			},
 		});
 		if (violation === "relay-time") {
 			return {
 				success: false,
 				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
-			};
-		}
-		if (violation === "daily-ceiling") {
-			const scheduledDailyG = effectiveGrams * input.feedsPerDay;
-			return {
-				success: false,
-				error: `Schedule would dispense ${Math.round(scheduledDailyG)} g/day — over the ${Math.round(dailyCapG)} g/day limit. Lower feeds per day or the feed amount.`,
 			};
 		}
 
@@ -240,7 +231,7 @@ export async function updateScheduleCommand(
 /**
  * Apply a feeding schedule imported from a sheet (I-107). The canonical CSV the
  * preview produced is validated again here, never trusted, and the window and
- * meal count it describes go through `updateScheduleCommand`, so the daily cap,
+ * meal count it describes go through `updateScheduleCommand`, so the relay cap,
  * the relay-time guard, the fallow check and the audit event all apply. The
  * feeding rate and the button feed amount are kept as they are.
  */

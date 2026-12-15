@@ -54,47 +54,37 @@ const baseProps = {
 	canWrite: true,
 };
 
-const limit = {
-	unlimited: false,
-	effectiveG: 1300.5,
-	dailyCapG: 2000,
-	usedTodayG: 699.5,
-	remainingDailyG: 1300.5,
-};
-
 describe("EnergyControllerCard Feed Now input", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
-	it("caps the input at the remaining daily grams, not 1,000 g", () => {
-		render(<EnergyControllerCard {...baseProps} feedNowLimit={limit} />);
+	it("defaults the input to the scheduled dose with the sanity bound as max", () => {
+		render(<EnergyControllerCard {...baseProps} />);
 
 		const input = screen.getByLabelText("Feed Amount (grams)");
-		expect(input).toHaveAttribute("max", "1300.5");
-		expect(input).toHaveValue(1300.5);
-		expect(screen.getByTestId("feed-now-limit-hint")).toHaveTextContent(
-			"Enter at most 1300.5 g — today's remaining daily ceiling.",
-		);
+		expect(input).toHaveAttribute("max", "5000");
+		expect(input).toHaveValue(1500);
+		expect(screen.queryByTestId("feed-now-limit-hint")).not.toBeInTheDocument();
 	});
 
-	it("sends a dose above 1,000 g when the daily ceiling allows it", async () => {
+	it("sends a dose above 1,000 g unchanged without a daily ceiling", async () => {
 		actionMocks.requestFeed.mockResolvedValue({ success: true });
 
-		render(<EnergyControllerCard {...baseProps} feedNowLimit={limit} />);
+		render(<EnergyControllerCard {...baseProps} />);
 		fireEvent.click(screen.getByRole("button", { name: /Feed Now/ }));
 
 		// #749: the first click only opens the confirmation; nothing is sent yet.
 		expect(actionMocks.requestFeed).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "Send 1300.5g" }));
+		fireEvent.click(screen.getByRole("button", { name: "Send 1500g" }));
 
 		await waitFor(() => {
-			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 1300.5);
+			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 1500);
 		});
 	});
 
 	it("cancels the confirmation on Escape without sending", () => {
-		render(<EnergyControllerCard {...baseProps} feedNowLimit={limit} />);
+		render(<EnergyControllerCard {...baseProps} />);
 
 		fireEvent.click(screen.getByRole("button", { name: /Feed Now/ }));
 		fireEvent.keyDown(window, { key: "Escape" });
@@ -104,50 +94,24 @@ describe("EnergyControllerCard Feed Now input", () => {
 	});
 
 	it("disables Feed Now and explains why on a fallow pond", () => {
-		render(<EnergyControllerCard {...baseProps} feedNowLimit={limit} isFallow />);
+		render(<EnergyControllerCard {...baseProps} isFallow />);
 
 		expect(screen.getByRole("button", { name: /Feed Now/ })).toBeDisabled();
 		expect(screen.getByText(tLimit("fallowWarning"))).toBeInTheDocument();
 	});
 
-	it("blocks a manually typed amount above the remaining daily grams", () => {
-		render(<EnergyControllerCard {...baseProps} feedNowLimit={limit} />);
-
-		fireEvent.change(screen.getByLabelText("Feed Amount (grams)"), {
-			target: { value: "1400" },
-		});
-
-		expect(screen.getByRole("button", { name: /Feed Now/ })).toBeDisabled();
-	});
-
-	it("uses the request sanity bound when the daily limit is explicitly unlimited", async () => {
+	it("sends a manually typed amount inside the request sanity bound", async () => {
 		actionMocks.requestFeed.mockResolvedValue({ success: true });
 
-		render(
-			<EnergyControllerCard
-				{...baseProps}
-				feedNowLimit={{
-					...limit,
-					unlimited: true,
-					effectiveG: 50_000,
-					dailyCapG: 0,
-					remainingDailyG: 50_000,
-				}}
-			/>,
-		);
-
-		const input = screen.getByLabelText("Feed Amount (grams)");
-		expect(input).toHaveAttribute("max", "50000");
-		expect(screen.getByTestId("feed-now-limit-hint")).toHaveTextContent(
-			"Enter the dose to dispense - no daily ceiling is configured.",
-		);
-
-		fireEvent.change(input, { target: { value: "12000" } });
+		render(<EnergyControllerCard {...baseProps} />);
+		fireEvent.change(screen.getByLabelText("Feed Amount (grams)"), {
+			target: { value: "4900" },
+		});
 		fireEvent.click(screen.getByRole("button", { name: /Feed Now/ }));
-		fireEvent.click(screen.getByRole("button", { name: "Send 12000g" }));
+		fireEvent.click(screen.getByRole("button", { name: "Send 4900g" }));
 
 		await waitFor(() => {
-			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 12000);
+			expect(actionMocks.requestFeed).toHaveBeenCalledWith("device-1", 4900);
 		});
 	});
 });

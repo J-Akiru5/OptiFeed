@@ -17,7 +17,6 @@ import { getCurrentPermissions, writeCapabilities } from "@/lib/auth/permissions
 import { canWrite } from "@/lib/auth/session";
 import { getDeviceHealthSafe } from "@/lib/device-health";
 import { evaluateDeviceStatus, resolveRssiDbm } from "@/lib/device-status";
-import { getFeedNowLimitForDevice } from "@/lib/feed/feed-now-limit";
 import { loadActiveFeedType } from "@/lib/feeding/feed-selection";
 import type { ScheduleSnapshotData } from "@/lib/offline/snapshots";
 import { getActivePond } from "@/lib/pond-selection";
@@ -63,7 +62,6 @@ export default async function SchedulePage() {
 			isPaused: true,
 			gramsPerFeeding: true,
 			gramsPerSecond: true,
-			dailyCapG: true,
 			hopperCapacityG: true,
 			feedLevelPercent: true,
 			wifiRssiDbm: true,
@@ -82,10 +80,6 @@ export default async function SchedulePage() {
 			</div>
 		);
 	}
-
-	// The Feed Now ceiling (issue #387 / #398): whatever is left of today's
-	// daily allowance. The daily ceiling is the only gram cap.
-	const feedNowLimit = await getFeedNowLimitForDevice(energyDevice);
 
 	const [latestAppliedCommand, pendingCommands, stuckFeedRequests, stuckScheduleCommands] =
 		await Promise.all([
@@ -392,7 +386,6 @@ export default async function SchedulePage() {
 							gramsPerFeeding={energyDevice.gramsPerFeeding}
 							gramsPerSecond={energyDevice.gramsPerSecond}
 							canWrite={can.canControlFeeder}
-							feedNowLimit={feedNowLimit}
 							activeFeedTypeName={activeFeedTypeName}
 							hopperLevelPercent={energyDevice.feedLevelPercent}
 						/>

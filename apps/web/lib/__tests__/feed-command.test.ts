@@ -213,7 +213,7 @@ describe("GET /api/feed-command", () => {
 			version: 1,
 			min_dispense_gap_s: 10,
 			max_dispenses_per_hour: 6,
-			max_grams_per_day: 2000,
+			max_grams_per_day: 5000,
 			grams_per_feeding: 150,
 			button_feed_grams: 80,
 			grams_per_second: 4,
@@ -227,7 +227,7 @@ describe("GET /api/feed-command", () => {
 		expect(first.grams_per_feeding).toBe(150);
 	});
 
-	it("caps the config daily ceiling by the device and the platform", async () => {
+	it("applies the platform relay cap and ignores the removed daily factor", async () => {
 		const platformSetting = vi.mocked(prisma.platformSetting);
 		platformSetting.findUnique.mockImplementation((async (args: { where: { key: string } }) => {
 			if (args.where.key === "feeding.limits") {
@@ -241,8 +241,9 @@ describe("GET /api/feed-command", () => {
 
 		const body = await (await GET(pollRequest("test-token"))).json();
 		expect(body.config.max_dispense_ms).toBe(120_000);
-		// 2,000 g default device cap x 0.5 platform factor.
-		expect(body.config.max_grams_per_day).toBe(1000);
+		// No per-device daily ceiling is resolved any more: the firmware gate
+		// default stays in force.
+		expect(body.config.max_grams_per_day).toBe(5000);
 		expect(body.config.min_dispense_gap_s).toBe(30);
 		expect(body.config.max_dispenses_per_hour).toBe(3);
 	});
@@ -259,7 +260,8 @@ describe("GET /api/feed-command", () => {
 
 		const body = await (await GET(pollRequest("test-token"))).json();
 		expect(body.config).toMatchObject({
-			max_grams_per_day: 0,
+			// Daily ceiling removed (#1053): the gate default stays in force.
+			max_grams_per_day: 5000,
 			max_dispenses_per_hour: 0,
 			min_dispense_gap_s: 1,
 			max_dispense_ms: 1_800_000,
@@ -324,7 +326,7 @@ describe("GET /api/feed-command", () => {
 			version: 1,
 			hopper_low_pct: 20,
 			grams_per_feeding: 150,
-			max_grams_per_day: 2000,
+			max_grams_per_day: 5000,
 		});
 		expect(typeof body.config.rev).toBe("number");
 		expect(warn).toHaveBeenCalledWith(expect.stringContaining("[org-hopper]"), expect.any(Error));
@@ -393,8 +395,8 @@ describe("GET /api/feed-command", () => {
 		const body = await res.json();
 		expect(body.feed_requested).toBe(true);
 		expect(body.feed_request_id).toBe("req-1");
-		// Clamped to the 50,000 g payload sanity bound, not a feed cap (#1049).
-		expect(body.grams).toBe(50000);
+		// Clamped to the 5,000 g payload sanity bound, not a feed cap.
+		expect(body.grams).toBe(5000);
 		// #670: the claim is a status-guarded update, not an update by id alone.
 		expect(mockFeedRequest.updateMany).toHaveBeenCalledWith({
 			where: { id: "req-1", status: "pending" },

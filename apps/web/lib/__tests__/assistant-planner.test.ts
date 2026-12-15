@@ -23,7 +23,6 @@ const context: AssistantTurnContext = {
 	currentGrams: 80,
 	currentFeedsPerDay: 3,
 	currentRatePct: 3,
-	currentDailyCapG: 4000,
 	deviceLabel: "Feeder A",
 	deviceOnline: true,
 	devicePaused: false,

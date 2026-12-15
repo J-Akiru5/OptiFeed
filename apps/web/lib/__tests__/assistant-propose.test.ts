@@ -21,7 +21,6 @@ const context = {
 	currentGrams: 80,
 	currentFeedsPerDay: 3,
 	currentRatePct: 3,
-	currentDailyCapG: 4000,
 	deviceOnline: true,
 };
 

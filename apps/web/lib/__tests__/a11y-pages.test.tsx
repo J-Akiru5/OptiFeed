@@ -87,9 +87,8 @@ vi.mock("@/lib/actions/growth-plan", () => ({ applyGrowthPlan: vi.fn() }));
 vi.mock("@/lib/actions/growth-target", () => ({ clearGrowthTarget: vi.fn() }));
 vi.mock("@/lib/actions/settings", () => ({
 	updatePondSettings: vi.fn(),
-	updateDeviceDailyCap: vi.fn(),
-	updateDeviceDispensingLimits: vi.fn(),
 	updateDeviceButtonFeed: vi.fn(),
+	updateDeviceDispensingLimits: vi.fn(),
 	updateDeviceSensorPolicy: vi.fn(),
 }));
 vi.mock("@/lib/actions/energy", () => ({
@@ -98,14 +97,6 @@ vi.mock("@/lib/actions/energy", () => ({
 	saveHopperFilterSettings: vi.fn(),
 	saveTemperatureCalibration: vi.fn(),
 	saveDurationCalibration: vi.fn(),
-}));
-vi.mock("@/lib/actions/feed-selection", () => ({
-	dispenseAllFeed: vi.fn(),
-	getDispenseAllPreview: vi.fn(),
-	getFeedRequestState: vi.fn(),
-	cancelPendingFeedRequest: vi.fn(),
-	setFeedSelectionMode: vi.fn(),
-	setManualFeedProfile: vi.fn(),
 }));
 vi.mock("@/lib/actions/calibration", () => ({
 	getCalibrationTestStatus: vi.fn(),
@@ -278,17 +269,19 @@ vi.mock("@/lib/prisma", () => ({
 			groupBy: vi.fn(async () => []),
 			findMany: vi.fn(async () => []),
 		},
+		feedProfile: {
+			findMany: vi.fn(async () => []),
+			findFirst: vi.fn(async () => null),
+		},
+		feedingSchedule: {
+			findFirst: vi.fn(async () => null),
+		},
 		feedEvent: {
 			findFirst: vi.fn(async () => null),
 			findMany: vi.fn(async () => []),
 			aggregate: vi.fn(async () => ({ _sum: { grams: 0 } })),
 		},
 		deviceStateEvent: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-		feedProfile: { findMany: vi.fn(async () => []) },
-		feedingSchedule: {
-			findMany: vi.fn(async () => []),
-			findFirst: vi.fn(async () => null),
-		},
 		biomassLog: {
 			findFirst: vi.fn(async () => null),
 			findMany: vi.fn(async () => []),
@@ -499,7 +492,6 @@ describe("dashboard home page", () => {
 				feedLevelPercent: 62,
 				feedLevelUpdatedAt: new Date(),
 				hopperCapacityG: 7000,
-				dailyCapG: 8000,
 				lastCalibratedAt: new Date("2026-10-01T00:00:00Z"),
 				recalibrationIntervalDays: 30,
 				tempOffsetC: -0.5,

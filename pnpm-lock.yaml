@@ -113,8 +113,8 @@ importers:
         specifier: ^3.11.3
         version: 3.11.3(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)
       resend:
-        specifier: ^6.42.0
-        version: 6.42.0
+        specifier: ^6.43.2
+        version: 6.43.2
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
@@ -3690,8 +3690,8 @@ packages:
   reselect@5.2.0:
     resolution: {integrity: sha512-AgZ3UOZm3YndfrJ4OYjgrT7bmCm/1iqkjvEfH/oYjzh6PD2qw4QuT3jjnXIrpdt4MTpMXclMT3lXbmRY+XRakw==}
 
-  resend@6.42.0:
-    resolution: {integrity: sha512-MYvFgBHSIIyRcPzHGGenvSsGlwmhU24bYwgipz/SKeOBLIiTWeTojxtFWxev83rKE6x5Zj+TDbk/cZLJDmRrzQ==}
+  resend@6.43.2:
+    resolution: {integrity: sha512-6p5d378EKr3oe2dmtwszFv0kWp3+dOlN61ztcxkdPyTF60h/AQ29k3HE4goSdzhgZjtsf9915UvpWaPHPOrNLQ==}
     engines: {node: '>=20'}
     peerDependencies:
       '@react-email/render': '*'
@@ -7498,7 +7498,7 @@ snapshots:
 
   reselect@5.2.0: {}
 
-  resend@6.42.0:
+  resend@6.43.2:
     dependencies:
       postal-mime: 2.7.6
       standardwebhooks: 1.1.1

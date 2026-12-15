@@ -631,9 +631,10 @@ schedule payload in the `schedule-sync` response:
   valid schedule and never applies a partial v2 schedule.
 - `schedule.h` validates the whole object as all-or-nothing: version/schema,
   rev/checksum shape, paused requires no schedules, at most 8 schedules, 24
-  allocations per schedule, 48 total per day, 5,000 g/day hard envelope,
-  weekday mask 1–127, per-feed rate 0.5–50 g/s, unique valid times, and
-  positive allocations/durations within the 300 s relay envelope.
+  allocations per schedule, 48 total per day, sanity envelopes of 50,000 g/day,
+  50,000 g per allocation and 3,600,000 ms per allocation (not operator
+  policy), weekday mask 1–127, per-feed rate 0.5–50 g/s, unique valid times,
+  and positive allocations/durations consistent with grams / rate.
 - The last valid payload is cached in NVS (`sch_v2`, `sch_v2_rev`,
   `sch_v2_ck`). A corrupt cache holds a safe paused state rather than
   reactivating a legacy/default schedule. The last accepted v1 schedule is

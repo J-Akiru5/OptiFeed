@@ -101,6 +101,8 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include <LittleFS.h>
+#include <sys/time.h>
 #include <Update.h>
 #include <esp_task_wdt.h>
 #include <esp_wifi.h>
@@ -120,6 +122,9 @@
 // Hardware variant <-> relay pin map; shared with the host tests (#582).
 #include "hardware.h"
 #include "status.h"
+// Offline control (Plan A, issue #1052): pure rules + embedded dashboard page.
+#include "offline.h"
+#include "offline_page.h"
 #ifdef ENABLE_LAN_OTA
 #include <ArduinoOTA.h>
 #endif
@@ -702,6 +707,7 @@ unsigned long lastDailyResetMs = 0;
 // the day rollover and setup() call them earlier.
 void persistScheduleState();
 void restoreScheduleState();
+void persistOfflineDailyState();
 void persistScheduleFiredState();
 void clearV2ScheduleNvs();
 bool persistV2ScheduleConfig(const JsonDocument &responseDoc, const fw::ScheduleConfig &config);
@@ -756,6 +762,7 @@ void maybeResetDailyBudgetFor(uint32_t today) {
   }
   Serial.printf("[CAP] farm-local day %lu - daily grams reset\n", (unsigned long)today);
   persistScheduleState();
+  persistOfflineDailyState();   // #1052: LittleFS daily total follows the reset
 }
 
 void maybeResetDailyBudget() {
@@ -781,11 +788,53 @@ unsigned long wifiJoinStartedMs = 0;
 int wifiJoinFailures = 0;
 
 // Device-hosted WiFi provisioning portal (SoftAP + setup page).
+// Offline control (issue #1052) shares this one WebServer on port 80 and the
+// single SoftAP interface; the two modes are mutually exclusive (see
+// startOfflineHotspot/stopOfflineHotspot below). No second HTTP server or AP is
+// created.
 WebServer provisioningServer(80);
 DNSServer provisioningDns;
 bool provisioningActive = false;
 bool provisioningRoutesRegistered = false;
 String provisioningApName;
+
+// ---- Offline control (Plan A, issue #1052) --------------------------------
+#define OFFLINE_KEY_NVS_KEY            "offline_key"
+#define OFFLINE_FS_HISTORY_PATH        "/offline_history.jsonl"
+#define OFFLINE_FS_SCHEDULE_PATH       "/offline_schedule.json"
+#define OFFLINE_FS_QUEUE_PATH          "/offline_queue.jsonl"
+#define OFFLINE_FS_REQUESTS_PATH       "/offline_requests.json"
+#define OFFLINE_FS_STATE_PATH          "/offline_state.json"
+#define OFFLINE_TOGGLE_HOLD_MS         2000UL
+#define OFFLINE_HISTORY_MAX_BYTES      16000UL
+#define OFFLINE_HISTORY_MAX_LINES      64
+#define OFFLINE_MAX_QUEUE_FILE_BYTES   30000UL
+
+bool offlineHotspotActive = false;
+bool offlineFsReady = false;
+String offlineDeviceKey;
+fw::OfflineRequestLog offlineRequestLog;
+bool offlineScheduleOverride = false;
+bool offlineStoredSchedulePresent = false;
+uint32_t offlineSamplingDays[fw::kOfflineMaxSamplingDays];
+uint8_t offlineSamplingDayCount = 0;
+float offlineHopperCapacityG = 0.0f;
+// Latest HC-SR04 filter result, cached so /api/status stays non-blocking during
+// a dispense (the live ping blocks up to ~200 ms and must not delay stop).
+float lastHopperPercent = 0.0f;
+float lastHopperCm = 0.0f;
+bool lastHopperValid = false;
+bool lastHopperLow = false;
+unsigned long lastHopperReadMs = 0;
+// The last dispense outcome, set by dispenseFeed() for the offline API (the
+// existing void signature is kept so the static firmware contracts stay intact).
+fw::Refusal lastDispenseRefusal = fw::Refusal::NONE;
+// Offline API stop/overrun context passed into the unchanged stopFeedCycle().
+bool currentFeedStopRequested = false;
+bool currentFeedOverrun = false;
+// While an offline API handler calls dispenseFeed(), a refusal report must not
+// make a blocking TLS call before the HTTP response is sent.
+bool offlineWebBusy = false;
 
 // Nearby 2.4 GHz networks shown in the setup page picker. Filled by the async
 // scan below; typing the name by hand always works, so a scan is never a gate.
@@ -941,6 +990,42 @@ int8_t netJitter();
 void discardQueuedFeedButtonPress();
 bool buttonQuietWindowActive();
 void pollFeedButton();
+
+// Forward declarations for the offline control section (issue #1052).
+void startOfflineHotspot();
+void stopOfflineHotspot();
+void toggleOfflineHotspot();
+void serviceOfflineWebServer();
+void ensureWebRoutes();
+void loadOfflineDeviceKey();
+void initOfflineStorage();
+bool offlineClockValidNow();
+bool offlineSamplingDayToday();
+float offlineEffectiveDailyLimitNow();
+void persistOfflineScheduleToFs();
+void persistOfflineDailyState();
+void persistOfflineQueueToFs();
+void persistOfflineRequestLog();
+void offlineAppendHistoryRecord(bool stopped, bool overrun);
+void applyOfflineDailyLimitToGate();
+void handleOfflineDashboard();
+void handleOfflineStatus();
+void handleOfflineHistory();
+void handleOfflineFeed();
+void handleOfflineStop();
+void handleOfflineScheduleGet();
+void handleOfflineSchedulePut();
+void handleOfflineTime();
+void handleOfflineOptions();
+void handleOfflineNotFoundApi();
+void applyOfflineCorsHeaders();
+void sendOfflineJson(const String &json, int code);
+void sendOfflineError(int code, const char *error, const char *reason,
+                      const String &detail = "");
+void handleProvisioningSetupPage();
+String getRTCiso8601();
+bool parseIsoUtc(const char *iso, DateTime &out);
+void applyConfigToRuntime();
 
 void kickWatchdog() {
   if (watchdogSubscribed) esp_task_wdt_reset();
@@ -1249,7 +1334,10 @@ void applyConfigToRuntime() {
   // E38: no per-dose gram cap. The daily ceiling bounds a dose, and the relay
   // time envelope bounds the rest (grams / gramsPerSecond <= maxDispenseMs).
   limits.maxGramsPerDose = fw::effectiveMaxGramsPerDose(deviceConfig);
-  limits.maxGramsPerDay = deviceConfig.maxGramsPerDay;
+  // #1052: the Plan A offline daily ceiling is 5,000 g or the hopper capacity
+  // when lower, composed with the server-resolved max_grams_per_day.
+  limits.maxGramsPerDay = fw::offlineEffectiveDailyLimitG(deviceConfig.maxGramsPerDay,
+                                                           offlineHopperCapacityG);
   limits.maxDispenseMs = (unsigned long)deviceConfig.maxDispenseMs;
   // #661: the motor floor. Same apply path as every other bound, so a unit
   // that never receives it keeps the compile-time default.
@@ -1372,6 +1460,9 @@ void clearDeviceIdentity() {
   prefs.remove("device_id");
   prefs.remove("device_token");
   prefs.remove("provisioned");
+  // #1052: a factory reset also drops the local offline device key; the next
+  // boot generates a fresh one. History/queue files are left alone.
+  prefs.remove(OFFLINE_KEY_NVS_KEY);
   // #582: a deliberate rewire is the only reason to forget the provisioned
   // variant. The next boot writes the variant of the image being flashed.
   prefs.remove(NVS_HW_VARIANT_KEY);
@@ -1439,15 +1530,21 @@ void handleResetButtons() {
   }
 
   bool wifiDown = readResetButton(WIFI_RESET_BUTTON_PIN, wifiResetButton, now);
-  // 1.8.0: a tap (released before the 5 s hold) acknowledges latched faults.
-  // A hold still resets Wi-Fi and reboots before it is ever released.
+  // 1.8.0: a tap acknowledges latched faults. #1052: a 2-5 s hold toggles the
+  // offline control hotspot (PakaonAI-Feeder) on release; holding to 5 s still
+  // resets Wi-Fi and reboots before release, so the two never overlap.
   if (wifiAckButtonWasDown && !wifiDown && !factoryDown) {
-    const uint8_t cleared = faultManager.acknowledge();
-    if (cleared) {
-      Serial.printf("[FAULT] operator acknowledged (cleared mask 0x%02X)\n", cleared);
-    } else if (faultManager.indicatorOn()) {
-      Serial.printf("[FAULT] acknowledge refused: cause still present (mask 0x%02X)\n",
-                    faultManager.presentMask());
+    const unsigned long heldMs = now - wifiResetButton.pressStartMs;
+    if (heldMs >= OFFLINE_TOGGLE_HOLD_MS) {
+      toggleOfflineHotspot();
+    } else {
+      const uint8_t cleared = faultManager.acknowledge();
+      if (cleared) {
+        Serial.printf("[FAULT] operator acknowledged (cleared mask 0x%02X)\n", cleared);
+      } else if (faultManager.indicatorOn()) {
+        Serial.printf("[FAULT] acknowledge refused: cause still present (mask 0x%02X)\n",
+                      faultManager.presentMask());
+      }
     }
     serviceIndicators();
   }
@@ -1641,7 +1738,10 @@ String portalFooter() {
   page += htmlEscape(portalDeviceIdForDisplay());
   page += F("</code></div><div>Setup AP: <code>");
   page += htmlEscape(provisioningApName.length() ? provisioningApName : provisioningApSsid());
-  page += F("</code> &middot; Portal: <code>192.168.4.1</code></div>"
+  page += F("</code> &middot; Portal: <code>192.168.4.1</code> &middot; Offline: <code>/control</code></div>"
+            "<div>Offline control key: <code>");
+  page += htmlEscape(offlineDeviceKey.length() ? offlineDeviceKey : String("(not set)"));
+  page += F("</code></div>"
             "<div>Firmware ");
   page += F(FW_VERSION);
   page += F(" &middot; Sakto nga pakaon, sakto nga oras.</div></footer>");
@@ -1863,7 +1963,7 @@ void sendPortalJson(const String &json, int code) {
   provisioningServer.send(code, "application/json", json);
 }
 
-void handleProvisioningRoot() {
+void handleProvisioningSetupPage() {
   provisioningServer.sendHeader("Cache-Control", "no-store");
   // While a join is being tested the root shows the live status page; the
   // status page polls /status and reports the result.
@@ -1886,6 +1986,17 @@ void handleProvisioningRoot() {
     ? provisioningJoinFailure
     : String("");
   provisioningServer.send(200, "text/html", buildProvisioningPage(currentSsid, error));
+}
+
+void handleProvisioningRoot() {
+  // #1052: on the offline hotspot (PakaonAI-Feeder) / is the embedded
+  // dashboard; the setup form stays reachable at /setup. The setup AP
+  // (PakaonAI-XXXX) keeps its original setup page at /.
+  if (offlineHotspotActive && !provisioningActive) {
+    handleOfflineDashboard();
+    return;
+  }
+  handleProvisioningSetupPage();
 }
 
 void handleProvisioningSave() {
@@ -1953,13 +2064,23 @@ void handleProvisioningSave() {
   startProvisioningJoin(ssid, pass, deviceId, deviceToken);
 
   // 303 so a refresh does not resubmit the form; the status page takes over.
-  provisioningServer.sendHeader("Location", "/", true);
+  // On the offline hotspot the form lives at /setup, so stay there.
+  provisioningServer.sendHeader("Location", offlineHotspotActive ? "/setup" : "/", true);
   provisioningServer.sendHeader("Cache-Control", "no-store");
   provisioningServer.send(303, "text/plain", "");
 }
 
-// Captive-portal behaviour: anything else resolves to the setup page.
+// Captive-portal behaviour: anything else resolves to the setup page or the
+// offline dashboard. /api/* answers JSON (and OPTIONS CORS preflight) instead.
 void handleProvisioningNotFound() {
+  if (provisioningServer.uri().startsWith("/api/")) {
+    if (provisioningServer.method() == HTTP_OPTIONS) {
+      handleOfflineOptions();
+    } else {
+      handleOfflineNotFoundApi();
+    }
+    return;
+  }
   String target = String(F("http://")) + WiFi.softAPIP().toString() + "/";
   provisioningServer.sendHeader("Location", target, true);
   provisioningServer.send(302, "text/plain", "");
@@ -2311,8 +2432,32 @@ void handleProvisioningScanPost() {
     : F("{\"ok\":true,\"scanning\":false}"), 200);
 }
 
+void ensureWebRoutes() {
+  if (provisioningRoutesRegistered) return;
+  static const char *headerKeys[] = { "Origin", "X-Device-Key", "Content-Type" };
+  provisioningServer.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
+  provisioningServer.on("/", HTTP_GET, handleProvisioningRoot);
+  provisioningServer.on("/setup", HTTP_GET, handleProvisioningSetupPage);
+  provisioningServer.on("/save", HTTP_POST, handleProvisioningSave);
+  provisioningServer.on("/status", HTTP_GET, handleProvisioningStatus);
+  provisioningServer.on("/scan", HTTP_GET, handleProvisioningScanGet);
+  provisioningServer.on("/scan", HTTP_POST, handleProvisioningScanPost);
+  // #1052 offline control API + dashboard (same WebServer, port 80).
+  provisioningServer.on("/control", HTTP_GET, handleOfflineDashboard);
+  provisioningServer.on("/api/status", HTTP_GET, handleOfflineStatus);
+  provisioningServer.on("/api/history", HTTP_GET, handleOfflineHistory);
+  provisioningServer.on("/api/feed", HTTP_POST, handleOfflineFeed);
+  provisioningServer.on("/api/stop", HTTP_POST, handleOfflineStop);
+  provisioningServer.on("/api/schedule", HTTP_GET, handleOfflineScheduleGet);
+  provisioningServer.on("/api/schedule", HTTP_PUT, handleOfflineSchedulePut);
+  provisioningServer.on("/api/time", HTTP_POST, handleOfflineTime);
+  provisioningServer.onNotFound(handleProvisioningNotFound);
+  provisioningRoutesRegistered = true;
+}
+
 void startProvisioningPortal() {
   if (provisioningActive) return;
+  if (offlineHotspotActive) stopOfflineHotspot();
 
   provisioningApName = provisioningApSsid();
 
@@ -2337,15 +2482,7 @@ void startProvisioningPortal() {
   provisioningDns.setErrorReplyCode(DNSReplyCode::NoError);
   provisioningDns.start(53, "*", WiFi.softAPIP());
 
-  if (!provisioningRoutesRegistered) {
-    provisioningServer.on("/", HTTP_GET, handleProvisioningRoot);
-    provisioningServer.on("/save", HTTP_POST, handleProvisioningSave);
-    provisioningServer.on("/status", HTTP_GET, handleProvisioningStatus);
-    provisioningServer.on("/scan", HTTP_GET, handleProvisioningScanGet);
-    provisioningServer.on("/scan", HTTP_POST, handleProvisioningScanPost);
-    provisioningServer.onNotFound(handleProvisioningNotFound);
-    provisioningRoutesRegistered = true;
-  }
+  ensureWebRoutes();
   provisioningServer.begin();
 
   provisioningActive = true;
@@ -2411,6 +2548,104 @@ void serviceProvisioningPortal() {
       if (rtcAvailable) syncNTP();
     }
   }
+}
+
+// ==================== Offline control hotspot (Plan A, #1052) ====================
+// One SoftAP and one WebServer (port 80) are shared with the setup portal:
+//   PakaonAI-XXXX   setup portal (unprovisioned / Wi-Fi reset), / is setup
+//   PakaonAI-Feeder offline control hotspot, / is the embedded dashboard and
+//                   /setup still renders the setup form (provisioning works)
+// They are mutually exclusive because the ESP32 has a single SoftAP interface.
+// The offline hotspot starts automatically after five failed station joins on
+// a provisioned unit, or manually: hold the Wi-Fi reset button (GPIO 17) for
+// 2-5 s and release (a tap <2 s still acknowledges faults; holding to 5 s still
+// resets Wi-Fi and reboots).
+void startOfflineHotspot() {
+  if (offlineHotspotActive) return;
+  if (provisioningActive) stopProvisioningPortal();
+
+  // AP+STA keeps a live station link (if any) while the local AP comes up.
+  // Offline mode owns the radio: no background station reconnect can change
+  // the AP channel while the dashboard is in use.
+  WiFi.setAutoReconnect(false);
+  WiFi.mode(WIFI_AP_STA);
+  int channel = 1;
+  if (WiFi.status() == WL_CONNECTED) {
+    const int current = (int)WiFi.channel();
+    if (current >= 1 && current <= 13) channel = current;
+  }
+  if (!WiFi.softAP(fw::kOfflineApName, nullptr, channel)) {
+    Serial.println("[OFFLINE] Could not start the offline access point");
+    return;
+  }
+  provisioningDns.setErrorReplyCode(DNSReplyCode::NoError);
+  provisioningDns.start(53, "*", WiFi.softAPIP());
+  ensureWebRoutes();
+  provisioningServer.begin();
+  offlineHotspotActive = true;
+  Serial.printf("[OFFLINE] Hotspot active: %s - open http://%s\n",
+                fw::kOfflineApName, WiFi.softAPIP().toString().c_str());
+}
+
+void stopOfflineHotspot() {
+  if (!offlineHotspotActive) return;
+  if (provisioningScanInProgress()) {
+    esp_wifi_scan_stop();
+    WiFi.scanDelete();
+    provisioningScanState = PROV_SCAN_IDLE;
+  }
+  provisioningDns.stop();
+  provisioningServer.stop();
+  WiFi.softAPdisconnect(true);
+  offlineHotspotActive = false;
+  if (!provisioningActive) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+  }
+  Serial.println("[OFFLINE] Hotspot stopped");
+}
+
+void toggleOfflineHotspot() {
+  if (offlineHotspotActive) {
+    stopOfflineHotspot();
+    Serial.println("[OFFLINE] Hotspot toggled off by GPIO17 2 s hold");
+    return;
+  }
+  // Never steal the radio from a setup portal that is mid-join: report honest
+  // refusal if a join test is running, otherwise switch modes cleanly.
+  if (provisioningActive && (provisioningJoinState == PROV_JOIN_CONNECTING ||
+                             provisioningJoinState == PROV_JOIN_CONNECTED)) {
+    Serial.println("[OFFLINE] Hotspot toggle refused: setup join test in progress");
+    return;
+  }
+  startOfflineHotspot();
+  Serial.println("[OFFLINE] Hotspot toggled on by GPIO17 2 s hold");
+}
+
+// Runs from loop() while the offline hotspot is active. Non-blocking: handles
+// one HTTP request per pass and keeps the join/scan state machine (for /setup)
+// moving, so /api/stop is serviced while the relay is energized.
+void serviceOfflineHotspot() {
+  kickWatchdog();
+  provisioningDns.processNextRequest();
+  provisioningServer.handleClient();
+  serviceProvisioningJoin();
+  serviceProvisioningScan();
+
+  // Keep the cached hopper reading fresh while idle; never ping during a
+  // dispense, so status and stop stay fast.
+  static unsigned long lastOfflineHopperMs = 0;
+  if (!feederActive && millis() - lastOfflineHopperMs >= 3000UL) {
+    lastOfflineHopperMs = millis();
+    float percent = 0.0f;
+    float cm = 0.0f;
+    readHopperLevel(percent, cm);
+  }
+}
+
+void serviceOfflineWebServer() {
+  if (provisioningActive) serviceProvisioningPortal();
+  else if (offlineHotspotActive) serviceOfflineHotspot();
 }
 
 // ==================== Remote OTA (T-12a) ====================
@@ -2648,12 +2883,17 @@ bool otaScheduledFeedNearby() {
 
 bool scheduledFeedDueNow() {
   if (!rtcAvailable) return false;
+  // #1052: a DS3231 that lost power reads year 2000. Scheduled feeding pauses
+  // until the clock is set (/api/time, server sync or NTP), and never runs on
+  // a sampling day.
+  if (!offlineClockValidNow()) return false;
   DateTime now = rtc.now();
+  if (offlineSamplingDayToday()) return false;
   const int localMinute =
       fw::farmLocalMinuteOfDay(now.hour() * 60 + now.minute(), farmOffsetMinutes);
   const int localHour = localMinute / 60;
   const int localMinuteOfHour = localMinute % 60;
-  if (scheduleConfig.active) {
+  if (scheduleConfig.active && !offlineScheduleOverride) {
     if (scheduleConfig.paused) return false;
     const fw::FarmLocalTime local =
         fw::farmLocalTime(now.year(), now.month(), now.day(), now.hour() * 60 + now.minute(),
@@ -2663,6 +2903,7 @@ bool scheduledFeedDueNow() {
     }
     return false;
   }
+  if (legacySchedulePaused) return false;
   for (int i = 0; i < feedTimesCount; i++) {
     if (!feedTimes[i].firedToday &&
         feedTimes[i].hour == localHour && feedTimes[i].minute == localMinuteOfHour) {
@@ -3590,7 +3831,7 @@ void maybeCheckForUpdate() {
   // No API traffic without a provisioned identity (the signed check sends the
   // device token and the device id).
   if (!apiIdentityAvailable()) return;
-  if (provisioningActive || otaInProgress) return;
+  if (provisioningActive || offlineHotspotActive || otaInProgress) return;
   if ((long)(millis() - nextOtaCheckMs) < 0) return;
 
   // #582: an image built for another relay pin must not download an update
@@ -3834,7 +4075,7 @@ void serviceIndicators() {
   fw::IndicatorInputs in;
   in.feeding = feederActive;
   in.wifiConnected = WiFi.status() == WL_CONNECTED;
-  in.provisioning = provisioningActive;
+  in.provisioning = provisioningActive || offlineHotspotActive;
   in.fault = faultManager.indicatorOn();
   const fw::IndicatorLevels out = fw::indicatorLevels(in, millis(), WIFI_LED_BLINK_PERIOD_MS);
   writeLamp(POWER_LED_PIN, out.power);
@@ -3937,6 +4178,473 @@ void configureSafety() {
   ackRetry.configure(HTTP_RETRY_BASE_MS, HTTP_RETRY_CAP_MS);
 }
 
+// ==================== Offline control storage + helpers (#1052) ====================
+// LittleFS lives in the existing 128 KiB `spiffs` partition of min_spiffs.csv
+// (0x20000 bytes; the table keeps the label `spiffs`; LittleFS mounts it by
+// that label). The dashboard page is compiled into flash, so a firmware upload
+// never touches this filesystem and never erases the saved queue/log.
+
+bool offlineClockValidNow() {
+  if (!rtcAvailable) return false;
+  return fw::offlineClockValid(true, rtc.now().year());
+}
+
+float offlineEffectiveDailyLimitNow() {
+  return fw::offlineEffectiveDailyLimitG(deviceConfig.maxGramsPerDay,
+                                         offlineHopperCapacityG);
+}
+
+void applyOfflineDailyLimitToGate() {
+  // Recompute DispenseGate limits after the offline schedule/hopper-capacity
+  // file is loaded or changed.
+  applyConfigToRuntime();
+}
+
+bool offlineSamplingDayToday() {
+  if (offlineSamplingDayCount == 0) return false;
+  if (!offlineClockValidNow()) return false;   // schedule is paused without a clock
+  const uint32_t today = currentFarmDateKey();
+  if (today == 0) return false;
+  for (uint8_t i = 0; i < offlineSamplingDayCount && i < fw::kOfflineMaxSamplingDays; i++) {
+    if (offlineSamplingDays[i] == today) return true;
+  }
+  return false;
+}
+
+void loadOfflineDeviceKey() {
+  offlineDeviceKey = prefs.getString(OFFLINE_KEY_NVS_KEY, "");
+  offlineDeviceKey.trim();
+  if (!fw::offlineKeyFormatValid(offlineDeviceKey.c_str())) {
+    char buf[33];
+    snprintf(buf, sizeof(buf), "%08lx%08lx%08lx%08lx",
+             (unsigned long)esp_random(), (unsigned long)esp_random(),
+             (unsigned long)esp_random(), (unsigned long)esp_random());
+    offlineDeviceKey = String(buf);
+    prefs.putString(OFFLINE_KEY_NVS_KEY, offlineDeviceKey);
+    Serial.println("[OFFLINE] Generated a new local control key");
+  }
+  // The operator reads this key from the serial log or the setup page and
+  // enters it in the dashboard (stored in browser localStorage) / Device mode.
+  Serial.printf("[OFFLINE] Local control key: %s\n", offlineDeviceKey.c_str());
+}
+
+bool offlineWriteFileAtomic(const char *path, const String &content) {
+  if (!offlineFsReady) return false;
+  const String tempPath = String(path) + ".tmp";
+  File out = LittleFS.open(tempPath.c_str(), "w");
+  if (!out) return false;
+  const size_t written = out.write((const uint8_t *)content.c_str(), content.length());
+  out.close();
+  if (written != content.length()) {
+    LittleFS.remove(tempPath.c_str());
+    return false;
+  }
+  LittleFS.remove(path);
+  if (!LittleFS.rename(tempPath.c_str(), path)) {
+    LittleFS.remove(tempPath.c_str());
+    return false;
+  }
+  return true;
+}
+
+fw::OfflineScheduleData buildOfflineScheduleSnapshot() {
+  fw::OfflineScheduleData data = fw::defaultOfflineSchedule();
+  data.paused = legacySchedulePaused;
+  data.overrideActive = offlineScheduleOverride;
+  int count = feedTimesCount;
+  if (count < 0) count = 0;
+  if (count > (int)fw::kOfflineMaxScheduleTimes) count = fw::kOfflineMaxScheduleTimes;
+  data.timeCount = (uint8_t)count;
+  for (int i = 0; i < (int)fw::kOfflineMaxScheduleTimes; i++) {
+    if (i < count) {
+      data.times[i].hour = feedTimes[i].hour;
+      data.times[i].minute = feedTimes[i].minute;
+    } else {
+      data.times[i].hour = 0;
+      data.times[i].minute = 0;
+    }
+  }
+  data.gramsPerFeeding = cachedScheduledGrams;
+  data.samplingDayCount = offlineSamplingDayCount;
+  for (uint8_t i = 0; i < offlineSamplingDayCount && i < fw::kOfflineMaxSamplingDays; i++) {
+    data.samplingDays[i] = offlineSamplingDays[i];
+  }
+  data.hopperCapacityG = offlineHopperCapacityG;
+  data.farmOffsetMinutes = farmOffsetMinutes;
+  return data;
+}
+
+void applyOfflineScheduleSnapshot(const fw::OfflineScheduleData &data) {
+  int count = data.timeCount;
+  if (count < 0) count = 0;
+  if (count > (int)fw::kOfflineMaxScheduleTimes) count = fw::kOfflineMaxScheduleTimes;
+  for (int i = 0; i < MAX_FEED_TIMES; i++) {
+    if (i < count) {
+      feedTimes[i].hour = data.times[i].hour;
+      feedTimes[i].minute = data.times[i].minute;
+    } else {
+      feedTimes[i].hour = 0;
+      feedTimes[i].minute = 0;
+    }
+    feedTimes[i].firedToday = false;
+  }
+  feedTimesCount = count;
+  legacySchedulePaused = data.paused;
+  offlineScheduleOverride = data.overrideActive;
+  cachedScheduledGrams = data.gramsPerFeeding;
+  deviceConfig.gramsPerFeeding = data.gramsPerFeeding;
+  offlineSamplingDayCount = data.samplingDayCount > fw::kOfflineMaxSamplingDays
+                                ? fw::kOfflineMaxSamplingDays
+                                : data.samplingDayCount;
+  for (uint8_t i = 0; i < offlineSamplingDayCount; i++) {
+    offlineSamplingDays[i] = data.samplingDays[i];
+  }
+  offlineHopperCapacityG = data.hopperCapacityG;
+  farmOffsetMinutes = data.farmOffsetMinutes;
+}
+
+void persistOfflineScheduleToFs() {
+  if (!offlineFsReady) return;
+  JsonDocument doc;
+  fw::writeOfflineScheduleJson(buildOfflineScheduleSnapshot(), doc.to<JsonObject>());
+  String json;
+  serializeJson(doc, json);
+  if (!offlineWriteFileAtomic(OFFLINE_FS_SCHEDULE_PATH, json)) {
+    Serial.println("[OFFLINE] Could not persist schedule to LittleFS");
+  }
+}
+
+void loadOfflineScheduleFromFs() {
+  offlineStoredSchedulePresent = false;
+  if (!offlineFsReady) return;
+  if (!LittleFS.exists(OFFLINE_FS_SCHEDULE_PATH)) {
+    // First boot: write the current (default or NVS-restored) schedule once.
+    persistOfflineScheduleToFs();
+    return;
+  }
+  File f = LittleFS.open(OFFLINE_FS_SCHEDULE_PATH, "r");
+  if (!f) return;
+  const String json = f.readString();
+  f.close();
+  JsonDocument doc;
+  const DeserializationError error = deserializeJson(doc, json);
+  const fw::OfflineScheduleData base = buildOfflineScheduleSnapshot();
+  fw::OfflineScheduleData parsed;
+  const char *bad = nullptr;
+  if (error || !fw::parseOfflineScheduleJson(doc, base, parsed, &bad, false)) {
+    Serial.printf("[OFFLINE] schedule file rejected (%s %s) - keeping NVS/default schedule\n",
+                  error ? error.c_str() : "invalid", bad ? bad : "");
+    return;
+  }
+  applyOfflineScheduleSnapshot(parsed);
+  offlineStoredSchedulePresent = true;
+  Serial.printf("[OFFLINE] schedule restored from LittleFS (%u time(s), %u sampling day(s), "
+                "capacity=%.0fg, override=%d)\n",
+                (unsigned)feedTimesCount, (unsigned)offlineSamplingDayCount,
+                offlineHopperCapacityG, offlineScheduleOverride ? 1 : 0);
+}
+
+void persistOfflineDailyState() {
+  if (!offlineFsReady) return;
+  JsonDocument doc;
+  uint32_t day = offlineClockValidNow() ? currentFarmDateKey() : lastFarmDateKey;
+  doc["day"] = day;
+  doc["grams"] = dailyGramsDispensed;
+  String json;
+  serializeJson(doc, json);
+  offlineWriteFileAtomic(OFFLINE_FS_STATE_PATH, json);
+}
+
+void loadOfflineDailyState() {
+  if (!offlineFsReady || !LittleFS.exists(OFFLINE_FS_STATE_PATH)) return;
+  if (!offlineClockValidNow()) return;
+  File f = LittleFS.open(OFFLINE_FS_STATE_PATH, "r");
+  if (!f) return;
+  const String json = f.readString();
+  f.close();
+  JsonDocument doc;
+  if (deserializeJson(doc, json)) {
+    Serial.println("[OFFLINE] corrupt daily state ignored");
+    return;
+  }
+  const uint32_t storedDay = doc["day"] | 0UL;
+  const float grams = doc["grams"] | 0.0f;
+  const uint32_t today = currentFarmDateKey();
+  if (storedDay != today) return;
+  if (!isfinite(grams) || grams <= dailyGramsDispensed) return;
+  const float limit = offlineEffectiveDailyLimitNow();
+  dailyGramsDispensed = grams > limit ? limit : grams;
+  lastFarmDateKey = today;
+  Serial.printf("[OFFLINE] daily grams restored from LittleFS: %.0f g\n",
+                dailyGramsDispensed);
+}
+
+void loadOfflineRequestLog() {
+  offlineRequestLog.clear();
+  if (!offlineFsReady || !LittleFS.exists(OFFLINE_FS_REQUESTS_PATH)) return;
+  File f = LittleFS.open(OFFLINE_FS_REQUESTS_PATH, "r");
+  if (!f) return;
+  const String json = f.readString();
+  f.close();
+  JsonDocument doc;
+  const DeserializationError error = deserializeJson(doc, json);
+  if (error || !doc.is<JsonArrayConst>()) {
+    Serial.println("[OFFLINE] corrupt request log ignored");
+    return;
+  }
+  for (JsonVariantConst item : doc.as<JsonArrayConst>()) {
+    if (!item.is<JsonObjectConst>()) continue;
+    JsonObjectConst obj = item.as<JsonObjectConst>();
+    const char *id = obj["id"] | "";
+    if (!fw::offlineRequestIdValid(id)) continue;
+    fw::OfflineRequestRecord record;
+    memset(&record, 0, sizeof(record));
+    strncpy(record.id, id, fw::kOfflineRequestIdMaxLen);
+    record.id[fw::kOfflineRequestIdMaxLen] = '\0';
+    record.accepted = obj["accepted"] | false;
+    const char *reason = obj["reason"] | "";
+    strncpy(record.reason, reason, sizeof(record.reason) - 1);
+    record.reason[sizeof(record.reason) - 1] = '\0';
+    record.grams = obj["grams"] | 0.0f;
+    record.epoch = obj["epoch"] | 0UL;
+    offlineRequestLog.add(record);
+  }
+  Serial.printf("[OFFLINE] request log restored (%u id(s))\n",
+                (unsigned)offlineRequestLog.count());
+}
+
+void persistOfflineRequestLog() {
+  if (!offlineFsReady) return;
+  JsonDocument doc;
+  JsonArray arr = doc.to<JsonArray>();
+  for (size_t i = 0; i < offlineRequestLog.count(); i++) {
+    const fw::OfflineRequestRecord &record = offlineRequestLog.at(i);
+    JsonObject obj = arr.add<JsonObject>();
+    obj["id"] = record.id;
+    obj["accepted"] = record.accepted;
+    obj["reason"] = record.reason;
+    obj["grams"] = record.grams;
+    obj["epoch"] = record.epoch;
+  }
+  String json;
+  serializeJson(doc, json);
+  if (!offlineWriteFileAtomic(OFFLINE_FS_REQUESTS_PATH, json)) {
+    Serial.println("[OFFLINE] Could not persist request log to LittleFS");
+  }
+}
+
+void persistOfflineQueueToFs() {
+  if (!offlineFsReady) return;
+  String out;
+  out.reserve(2048);
+  for (int i = 0; i < EVENT_QUEUE_SIZE; i++) {
+    if (!eventQueue[i].used || eventQueue[i].synced) continue;
+    JsonDocument doc;
+    JsonObject obj = doc.to<JsonObject>();
+    obj["event_id"] = eventQueue[i].eventId;
+    obj["seq"] = eventQueue[i].seq;
+    obj["grams"] = eventQueue[i].grams;
+    obj["source"] = eventQueue[i].source;
+    obj["request_id"] = eventQueue[i].requestId;
+    obj["timestamp"] = eventQueue[i].isoTimestamp;
+    if (eventQueue[i].feedProfileId.length() > 0) obj["feed_profile_id"] = eventQueue[i].feedProfileId;
+    if (eventQueue[i].scheduleId.length() > 0) obj["schedule_id"] = eventQueue[i].scheduleId;
+    if (eventQueue[i].calibrationRunId.length() > 0) obj["calibration_run_id"] = eventQueue[i].calibrationRunId;
+    if (eventQueue[i].executionKey.length() > 0) obj["execution_key"] = eventQueue[i].executionKey;
+    obj["target_duration_ms"] = eventQueue[i].targetDurationMs;
+    obj["actual_duration_ms"] = eventQueue[i].actualDurationMs;
+    String line;
+    serializeJson(doc, line);
+    out += line;
+    out += '\n';
+    if (out.length() > OFFLINE_MAX_QUEUE_FILE_BYTES) break;
+  }
+  offlineWriteFileAtomic(OFFLINE_FS_QUEUE_PATH, out);
+}
+
+void loadOfflineQueueFromFs() {
+  for (int i = 0; i < EVENT_QUEUE_SIZE; i++) eventQueue[i].used = false;
+  if (!offlineFsReady || !LittleFS.exists(OFFLINE_FS_QUEUE_PATH)) return;
+  File f = LittleFS.open(OFFLINE_FS_QUEUE_PATH, "r");
+  if (!f) return;
+  int loaded = 0;
+  uint32_t maxSeq = 0;
+  while (f.available() && loaded < EVENT_QUEUE_SIZE) {
+    const String line = f.readStringUntil('\n');
+    if (line.length() == 0) continue;
+    JsonDocument doc;
+    if (deserializeJson(doc, line) || !doc.is<JsonObjectConst>()) continue;
+    JsonObjectConst obj = doc.as<JsonObjectConst>();
+    const char *eventId = obj["event_id"] | "";
+    if (strlen(eventId) == 0) continue;
+    QueuedEvent &ev = eventQueue[loaded++];
+    ev.used = true;
+    ev.synced = false;
+    ev.seq = obj["seq"] | 0UL;
+    if (ev.seq > maxSeq) maxSeq = ev.seq;
+    ev.grams = obj["grams"] | 0.0f;
+    strncpy(ev.source, obj["source"] | "offline", sizeof(ev.source) - 1);
+    ev.source[sizeof(ev.source) - 1] = '\0';
+    ev.requestId = obj["request_id"] | "";
+    ev.isoTimestamp = obj["timestamp"] | "unknown";
+    ev.eventId = eventId;
+    ev.feedProfileId = obj["feed_profile_id"] | "";
+    ev.scheduleId = obj["schedule_id"] | "";
+    ev.calibrationRunId = obj["calibration_run_id"] | "";
+    ev.executionKey = obj["execution_key"] | "";
+    ev.targetDurationMs = obj["target_duration_ms"] | 0UL;
+    ev.actualDurationMs = obj["actual_duration_ms"] | 0UL;
+  }
+  f.close();
+  if (loaded > 0) {
+    if (maxSeq >= nextEventSequence) nextEventSequence = maxSeq + 1;
+    Serial.printf("[OFFLINE] offline event queue restored from LittleFS (%d event(s))\n", loaded);
+  }
+}
+
+void offlineAppendHistoryRecord(bool stopped, bool overrun) {
+  if (!offlineFsReady) return;
+  JsonDocument doc;
+  JsonObject obj = doc.to<JsonObject>();
+  obj["id"] = generateEventId();
+  obj["request_id"] = currentFeedRequestId;
+  obj["source"] = currentFeedSource;
+  obj["grams"] = currentFeedGrams;
+  obj["duration_ms"] = currentFeedActualDurationMs;
+  obj["target_ms"] = currentFeedTargetDurationMs;
+  obj["stopped"] = stopped;
+  obj["overrun"] = overrun;
+  float actualGrams = currentFeedGrams;
+  if (currentFeedTargetDurationMs > 0) {
+    float ratio = (float)currentFeedActualDurationMs / (float)currentFeedTargetDurationMs;
+    if (ratio < 0.0f) ratio = 0.0f;
+    if (ratio > 1.0f) ratio = 1.0f;
+    actualGrams = currentFeedGrams * ratio;
+  }
+  obj["actual_grams"] = actualGrams;
+  if (offlineClockValidNow()) {
+    obj["timestamp"] = getRTCiso8601();
+    obj["epoch"] = (uint32_t)rtc.now().unixtime();
+  } else {
+    obj["timestamp"] = "unknown";
+    obj["epoch"] = 0UL;
+  }
+  String line;
+  serializeJson(doc, line);
+  File f = LittleFS.open(OFFLINE_FS_HISTORY_PATH, "a");
+  if (!f) return;
+  f.println(line);
+  f.close();
+
+  // Keep the file bounded: rotate to the newest 64 valid lines when needed.
+  File readBack = LittleFS.open(OFFLINE_FS_HISTORY_PATH, "r");
+  if (!readBack) return;
+  const size_t size = readBack.size();
+  if (size <= OFFLINE_HISTORY_MAX_BYTES) {
+    readBack.close();
+    return;
+  }
+  const String content = readBack.readString();
+  readBack.close();
+  String lines[OFFLINE_HISTORY_MAX_LINES];
+  int count = 0;
+  int start = 0;
+  while (start < (int)content.length()) {
+    int end = content.indexOf('\n', start);
+    if (end < 0) end = content.length();
+    String lineText = content.substring(start, end);
+    lineText.trim();
+    if (lineText.length() > 0) {
+      if (count < OFFLINE_HISTORY_MAX_LINES) {
+        lines[count++] = lineText;
+      } else {
+        for (int i = 1; i < OFFLINE_HISTORY_MAX_LINES; i++) lines[i - 1] = lines[i];
+        lines[OFFLINE_HISTORY_MAX_LINES - 1] = lineText;
+      }
+    }
+    start = end + 1;
+  }
+  String rebuilt;
+  for (int i = 0; i < count; i++) {
+    rebuilt += lines[i];
+    rebuilt += '\n';
+  }
+  offlineWriteFileAtomic(OFFLINE_FS_HISTORY_PATH, rebuilt);
+}
+
+void offlineFillHistoryEntries(JsonArray entries) {
+  if (!offlineFsReady || !LittleFS.exists(OFFLINE_FS_HISTORY_PATH)) return;
+  File f = LittleFS.open(OFFLINE_FS_HISTORY_PATH, "r");
+  if (!f) return;
+  String lines[OFFLINE_HISTORY_MAX_LINES];
+  int count = 0;
+  while (f.available()) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0) continue;
+    JsonDocument probe;
+    if (deserializeJson(probe, line)) continue;   // power-cut partial line
+    if (count < OFFLINE_HISTORY_MAX_LINES) {
+      lines[count++] = line;
+    } else {
+      for (int i = 1; i < OFFLINE_HISTORY_MAX_LINES; i++) lines[i - 1] = lines[i];
+      lines[OFFLINE_HISTORY_MAX_LINES - 1] = line;
+    }
+  }
+  f.close();
+  // Newest first.
+  for (int i = count - 1; i >= 0; i--) {
+    JsonDocument doc;
+    if (deserializeJson(doc, lines[i])) continue;
+    JsonObjectConst src = doc.as<JsonObjectConst>();
+    JsonObject dst = entries.add<JsonObject>();
+    dst["id"] = src["id"] | "";
+    dst["request_id"] = src["request_id"] | "";
+    dst["source"] = src["source"] | "";
+    dst["grams"] = src["grams"] | 0.0f;
+    dst["actual_grams"] = src["actual_grams"] | 0.0f;
+    dst["duration_ms"] = src["duration_ms"] | 0UL;
+    dst["target_ms"] = src["target_ms"] | 0UL;
+    dst["stopped"] = src["stopped"] | false;
+    dst["overrun"] = src["overrun"] | false;
+    dst["timestamp"] = src["timestamp"] | "unknown";
+    dst["epoch"] = src["epoch"] | 0UL;
+  }
+}
+
+void mountOfflineStorage() {
+  offlineFsReady = false;
+  if (LittleFS.begin(false, "/littlefs", 10, "spiffs")) {
+    offlineFsReady = true;
+  } else if (LittleFS.begin(true, "/littlefs", 10, "spiffs")) {
+    offlineFsReady = true;
+    Serial.println("[OFFLINE] LittleFS formatted on first boot");
+  } else {
+    Serial.println("[OFFLINE] LittleFS unavailable - offline persistence disabled");
+    return;
+  }
+  Serial.printf("[OFFLINE] LittleFS ready: %u used / %u bytes (spiffs partition)\n",
+                (unsigned)LittleFS.usedBytes(), (unsigned)LittleFS.totalBytes());
+}
+
+void initOfflineStorage() {
+  mountOfflineStorage();
+  loadOfflineScheduleFromFs();
+  loadOfflineDailyState();
+  loadOfflineRequestLog();
+  loadOfflineQueueFromFs();
+  // The hopper capacity from the offline schedule can lower the daily gate.
+  applyOfflineDailyLimitToGate();
+  Serial.printf("[OFFLINE] ready: storage=%d key=%s schedule=%s sampling_days=%u "
+                "daily=%.0f/%.0f g queued=%u\n",
+                offlineFsReady ? 1 : 0,
+                offlineDeviceKey.length() ? "configured" : "missing",
+                offlineScheduleOverride ? "offline" :
+                    (scheduleConfig.active ? "server_v2" : "legacy"),
+                (unsigned)offlineSamplingDayCount, dailyGramsDispensed,
+                offlineEffectiveDailyLimitNow(), (unsigned)offlineRequestLog.count());
+}
+
 void setup() {
   // Relay OFF before anything else: set the level first, then the mode, so the
   // pin never drives the relay while the board boots. On a GPIO 5 unit the weak
@@ -3974,6 +4682,8 @@ void setup() {
 
   pinMode(BUTTON_PIN, INPUT_PULLUP);    // press pulls LOW
   initResetButtons();
+  Serial.printf("[OFFLINE] Hotspot %s: hold GPIO%d for 2-5 s and release to toggle\n",
+                fw::kOfflineApName, WIFI_RESET_BUTTON_PIN);
 
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
@@ -3997,6 +4707,8 @@ void setup() {
   prefs.putUInt("rebootCount", rebootCount);
   Serial.printf("[INIT] Boot #%lu\n", rebootCount);
   loadDeviceIdentity();
+  // #1052: local offline control key (NVS key only; never in the repo).
+  loadOfflineDeviceKey();
   // #582: the relay variant is part of the unit's identity for OTA purposes.
   loadHardwareVariant();
   // The dashboard-driven last-good configuration (1.7.0) must be in force
@@ -4050,6 +4762,12 @@ void setup() {
   // when the checkpoint is from today). It runs after restoreScheduleState()
   // and therefore still wins: it is the freshest state and is consumed here.
   restoreFeedingStateAfterOta();
+
+  // #1052: LittleFS holds the offline history, schedule, offline event queue,
+  // daily totals and idempotency request log. Restore them after the NVS/OTA
+  // checkpoint (the offline schedule overrides the legacy schedule when the
+  // operator last changed it from the dashboard) and before the first loop pass.
+  initOfflineStorage();
 
   // Fail-safe state (1.6.0). The RTC is up, so this boot can be placed in the
   // reset history window and safe mode can be anchored on a real clock.
@@ -4133,6 +4851,10 @@ void loop() {
   // Relay first: stop a dose at its expected end (or trip an overrun) before
   // any blocking work below. Also runs at every kickWatchdog() boundary.
   serviceDispenseSafety();
+  // #1052: service the shared WebServer (portal or offline hotspot) before any
+  // slow work so GET /api/status stays < 2 s and POST /api/stop responds while
+  // the relay is energized. Handlers never block on TLS.
+  if (provisioningActive || offlineHotspotActive) serviceOfflineWebServer();
   serviceSafetyReports();
   serviceSafetyTripReport();
   serviceSafeMode();
@@ -4140,9 +4862,7 @@ void loop() {
   serviceFaults();          // FaultManager: safe mode, RTC probe, offline echo check
   serviceIndicators();      // POWER / FEEDING / WI-FI / FAULT lamps
 
-  if (provisioningActive) {
-    serviceProvisioningPortal();  // captive DNS + setup page; never deep-sleeps
-  } else {
+  if (!provisioningActive && !offlineHotspotActive) {
     maintainWiFi();
   }
 
@@ -4158,7 +4878,11 @@ void loop() {
   // between every network call so a slow link cannot trip it.
   const unsigned long pollIntervalMs =
       (unsigned long)deviceConfig.heartbeatIntervalS * 1000UL;
-  if (!provisioningActive && apiIdentityAvailable() && millis() - lastPoll >= pollIntervalMs) {
+  // #1052: offline hotspot mode owns the radio/loop and backend polling is
+  // paused; also never start a blocking TLS call while the relay is energized,
+  // so a stop request is never queued behind an 8-16 s HTTP timeout.
+  if (!provisioningActive && !offlineHotspotActive && !feederActive &&
+      apiIdentityAvailable() && millis() - lastPoll >= pollIntervalMs) {
     sendTelemetry();
     kickWatchdog();
     pollDashboardFeedCommand();
@@ -4181,7 +4905,7 @@ void loop() {
 
   // Signed update check at the configured interval, behind the pre-flight gate.
   // gate. It blocks only while it is actually due (or downloading).
-  maybeCheckForUpdate();
+  if (!offlineHotspotActive) maybeCheckForUpdate();
 }
 
 // ==================== Default schedule ====================
@@ -4247,6 +4971,9 @@ bool beginHttps(HTTPClient &https, const char *url) {
 void reportFeedError(fw::Refusal reason, float grams, const char* source) {
   refusalCounts[(uint8_t)reason]++;
   Serial.printf("[FEED] REFUSED %s: %.0fg from %s\n", fw::refusalReason(reason), grams, source);
+  // #1052: an offline API handler must answer promptly; never delay the HTTP
+  // response (especially /api/stop or a rejected /api/feed) behind a TLS call.
+  if (offlineWebBusy) return;
   // No API calls without a provisioned identity: an unprovisioned unit has no
   // device record to report against.
   if (!apiIdentityAvailable() || WiFi.status() != WL_CONNECTED) return;
@@ -4325,12 +5052,16 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
                   const String &executionKey) {
   // The relay write itself is instant, but a refusal report below is a network
   // call: feed the watchdog around the whole dispense decision.
+  lastDispenseRefusal = fw::Refusal::NONE;
+  currentFeedStopRequested = false;
+  currentFeedOverrun = false;
   kickWatchdog();
 
   // #582: a binary built for another relay pin cannot be trusted to close this
   // unit's relay. Refuse every source instead of reporting a feed that cannot
   // physically happen (the server records the refusal reason).
   if (!hardwareVariantOk) {
+    lastDispenseRefusal = fw::Refusal::HARDWARE_VARIANT;
     digitalWrite(RELAY_PIN, RELAY_OFF);
     reportFeedError(fw::Refusal::HARDWARE_VARIANT, grams, source);
     return;
@@ -4340,11 +5071,13 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // not energize the relay for anything, including a schedule that was already
   // due. Both report a refusal so the server audit trail shows the skip.
   if (safeModeActive) {
+    lastDispenseRefusal = fw::Refusal::SAFE_MODE;
     reportFeedError(fw::Refusal::SAFE_MODE, grams, source);
     return;
   }
   if (lastResetWasBrownout &&
       (millis() - bootTime) < (unsigned long)deviceConfig.brownoutHoldS * 1000UL) {
+    lastDispenseRefusal = fw::Refusal::BROWNOUT_HOLD;
     reportFeedError(fw::Refusal::BROWNOUT_HOLD, grams, source);
     return;
   }
@@ -4352,6 +5085,7 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // T-12a: never feed while a signed image is downloading. Dashboard requests
   // must be told why, so the refusal is reported as ota_in_progress.
   if (otaInProgress) {
+    lastDispenseRefusal = fw::Refusal::OTA_IN_PROGRESS;
     reportFeedError(fw::Refusal::OTA_IN_PROGRESS, grams, source);
     return;
   }
@@ -4360,12 +5094,23 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   // health check marks it valid (at most five minutes). The heartbeat already
   // reports ota_state=pending_verify, so this does not report a refusal.
   if (otaHealthCheckActive) {
+    lastDispenseRefusal = fw::Refusal::OTA_PENDING_VERIFY;
     refusalCounts[(uint8_t)fw::Refusal::OTA_PENDING_VERIFY]++;
     Serial.printf("[FEED] refused - OTA image pending verification (%s)\n", source);
     return;
   }
 
+  // #1052: no feeding on sampling days, from any source. The list is farm-local
+  // YYYYMMDD dates set through PUT /api/schedule; without a set clock there is
+  // no date to compare (scheduled feeding is already paused in that case).
+  if (offlineSamplingDayToday()) {
+    lastDispenseRefusal = fw::Refusal::SAMPLING_DAY;
+    reportFeedError(fw::Refusal::SAMPLING_DAY, grams, source);
+    return;
+  }
+
   if (feederActive) {
+    lastDispenseRefusal = fw::Refusal::BUSY;
     refusalCounts[(uint8_t)fw::Refusal::BUSY]++;
     Serial.printf("[FEED] busy — ignoring %s trigger (mutex held)\n", source);
     return;
@@ -4388,6 +5133,7 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
     if (!isfinite(expectedMs) || fabsf((float)explicitDurationMs - expectedMs) > 2.0f) {
       Serial.printf("[FEED] refusing inconsistent duration %lums for %.2fg at %.2f g/s\n",
                     explicitDurationMs, grams, rate);
+      lastDispenseRefusal = fw::Refusal::GRAMS_OUT_OF_RANGE;
       reportFeedError(fw::Refusal::GRAMS_OUT_OF_RANGE, grams, source);
       return;
     }
@@ -4417,6 +5163,7 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
       Serial.printf("[FEED] %.2fg needs %lums of relay, below the %lums motor floor\n", grams,
                     durationMs, limits.minPulseMs);
     }
+    lastDispenseRefusal = refusal;
     reportFeedError(refusal, grams, source);
     return;
   }
@@ -4442,6 +5189,9 @@ void dispenseFeed(float grams, const char* source, const String &requestId, bool
   currentFeedTargetDurationMs = (uint32_t)durationMs;
   currentFeedActualDurationMs = 0;
   dailyGramsDispensed += grams;
+  // #1052: write the daily total to LittleFS at the moment the relay closes so
+  // a power cut mid-dose cannot hand the day its headroom back.
+  persistOfflineDailyState();
   kickWatchdog();
 }
 
@@ -4458,6 +5208,11 @@ void stopFeedCycle() {
   Serial.printf("[FEED] complete — %.0fg via %s\n", currentFeedGrams, currentFeedSource);
   currentFeedActualDurationMs = (uint32_t)(millis() - feedStartTime);
   enqueueEvent(currentFeedGrams, currentFeedSource, currentFeedRequestId);
+  // #1052: saved feeding log for GET /api/history (LittleFS). enqueueEvent()
+  // above already persisted the offline queue snapshot.
+  offlineAppendHistoryRecord(currentFeedStopRequested, currentFeedOverrun);
+  currentFeedStopRequested = false;
+  currentFeedOverrun = false;
   currentFeedRequestId = "";
   currentFeedProfileId = "";
   currentFeedScheduleId = "";
@@ -4486,6 +5241,7 @@ void serviceDispenseSafety() {
     overrunSource = currentFeedSource;
     Serial.printf("[SAFETY] relay overrun: %lums for a %lums dose (%s)\n", elapsed,
                   feedDurationMs, currentFeedSource);
+    currentFeedOverrun = true;
     stopFeedCycle();
     raiseFaultEvent(fw::Fault::RELAY_OVERRUN);
     return;
@@ -4583,6 +5339,563 @@ void serviceSafetyTripReport() {
   }
 }
 
+// ==================== Offline control HTTP API (Plan A, #1052) ====================
+
+void applyOfflineCorsHeaders() {
+  const String origin = provisioningServer.header("Origin");
+  if (origin.length() > 0 && fw::offlineLocalhostOrigin(origin.c_str())) {
+    // Plan B laptop Device mode runs locally at http://localhost[:port].
+    provisioningServer.sendHeader("Access-Control-Allow-Origin", origin);
+    provisioningServer.sendHeader("Vary", "Origin");
+    provisioningServer.sendHeader("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
+    provisioningServer.sendHeader("Access-Control-Allow-Headers", "Content-Type, X-Device-Key");
+    provisioningServer.sendHeader("Access-Control-Max-Age", "600");
+  }
+}
+
+void sendOfflineJson(const String &json, int code) {
+  applyOfflineCorsHeaders();
+  provisioningServer.sendHeader("Cache-Control", "no-store");
+  provisioningServer.send(code, "application/json", json);
+}
+
+void sendOfflineError(int code, const char *error, const char *reason,
+                      const String &detail) {
+  JsonDocument doc;
+  doc["ok"] = false;
+  doc["error"] = error ? error : "error";
+  if (reason != nullptr && reason[0] != '\0') doc["reason"] = reason;
+  if (detail.length() > 0) doc["detail"] = detail;
+  String out;
+  serializeJson(doc, out);
+  sendOfflineJson(out, code);
+}
+
+void handleOfflineOptions() {
+  applyOfflineCorsHeaders();
+  provisioningServer.sendHeader("Cache-Control", "no-store");
+  provisioningServer.send(204, "text/plain", "");
+}
+
+void handleOfflineNotFoundApi() {
+  sendOfflineError(404, "not_found", "unknown_endpoint");
+}
+
+bool offlineRequireKey() {
+  const String provided = provisioningServer.header("X-Device-Key");
+  if (offlineDeviceKey.length() == 0 ||
+      !fw::offlineKeyEquals(provided.c_str(), offlineDeviceKey.c_str())) {
+    sendOfflineError(401, "unauthorized", "invalid_key");
+    return false;
+  }
+  return true;
+}
+
+void handleOfflineDashboard() {
+  applyOfflineCorsHeaders();
+  provisioningServer.sendHeader("Cache-Control", "no-store");
+  provisioningServer.send_P(200, PSTR("text/html"), OFFLINE_DASHBOARD_HTML);
+}
+
+void fillOfflineScheduleResponse(JsonObject schedule) {
+  const fw::OfflineScheduleData snapshot = buildOfflineScheduleSnapshot();
+  const bool clockValid = offlineClockValidNow();
+  const bool samplingToday = offlineSamplingDayToday();
+  const bool v2Active = scheduleConfig.active && !offlineScheduleOverride;
+  const char *source = offlineScheduleOverride ? "offline"
+                       : (scheduleConfig.active ? "server_v2"
+                          : (offlineStoredSchedulePresent ? "stored" : "default"));
+  bool effectivePaused = false;
+
+  if (v2Active) {
+    effectivePaused = scheduleConfig.paused;
+    schedule["paused"] = scheduleConfig.paused;
+    schedule["override"] = false;
+    schedule["grams_per_feeding"] = deviceConfig.gramsPerFeeding;
+    JsonArray times = schedule["times"].to<JsonArray>();
+    JsonArray allocations = schedule["allocations"].to<JsonArray>();
+    char uniqueTimes[48][6];
+    int uniqueCount = 0;
+    for (uint8_t s = 0; s < scheduleConfig.scheduleCount; s++) {
+      const fw::DeviceSchedule &deviceSchedule = scheduleConfig.schedules[s];
+      for (uint8_t a = 0; a < deviceSchedule.allocationCount; a++) {
+        const fw::ScheduleAllocation &allocation = deviceSchedule.allocations[a];
+        char timeText[6];
+        snprintf(timeText, sizeof(timeText), "%02u:%02u",
+                 (unsigned)allocation.hour, (unsigned)allocation.minute);
+        JsonObject item = allocations.add<JsonObject>();
+        item["time"] = timeText;
+        item["grams"] = allocation.grams;
+        item["duration_ms"] = allocation.durationMs;
+        item["schedule_id"] = deviceSchedule.id;
+        bool seen = false;
+        for (int i = 0; i < uniqueCount; i++) {
+          if (strcmp(uniqueTimes[i], timeText) == 0) { seen = true; break; }
+        }
+        if (!seen && uniqueCount < 48) {
+          memcpy(uniqueTimes[uniqueCount], timeText, 6);
+          uniqueCount++;
+        }
+      }
+    }
+    for (int i = 1; i < uniqueCount; i++) {
+      char value[6];
+      memcpy(value, uniqueTimes[i], 6);
+      int j = i - 1;
+      while (j >= 0 && strcmp(uniqueTimes[j], value) > 0) {
+        memcpy(uniqueTimes[j + 1], uniqueTimes[j], 6);
+        j--;
+      }
+      memcpy(uniqueTimes[j + 1], value, 6);
+    }
+    for (int i = 0; i < uniqueCount; i++) times.add(uniqueTimes[i]);
+  } else {
+    effectivePaused = snapshot.paused;
+    fw::writeOfflineScheduleJson(snapshot, schedule);
+    JsonArray allocations = schedule["allocations"].to<JsonArray>();
+    for (uint8_t i = 0; i < snapshot.timeCount; i++) {
+      char timeText[6];
+      snprintf(timeText, sizeof(timeText), "%02u:%02u",
+               (unsigned)snapshot.times[i].hour, (unsigned)snapshot.times[i].minute);
+      JsonObject item = allocations.add<JsonObject>();
+      item["time"] = timeText;
+      item["grams"] = snapshot.gramsPerFeeding;
+    }
+  }
+  // Sampling days and hopper capacity always come from the offline store.
+  if (v2Active) {
+    JsonArray sampling = schedule["sampling_days"].to<JsonArray>();
+    for (uint8_t i = 0; i < offlineSamplingDayCount && i < fw::kOfflineMaxSamplingDays; i++) {
+      char text[12];
+      fw::offlineFormatDateKey(offlineSamplingDays[i], text, sizeof(text));
+      sampling.add(text);
+    }
+    schedule["hopper_capacity_g"] = offlineHopperCapacityG;
+    schedule["farm_offset_minutes"] = farmOffsetMinutes;
+  }
+  schedule["source"] = source;
+  schedule["clock_set"] = clockValid;
+  schedule["clock_required"] = true;
+  schedule["paused_clock_not_set"] = !clockValid;
+  schedule["sampling_today"] = samplingToday;
+  schedule["effective_paused"] = effectivePaused || !clockValid || samplingToday;
+  schedule["daily_limit_g"] = offlineEffectiveDailyLimitNow();
+}
+
+void handleOfflineScheduleGet() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  fillOfflineScheduleResponse(doc["schedule"].to<JsonObject>());
+  String out;
+  serializeJson(doc, out);
+  sendOfflineJson(out, 200);
+}
+
+void handleOfflineSchedulePut() {
+  if (!offlineRequireKey()) return;
+  if (!offlineFsReady) {
+    sendOfflineError(503, "storage_unavailable", "storage_unavailable");
+    return;
+  }
+  const String body = provisioningServer.arg("plain");
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) {
+    sendOfflineError(400, "invalid_json", "invalid_json");
+    return;
+  }
+  const fw::OfflineScheduleData base = buildOfflineScheduleSnapshot();
+  fw::OfflineScheduleData next;
+  const char *bad = nullptr;
+  if (!fw::parseOfflineScheduleJson(doc, base, next, &bad, true)) {
+    sendOfflineError(400, "invalid_schedule", "invalid_schedule", bad ? bad : "");
+    return;
+  }
+  JsonObjectConst object = doc.as<JsonObjectConst>();
+  const bool touchesSchedule = !object["times"].isNull() ||
+                               !object["grams_per_feeding"].isNull() ||
+                               !object["paused"].isNull();
+  if (touchesSchedule) {
+    // A schedule edit from the dashboard is a local override; a later valid
+    // server schedule-sync clears it again.
+    next.overrideActive = true;
+    applyOfflineScheduleSnapshot(next);
+  } else {
+    // Metadata-only edits (sampling_days, hopper_capacity_g, farm_offset_minutes)
+    // leave the active schedule (including a server v2 schedule) untouched.
+    offlineSamplingDayCount = next.samplingDayCount > fw::kOfflineMaxSamplingDays
+                                  ? fw::kOfflineMaxSamplingDays
+                                  : next.samplingDayCount;
+    for (uint8_t i = 0; i < offlineSamplingDayCount; i++) {
+      offlineSamplingDays[i] = next.samplingDays[i];
+    }
+    offlineHopperCapacityG = next.hopperCapacityG;
+    farmOffsetMinutes = next.farmOffsetMinutes;
+  }
+  applyOfflineDailyLimitToGate();
+  persistOfflineScheduleToFs();
+  persistScheduleState();
+  Serial.printf("[OFFLINE] schedule updated: %u time(s), %.0fg, paused=%d, sampling=%u, "
+                "capacity=%.0fg\n",
+                (unsigned)feedTimesCount, cachedScheduledGrams, legacySchedulePaused ? 1 : 0,
+                (unsigned)offlineSamplingDayCount, offlineHopperCapacityG);
+  handleOfflineScheduleGet();
+}
+
+void handleOfflineStatus() {
+  // Live hopper read while idle; during a dispense return the cached value so
+  // status (and stop) never wait on a ~200 ms ultrasonic cycle.
+  if (!feederActive &&
+      (lastHopperReadMs == 0 || millis() - lastHopperReadMs >= 3000UL)) {
+    float percent = 0.0f;
+    float cm = 0.0f;
+    readHopperLevel(percent, cm);
+  }
+
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["mode"] = "offline";
+  doc["firmware_version"] = FW_VERSION;
+  doc["ap"] = fw::kOfflineApName;
+  doc["ip"] = WiFi.softAPIP().toString();
+  doc["storage_ready"] = offlineFsReady;
+  doc["safe_mode"] = safeModeActive;
+  doc["hardware_variant_ok"] = hardwareVariantOk;
+  doc["feeder_active"] = feederActive;
+
+  JsonObject feeder = doc["feeder"].to<JsonObject>();
+  const bool active = feederActive;
+  const unsigned long elapsed = active ? millis() - feedStartTime : 0UL;
+  const unsigned long remaining = (active && feedDurationMs > elapsed)
+                                      ? feedDurationMs - elapsed
+                                      : 0UL;
+  feeder["active"] = active;
+  feeder["state"] = active ? "feeding" : (safeModeActive ? "safe_mode" : "idle");
+  if (active) {
+    feeder["grams"] = currentFeedGrams;
+    feeder["source"] = currentFeedSource;
+    feeder["request_id"] = currentFeedRequestId;
+    feeder["duration_ms"] = feedDurationMs;
+    feeder["elapsed_ms"] = elapsed;
+    feeder["remaining_ms"] = remaining;
+  } else {
+    feeder["grams"] = 0.0f;
+    feeder["source"] = "";
+    feeder["request_id"] = "";
+    feeder["duration_ms"] = 0UL;
+    feeder["elapsed_ms"] = 0UL;
+    feeder["remaining_ms"] = 0UL;
+  }
+
+  JsonObject hopper = doc["hopper"].to<JsonObject>();
+  hopper["valid"] = lastHopperValid;
+  if (lastHopperValid) {
+    hopper["level_percent"] = lastHopperPercent;
+    hopper["level_cm"] = lastHopperCm;
+    hopper["low"] = lastHopperLow;
+  } else {
+    hopper["level_percent"] = nullptr;
+    hopper["level_cm"] = nullptr;
+    hopper["low"] = false;
+  }
+  hopper["capacity_g"] = offlineHopperCapacityG;
+
+  const bool clockValid = offlineClockValidNow();
+  JsonObject clock = doc["clock"].to<JsonObject>();
+  clock["valid"] = clockValid;
+  clock["rtc_present"] = rtcAvailable;
+  clock["farm_offset_minutes"] = farmOffsetMinutes;
+  if (rtcAvailable) {
+    DateTime now = rtc.now();
+    clock["epoch"] = (uint32_t)now.unixtime();
+    if (clockValid) {
+      clock["utc"] = getRTCiso8601();
+      const fw::FarmLocalTime local =
+          fw::farmLocalTime(now.year(), now.month(), now.day(),
+                            now.hour() * 60 + now.minute(), farmOffsetMinutes);
+      char farmText[32];
+      snprintf(farmText, sizeof(farmText), "%04d-%02d-%02d %02d:%02d",
+               local.year, local.month, local.day,
+               local.minuteOfDay / 60, local.minuteOfDay % 60);
+      clock["farm_local"] = farmText;
+    } else {
+      clock["utc"] = nullptr;
+      clock["farm_local"] = nullptr;
+    }
+  } else {
+    clock["epoch"] = 0UL;
+    clock["utc"] = nullptr;
+    clock["farm_local"] = nullptr;
+  }
+
+  const float dailyLimit = offlineEffectiveDailyLimitNow();
+  JsonObject limits = doc["limits"].to<JsonObject>();
+  limits["max_grams_per_request"] = fw::kOfflineMaxGramsPerRequest;
+  limits["max_dispense_ms"] = fw::kOfflineMaxDispenseMs;
+  limits["max_grams_per_day"] = fw::kOfflineMaxGramsPerDay;
+  limits["effective_daily_limit_g"] = dailyLimit;
+  limits["daily_limit_g"] = dailyLimit;
+  limits["daily_grams_dispensed"] = dailyGramsDispensed;
+  limits["daily_remaining_g"] = fw::offlineDailyRemainingG(dailyGramsDispensed, dailyLimit);
+  limits["grams_per_second"] = gramsPerSecond;
+  limits["min_dispense_gap_s"] = deviceConfig.minDispenseGapS;
+  limits["max_dispenses_per_hour"] = deviceConfig.maxDispensesPerHour;
+  limits["min_pulse_ms"] = deviceConfig.motorMinPulseMs;
+
+  fillOfflineScheduleResponse(doc["schedule"].to<JsonObject>());
+
+  JsonObject faults = doc["faults"].to<JsonObject>();
+  faults["latched_mask"] = faultManager.latchedMask();
+  faults["present_mask"] = faultManager.presentMask();
+  faults["last_fault"] = fw::faultName(faultManager.lastFault());
+
+  // Flat convenience aliases for simple clients (the nested objects above are
+  // the canonical Plan A/B contract).
+  doc["feeder_state"] = active ? "feeding" : (safeModeActive ? "safe_mode" : "idle");
+  doc["rtc_ok"] = clockValid;
+  doc["clock_ok"] = clockValid;
+  if (lastHopperValid) {
+    doc["hopper_level_percent"] = lastHopperPercent;
+    doc["hopper_level_cm"] = lastHopperCm;
+  } else {
+    doc["hopper_level_percent"] = nullptr;
+    doc["hopper_level_cm"] = nullptr;
+  }
+
+  String out;
+  serializeJson(doc, out);
+  sendOfflineJson(out, 200);
+}
+
+void handleOfflineHistory() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  JsonArray entries = doc["entries"].to<JsonArray>();
+  offlineFillHistoryEntries(entries);
+  doc["count"] = entries.size();
+  String out;
+  serializeJson(doc, out);
+  sendOfflineJson(out, 200);
+}
+
+int httpStatusForOfflineRefusal(fw::Refusal refusal) {
+  switch (refusal) {
+    case fw::Refusal::GRAMS_OUT_OF_RANGE:
+    case fw::Refusal::DOSE_TOO_LONG:
+    case fw::Refusal::DOSE_TOO_SHORT:
+      return 400;
+    default:
+      return 409;
+  }
+}
+
+void offlineRecordRequestResult(const char *id, bool accepted, const char *reason, float grams,
+                                uint32_t epoch) {
+  fw::OfflineRequestRecord record;
+  memset(&record, 0, sizeof(record));
+  strncpy(record.id, id, fw::kOfflineRequestIdMaxLen);
+  record.id[fw::kOfflineRequestIdMaxLen] = '\0';
+  record.accepted = accepted;
+  strncpy(record.reason, reason ? reason : "", sizeof(record.reason) - 1);
+  record.reason[sizeof(record.reason) - 1] = '\0';
+  record.grams = grams;
+  record.epoch = epoch;
+  offlineRequestLog.add(record);
+  persistOfflineRequestLog();
+}
+
+void handleOfflineFeed() {
+  if (!offlineRequireKey()) return;
+  if (!offlineFsReady) {
+    // Without LittleFS the idempotency guarantee cannot be kept: fail closed.
+    sendOfflineError(503, "storage_unavailable", "storage_unavailable");
+    return;
+  }
+  const String body = provisioningServer.arg("plain");
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonObjectConst>()) {
+    sendOfflineError(400, "invalid_json", "invalid_json");
+    return;
+  }
+  JsonObjectConst obj = doc.as<JsonObjectConst>();
+
+  String requestId = obj["request_id"] | "";
+  if (requestId.length() == 0) requestId = obj["requestId"] | "";
+  if (requestId.length() == 0) requestId = obj["id"] | "";
+  if (!fw::offlineRequestIdValid(requestId.c_str())) {
+    sendOfflineError(400, "invalid_request_id", "invalid_request_id",
+                     "request_id must be 1-64 printable characters");
+    return;
+  }
+
+  // Idempotency: a repeated request id never feeds twice. Return the stored
+  // outcome, including across reboots (LittleFS request log).
+  const fw::OfflineRequestRecord *existing = offlineRequestLog.find(requestId.c_str());
+  if (existing != nullptr) {
+    JsonDocument out;
+    out["ok"] = true;
+    out["duplicate"] = true;
+    out["feeds"] = 0;
+    out["accepted"] = existing->accepted;
+    out["request_id"] = existing->id;
+    out["grams"] = existing->grams;
+    if (existing->reason[0] != '\0') out["reason"] = existing->reason;
+    String json;
+    serializeJson(out, json);
+    sendOfflineJson(json, 200);
+    return;
+  }
+
+  if (obj["grams"].isNull() || !obj["grams"].is<float>()) {
+    sendOfflineError(400, "invalid_grams", "grams_out_of_range");
+    return;
+  }
+  const float grams = obj["grams"].as<float>();
+  const bool samplingToday = offlineSamplingDayToday();
+  const float dailyLimit = offlineEffectiveDailyLimitNow();
+  const fw::OfflineFeedCheck check = fw::offlineCheckFeed(
+      grams, gramsPerSecond, dailyGramsDispensed, dailyLimit, samplingToday);
+  if (check != fw::OfflineFeedCheck::OK) {
+    const char *reason = fw::offlineFeedCheckReason(check);
+    const int status = (check == fw::OfflineFeedCheck::DAILY_CAP ||
+                        check == fw::OfflineFeedCheck::SAMPLING_DAY)
+                           ? 409
+                           : 400;
+    String detail;
+    if (check == fw::OfflineFeedCheck::REQUEST_TOO_LARGE) {
+      detail = "max 1000 g per request";
+    } else if (check == fw::OfflineFeedCheck::DURATION_TOO_LONG) {
+      detail = "max 300000 ms per dispense";
+    } else if (check == fw::OfflineFeedCheck::DAILY_CAP) {
+      detail = String("daily remaining ") +
+               String(fw::offlineDailyRemainingG(dailyGramsDispensed, dailyLimit), 1) + " g";
+    } else if (check == fw::OfflineFeedCheck::SAMPLING_DAY) {
+      detail = "no feeding on sampling days";
+    }
+    sendOfflineError(status, "feed_refused", reason, detail);
+    return;
+  }
+
+  const uint32_t epoch = (rtcAvailable && offlineClockValidNow())
+                             ? (uint32_t)rtc.now().unixtime()
+                             : 0UL;
+  // Persist the request id *before* the relay closes, so a crash or reboot
+  // mid-dose can never let the same id feed a second time.
+  offlineRecordRequestResult(requestId.c_str(), true, "", grams, epoch);
+  const bool wasActive = feederActive;
+  offlineWebBusy = true;
+  lastDispenseRefusal = fw::Refusal::NONE;
+  dispenseFeed(grams, "offline", requestId);
+  offlineWebBusy = false;
+  const bool started = !wasActive && feederActive;
+
+  if (started) {
+    JsonDocument out;
+    out["ok"] = true;
+    out["accepted"] = true;
+    out["duplicate"] = false;
+    out["request_id"] = requestId;
+    out["grams"] = grams;
+    out["duration_ms"] = feedDurationMs;
+    String json;
+    serializeJson(out, json);
+    sendOfflineJson(json, 200);
+    return;
+  }
+
+  fw::Refusal refusal = lastDispenseRefusal;
+  if (refusal == fw::Refusal::NONE) refusal = fw::Refusal::BUSY;
+  const char *reason = fw::refusalReason(refusal);
+  offlineRecordRequestResult(requestId.c_str(), false, reason, grams, epoch);
+  sendOfflineError(httpStatusForOfflineRefusal(refusal), "feed_refused", reason);
+}
+
+void handleOfflineStop() {
+  if (!offlineRequireKey()) return;
+  const bool wasActive = feederActive;
+  if (wasActive) {
+    currentFeedStopRequested = true;
+    stopFeedCycle();
+  } else {
+    currentFeedStopRequested = false;
+  }
+  JsonDocument out;
+  out["ok"] = true;
+  out["stopped"] = wasActive;
+  out["feeder_active"] = feederActive;
+  JsonObject feeder = out["feeder"].to<JsonObject>();
+  feeder["active"] = feederActive;
+  feeder["state"] = feederActive ? "feeding" : (safeModeActive ? "safe_mode" : "idle");
+  String json;
+  serializeJson(out, json);
+  sendOfflineJson(json, 200);
+}
+
+void handleOfflineTime() {
+  if (!offlineRequireKey()) return;
+  if (!rtcAvailable) {
+    sendOfflineError(503, "rtc_unavailable", "rtc_unavailable",
+                     "DS3231 not detected on GPIO21/22");
+    return;
+  }
+  const String body = provisioningServer.arg("plain");
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonObjectConst>()) {
+    sendOfflineError(400, "invalid_json", "invalid_json");
+    return;
+  }
+  JsonObjectConst obj = doc.as<JsonObjectConst>();
+  const char *timeText = obj["time"] | "";
+  if (timeText[0] == '\0') timeText = obj["iso"] | "";
+  DateTime target;
+  bool haveTime = false;
+  if (timeText[0] != '\0') {
+    if (!parseIsoUtc(timeText, target) ||
+        !fw::offlineDateValid(target.year(), target.month(), target.day()) ||
+        !fw::offlineClockValid(true, target.year())) {
+      sendOfflineError(400, "invalid_time", "invalid_time",
+                       "time must be UTC ISO-8601 (2024-2100)");
+      return;
+    }
+    haveTime = true;
+  } else if (!obj["epoch"].isNull() && obj["epoch"].is<uint32_t>()) {
+    const uint32_t epoch = obj["epoch"].as<uint32_t>();
+    if (epoch < 1700000000UL || epoch > 4102444800UL) {
+      sendOfflineError(400, "invalid_time", "invalid_time", "epoch out of range");
+      return;
+    }
+    target = DateTime((time_t)epoch);
+    if (!fw::offlineDateValid(target.year(), target.month(), target.day()) ||
+        !fw::offlineClockValid(true, target.year())) {
+      sendOfflineError(400, "invalid_time", "invalid_time", "epoch out of range");
+      return;
+    }
+    haveTime = true;
+  }
+  if (!haveTime) {
+    sendOfflineError(400, "invalid_time", "invalid_time", "send time or epoch");
+    return;
+  }
+
+  const DateTime current = rtc.now();
+  const long drift = (long)target.unixtime() - (long)current.unixtime();
+  rtc.adjust(target);
+  lastRtcDriftS = drift;
+  struct timeval tv;
+  tv.tv_sec = (time_t)target.unixtime();
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+  Serial.printf("[TIME] RTC set via offline API (%lds drift)\n", drift);
+
+  JsonDocument out;
+  out["ok"] = true;
+  out["epoch"] = (uint32_t)target.unixtime();
+  out["utc"] = getRTCiso8601();
+  out["drift_s"] = drift;
+  String json;
+  serializeJson(out, json);
+  sendOfflineJson(json, 200);
+}
+
 // ==================== Tier 1 — RTC Schedule ====================
 
 void handleSchedule() {
@@ -4591,10 +5904,14 @@ void handleSchedule() {
   // the image becomes valid within the same minute.
   if (otaHealthCheckActive) return;
   if (!rtcAvailable) return;   // loop() already guards; keep the path safe
+  // #1052: scheduled feeding pauses if the clock is not set (DS3231 lost power
+  // reads year 2000), and no feeding happens on a sampling day.
+  if (!offlineClockValidNow()) return;
 
   DateTime now = rtc.now();
   // Farm-local midnight rolls both the daily cap and the firedToday flags.
   maybeResetDailyBudgetFor(farmDateKeyFor(now));
+  if (offlineSamplingDayToday()) return;
 
   // The RTC holds UTC; the slot times are the farmer's wall clock. Convert
   // once, then compare like with like (I-109).
@@ -4603,7 +5920,7 @@ void handleSchedule() {
   const int localHour = localMinute / 60;
   const int localMinuteOfHour = localMinute % 60;
 
-  if (scheduleConfig.active) {
+  if (scheduleConfig.active && !offlineScheduleOverride) {
     // Schema v2 is authoritative. A paused or empty v2 config dispenses
     // nothing; it never falls back to the legacy/default schedule.
     if (scheduleConfig.paused || scheduleConfig.scheduleCount == 0) return;
@@ -4862,6 +6179,13 @@ void pollScheduleCommand() {
                             (unsigned)scheduleConfig.totalAllocations);
             }
           }
+          if (persisted && offlineScheduleOverride) {
+            // #1052: a valid server schedule takes back precedence from an
+            // offline local override and mirrors into the LittleFS schedule.
+            offlineScheduleOverride = false;
+            persistOfflineScheduleToFs();
+            Serial.println("[SCHEDULE] server v2 schedule restored (offline override cleared)");
+          }
           if (!persisted) {
             if (commandId.length() > 0) {
               postScheduleAck(commandId, false, 2, true, next.rev, next.checksum);
@@ -4897,7 +6221,9 @@ void pollScheduleCommand() {
             clearV2ScheduleNvs();
             legacySchedulePaused = true;
             feedTimesCount = 0;
+            offlineScheduleOverride = false;
             persistScheduleState();
+            persistOfflineScheduleToFs();
             Serial.println("[SCHEDULE] paused - no automatic feeds");
             if (commandId.length() > 0) {
               postScheduleAck(commandId, true, 1, false, 0, "");
@@ -4920,6 +6246,7 @@ void pollScheduleCommand() {
 
               clearV2ScheduleNvs();
               legacySchedulePaused = false;
+              offlineScheduleOverride = false;
               for (int i = 0; i < feedsPerDay && i < MAX_FEED_TIMES; i++) {
                 int offset = i * intervalMinutes;
                 int m = (startH * 60 + startM + offset) % 1440;
@@ -4941,6 +6268,7 @@ void pollScheduleCommand() {
               // Persist the new schedule and any dose change (writes only on
               // difference), so the next power cycle keeps them.
               persistScheduleState();
+              persistOfflineScheduleToFs();
               if (commandId.length() > 0) {
                 postScheduleAck(commandId, true, 1, false, 0, "");
               }
@@ -5191,7 +6519,9 @@ bool readHopperLevel(float &percent, float &cm) {
   recordHopperEcho(anyEcho);   // FAULT only when no sample echoes at all
 
   const fw::HopperFilter::Result result = hopperFilter.update(samples, 5, millis());
+  lastHopperReadMs = millis();
   if (!result.valid) {
+    lastHopperValid = false;
     sensorInvalidCount++;
     return false;
   }
@@ -5200,6 +6530,11 @@ bool readHopperLevel(float &percent, float &cm) {
   }
   percent = result.percent;
   cm = result.cm;
+  // #1052: cache for GET /api/status (no live ping during a dispense).
+  lastHopperPercent = result.percent;
+  lastHopperCm = result.cm;
+  lastHopperLow = result.low;
+  lastHopperValid = true;
   return true;
 }
 
@@ -5254,6 +6589,9 @@ void enqueueEvent(float grams, const char* source, const String &requestId) {
   eventQueue[slot].executionKey = currentFeedExecutionKey;
   eventQueue[slot].targetDurationMs = currentFeedTargetDurationMs;
   eventQueue[slot].actualDurationMs = currentFeedActualDurationMs;
+  // #1052: persist the offline queue in LittleFS so unsynced events survive a
+  // reboot/power cut.
+  persistOfflineQueueToFs();
 }
 
 void flushQueuedEvents() {
@@ -5262,19 +6600,23 @@ void flushQueuedEvents() {
   if (!apiIdentityAvailable() || WiFi.status() != WL_CONNECTED) return;
   if (!eventFlushRetry.ready(millis())) return;
 
+  bool queueChanged = false;
   for (int i = 0; i < EVENT_QUEUE_SIZE; i++) {
     if (eventQueue[i].used && !eventQueue[i].synced) {
       if (postFeedEvent(eventQueue[i])) {
         eventQueue[i].synced = true;
         eventQueue[i].used = false;
+        queueChanged = true;
       } else {
         // Back off the whole flush; the next attempt resends the same event_id.
+        if (queueChanged) persistOfflineQueueToFs();
         eventFlushRetry.recordFailure(millis(), netJitter());
         return;
       }
       kickWatchdog();  // progress between network posts — not a hang
     }
   }
+  if (queueChanged) persistOfflineQueueToFs();
   eventFlushRetry.recordSuccess();
 }
 
@@ -5509,8 +6851,16 @@ void maintainWiFi() {
     wifiJoinFailures++;
     Serial.printf("[WiFi] join attempt failed (%d/%d)\n", wifiJoinFailures, WIFI_FAILURES_BEFORE_PORTAL);
     if (wifiJoinFailures >= WIFI_FAILURES_BEFORE_PORTAL) {
-      Serial.println("[WiFi] Repeated join failures - starting setup portal");
-      startProvisioningPortal();
+      if (wifiCredentialsProvisioned()) {
+        // #1052: a provisioned unit with no reachable network opens the offline
+        // control hotspot (PakaonAI-Feeder); the setup form stays at /setup and
+        // a 5 s Wi-Fi reset still returns to the PakaonAI-XXXX setup AP.
+        Serial.println("[WiFi] Repeated join failures - starting offline control hotspot");
+        startOfflineHotspot();
+      } else {
+        Serial.println("[WiFi] Repeated join failures - starting setup portal");
+        startProvisioningPortal();
+      }
       return;
     }
   }
@@ -5538,7 +6888,8 @@ void maintainWiFi() {
     // sleeping would leave it pending until the next reset. Never sleep during
     // a dispense either: the relay would stay energized with the CPU off, so
     // the motor is switched off first as a belt-and-braces measure.
-    if (!provisioningActive && !otaHealthCheckActive && !feederActive && wifiRetryCount > 30) {
+    if (!provisioningActive && !offlineHotspotActive && !otaHealthCheckActive &&
+        !feederActive && wifiRetryCount > 30) {
       Serial.println("[WiFi] prolonged failure — entering deep sleep for 5 minutes");
       digitalWrite(RELAY_PIN, RELAY_OFF);
       esp_sleep_enable_timer_wakeup(5 * 60 * 1000000ULL);  // 5 minutes in microseconds

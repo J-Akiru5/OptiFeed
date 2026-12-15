@@ -17,7 +17,6 @@ import {
 	feedsPerDaySchema,
 	formatZodError,
 	populationSchema,
-	resolveDailyCapG,
 } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
@@ -437,7 +436,7 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 	if (!before) return { error: "That pond is outside your organization." };
 
 	// Editing the schedule must reach the feeders on the pond, and it must obey
-	// the same daily-cap and relay-time limits as the farmer's Settings page.
+	// the same relay-time limit as the farmer's Settings page.
 	const devices = await prisma.energyDevice.findMany({
 		where: { pondId: before.id },
 		select: {
@@ -445,8 +444,6 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 			buttonFeedGrams: true,
 			gramsPerFeeding: true,
 			gramsPerSecond: true,
-			hopperCapacityG: true,
-			dailyCapG: true,
 		},
 	});
 	const feedingLimits = await getFeedingLimits();
@@ -459,11 +456,6 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 		population: data.population ?? null,
 	});
 	for (const device of devices) {
-		const dailyCapG = resolveDailyCapG({
-			configuredCapG: device.dailyCapG,
-			hopperCapacityG: device.hopperCapacityG,
-			dailyCapFactor: feedingLimits.dailyCapFactor,
-		});
 		const effectiveGrams = derived.grams ?? device.gramsPerFeeding;
 		const violation = detectDoseViolation({
 			grams: effectiveGrams,
@@ -471,15 +463,8 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 			constraints: {
 				gramsPerSecond: device.gramsPerSecond,
 				maxDispenseMs: feedingLimits.maxDispenseMs,
-				effectiveDailyCapG: dailyCapG,
 			},
 		});
-		if (violation === "daily-ceiling") {
-			const scheduledDailyG = effectiveGrams * data.feedsPerDay;
-			return {
-				error: `Schedule would dispense ${Math.round(scheduledDailyG)} g/day — over the ${Math.round(dailyCapG)} g/day limit. Lower feeds per day or the feed amount.`,
-			};
-		}
 		if (violation === "relay-time") {
 			return {
 				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${feedingLimits.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
@@ -640,7 +625,6 @@ export async function getPondDetail(pondId: string) {
 					feedLevelUpdatedAt: true,
 					approvalStatus: true,
 					gramsPerFeeding: true,
-					dailyCapG: true,
 					wifiRssiDbm: true,
 					wifiRssiUpdatedAt: true,
 					createdAt: true,

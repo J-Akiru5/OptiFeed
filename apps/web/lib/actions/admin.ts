@@ -37,7 +37,6 @@ import { parseDeviceLabelIds } from "@/lib/device-label-selection";
 import { deviceTokenRevealFailure, readAndAuditDeviceToken } from "@/lib/devices/device-token";
 import { NOT_REMOVED } from "@/lib/devices/device-scope";
 import {
-	dailyCapSchema,
 	feedingRatePctSchema,
 	feedsPerDaySchema,
 	formatZodError,
@@ -1615,68 +1614,6 @@ export async function getPendingDevices(): Promise<AdminDeviceRow[]> {
 		orderBy: { createdAt: "desc" },
 		take: MAX_PENDING_DEVICES,
 	});
-}
-
-/**
- * Admin-side daily ceiling change. Scoped to the caller's org, audited the same
- * way as the farmer action so both surfaces produce one event type.
- *
- * The tenant-admin guard runs in throw mode so a refusal reaches the UI as its
- * own reason (role, session, suspended org) instead of the generic failure
- * sentence that the catch-all used to produce for every outcome (#336).
- */
-export async function adminUpdateDeviceDailyCap(
-	deviceId: string,
-	dailyCapG: number,
-): Promise<{ success: boolean; error?: string; dailyCapG?: number; code?: ActionDenialReason }> {
-	try {
-		await requireTenantAdmin({ onDenied: "throw" });
-		await requirePermission("control_feeder");
-		const parsed = dailyCapSchema.safeParse(dailyCapG);
-		if (!parsed.success) {
-			return { success: false, error: formatZodError(parsed.error) };
-		}
-
-		const actor = await getCurrentUser();
-		const scope = await resolveOrgScope();
-		const device = await prisma.energyDevice.findFirst({
-			where: { id: deviceId, pondId: { in: scope.pondIds } },
-			select: { id: true, dailyCapG: true },
-		});
-		if (!device) {
-			return { success: false, error: "Device not found" };
-		}
-
-		await prisma.$transaction([
-			prisma.energyDevice.update({
-				where: { id: device.id },
-				data: { dailyCapG: parsed.data },
-			}),
-			prisma.deviceStateEvent.create({
-				data: {
-					deviceId: device.id,
-					eventType: "daily_cap_changed",
-					source: "user",
-					actorId: actor?.id ?? null,
-					metadata: {
-						previousCapG: device.dailyCapG,
-						dailyCapG: parsed.data,
-						changedBy: "admin",
-					},
-				},
-			}),
-		]);
-
-		revalidatePath("/[locale]/(admin)/admin/devices", "page");
-		revalidatePath("/[locale]/(dashboard)", "layout");
-		return { success: true, dailyCapG: parsed.data };
-	} catch (error) {
-		rethrowIfNavigationError(error);
-		const denied = actionDenialResult(error);
-		if (denied) return denied;
-		console.error("[admin] updateDeviceDailyCap error:", error);
-		return { success: false, error: "Failed to update the daily feed ceiling" };
-	}
 }
 
 /** Machine-readable failure causes the reveal component can translate. */

@@ -10,7 +10,6 @@ import { getCurrentPondOwnerId } from "@/lib/auth/session";
 import { syncDeviceGramsForPond } from "@/lib/feed-grams";
 import {
 	buttonFeedGramsSchema,
-	dailyCapSchema,
 	formatZodError,
 	notificationPrefsSchema,
 	pondSettingsSchema,
@@ -90,13 +89,7 @@ function zodFieldErrors(error: ZodError): PondSettingsFieldError[] {
 function conflictSentence(conflicts: PondDeviceConflict[]): string {
 	const first = conflicts[0];
 	if (!first) return "The pond settings conflict with the device limits.";
-	if (first.code === "daily-ceiling") {
-		return `The pond needs ${Math.round(first.pondValueG)} g/day, over the feeder's ${Math.round(first.deviceValueG)} g/day ceiling. Pond settings win; raise the device ceiling or link the setting.`;
-	}
-	if (first.code === "relay-time") {
-		return `The pond needs ${Math.round(first.pondValueG)} g per meal, more than the ${Math.round(first.deviceValueG)} g the feeder can dispense in one relay window. Recalibrate the feeder or split the feed into more meals.`;
-	}
-	return `The pond needs ${Math.round(first.pondValueG)} g per meal, over the feeder's ${Math.round(first.deviceValueG)} g limit. Split the feed into more meals.`;
+	return `The pond needs ${Math.round(first.pondValueG)} g per meal, more than the ${Math.round(first.deviceValueG)} g the feeder can dispense in one relay window. Recalibrate the feeder or split the feed into more meals.`;
 }
 
 export interface NotificationPrefs {
@@ -234,8 +227,6 @@ export async function updatePondSettings(
 			where: { pondId },
 			select: {
 				id: true,
-				dailyCapG: true,
-				hopperCapacityG: true,
 				gramsPerSecond: true,
 			},
 		});
@@ -264,11 +255,8 @@ export async function updatePondSettings(
 			});
 			const constraints = buildPondDeviceConstraints({
 				deviceId: energyDevice.id,
-				configuredDailyCapG: energyDevice.dailyCapG,
-				hopperCapacityG: energyDevice.hopperCapacityG,
 				gramsPerSecond: energyDevice.gramsPerSecond,
 				maxDispenseMs: limits.maxDispenseMs,
-				dailyCapFactor: limits.dailyCapFactor,
 			});
 			conflicts = detectPondDeviceConflicts(preview, constraints);
 		}
@@ -392,71 +380,12 @@ export async function updatePondSettings(
 }
 
 /**
- * Raise or lower the daily feed ceiling for one device.
- *
- * The pond owner (ADMIN/OPERATOR) may set anything inside the writable window;
- * the hard guard and the platform factor are applied by `resolveDailyCapG`
- * wherever the cap is enforced, so a stored value can never exceed them.
- */
-export async function updateDeviceDailyCap(
-	deviceId: string,
-	dailyCapG: number,
-): Promise<{ success: boolean; error?: string; dailyCapG?: number; code?: ActionDenialReason }> {
-	try {
-		// The daily ceiling is a feeding control: an operator may set it unless
-		// the membership's `control_feeder` permission was revoked.
-		await requirePermission("control_feeder");
-		const parsed = dailyCapSchema.safeParse(dailyCapG);
-		if (!parsed.success) {
-			return { success: false, error: formatZodError(parsed.error) };
-		}
-
-		const ownerId = await getCurrentPondOwnerId();
-		const device = await prisma.energyDevice.findFirst({
-			where: { id: deviceId, pond: { ownerId } },
-			select: { id: true, dailyCapG: true },
-		});
-		if (!device) {
-			return { success: false, error: "Device not found" };
-		}
-
-		await prisma.$transaction([
-			prisma.energyDevice.update({
-				where: { id: device.id },
-				data: { dailyCapG: parsed.data },
-			}),
-			prisma.deviceStateEvent.create({
-				data: {
-					deviceId: device.id,
-					eventType: "daily_cap_changed",
-					source: "user",
-					actorId: ownerId,
-					metadata: {
-						previousCapG: device.dailyCapG,
-						dailyCapG: parsed.data,
-					},
-				},
-			}),
-		]);
-
-		revalidatePath("/[locale]/(dashboard)", "layout");
-		return { success: true, dailyCapG: parsed.data };
-	} catch (error) {
-		rethrowIfNavigationError(error);
-		const denied = actionDenialResult(error);
-		if (denied) return denied;
-		console.error("Failed to update daily feed ceiling:", error);
-		return { success: false, error: "Failed to update the daily feed ceiling" };
-	}
-}
-
-/**
  * The dose one physical button press dispenses on this device (issue #658).
  *
  * `button_feed_grams` was already overlaid into the poll response from
  * `EnergyDevice.buttonFeedGrams`, but nothing wrote the column, so every unit
- * dispensed the 80 g schema default. This is a feeding control like the daily
- * ceiling, so it uses the same revocable `control_feeder` permission.
+ * dispensed the 80 g schema default. This is a feeding control, so it uses the
+ * same revocable `control_feeder` permission.
  *
  * The window is the firmware's own `button_feed_grams` envelope (1-5,000 g,
  * `firmware/firmware-main/config.h`); the schema mirrors it and refuses an

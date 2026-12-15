@@ -14,7 +14,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const actions = vi.hoisted(() => ({
 	updatePondSettings: vi.fn(),
-	updateDeviceDailyCap: vi.fn(),
 }));
 const draftActions = vi.hoisted(() => ({
 	loadPondSettingsDraft: vi.fn(),
@@ -72,11 +71,8 @@ const POND = {
 
 const DEVICE = buildPondDeviceConstraints({
 	deviceId: "device-1",
-	configuredDailyCapG: 2000,
-	hopperCapacityG: null,
 	gramsPerSecond: 4,
 	maxDispenseMs: 300_000,
-	dailyCapFactor: 1,
 });
 
 function renderForm() {
@@ -91,7 +87,6 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	window.sessionStorage.clear();
 	actions.updatePondSettings.mockResolvedValue({ success: true });
-	actions.updateDeviceDailyCap.mockResolvedValue({ success: true, dailyCapG: 2500 });
 	draftActions.loadPondSettingsDraft.mockResolvedValue({ success: true, draft: null });
 	draftActions.savePondSettingsDraft.mockResolvedValue({
 		success: true,
@@ -342,26 +337,18 @@ describe("the database draft (I-99)", () => {
 });
 
 describe("device conflicts", () => {
-	it("offers the pond value for the daily ceiling and applies it to the device", async () => {
+	it("does not report a daily ceiling when the daily total passes the old limit", async () => {
 		renderForm();
 
-		// 100 fish x 1 kg x 2.5% = 2,500 g/day, over the 2,000 g device ceiling.
+		// 100 fish x 1 kg x 2.1% = 2,100 g/day (above the old 2,000 g ceiling),
+		// 2 meals = 1,050 g/meal, which fits the 1,200 g relay window.
 		fireEvent.change(screen.getByLabelText("Daily Feeding Rate (%)"), {
-			target: { value: "2.5" },
+			target: { value: "2.1" },
 		});
 
-		const usePondValue = await screen.findByRole("button", { name: "Use pond value (2,500 g)" });
-		expect(
-			screen.getAllByText(
-				"Pond settings win. The feeder must follow this pond, so change the device setting below.",
-			).length,
-		).toBeGreaterThan(0);
-
-		fireEvent.click(usePondValue);
-
-		await waitFor(() =>
-			expect(actions.updateDeviceDailyCap).toHaveBeenCalledWith("device-1", 2500),
-		);
+		expect(screen.queryByText(/Daily feed is above/)).toBeNull();
+		expect(screen.queryByRole("button", { name: /Use pond value/ })).toBeNull();
+		expect(screen.getByText("2,100 g")).toBeTruthy();
 	});
 
 	it("links to the exact device setting for a conflict it cannot fix", async () => {

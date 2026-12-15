@@ -38,11 +38,7 @@ vi.mock("@/lib/settings/feeding-caps", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { updateScheduleCommand } from "@/lib/actions/schedule";
-import {
-	updateDeviceDailyCap,
-	updateNotificationPrefs,
-	updatePondSettings,
-} from "@/lib/actions/settings";
+import { updateNotificationPrefs, updatePondSettings } from "@/lib/actions/settings";
 import {
 	type ActionDenialReason,
 	ActionDeniedError,
@@ -427,121 +423,6 @@ describe("updatePondSettings", () => {
 		expect(result).toMatchObject({
 			success: false,
 			error: "Failed to update pond settings",
-		});
-		consoleError.mockRestore();
-	});
-});
-
-describe("updateDeviceDailyCap", () => {
-	it("denies a viewer before reading the device and writes nothing", async () => {
-		denyWrites();
-
-		const result = await updateDeviceDailyCap("device-1", 2500);
-
-		expect(result).toEqual({
-			success: false,
-			error: "You do not have permission to make this change.",
-			code: "wrong_role",
-		});
-		expect(db.energyDevice.findFirst).not.toHaveBeenCalled();
-		expect(db.$transaction).not.toHaveBeenCalled();
-	});
-
-	it.each([
-		["not_authenticated"],
-		["password_change_required"],
-		["wrong_role"],
-		["org_suspended"],
-		["view_as_read_only"],
-		["step_up_required"],
-	] as const)("returns the %s reason instead of the generic failure", async (reason) => {
-		denyWritesWith(reason);
-
-		const result = await updateDeviceDailyCap("device-1", 2500);
-
-		expect(result).toEqual({
-			success: false,
-			error: denialMessage(reason),
-			code: reason,
-		});
-		expect(db.energyDevice.findFirst).not.toHaveBeenCalled();
-	});
-
-	it("rethrows a guard redirect instead of reporting a failed save", async () => {
-		const redirect = Object.assign(new Error("NEXT_REDIRECT"), {
-			digest: "NEXT_REDIRECT;replace;/dashboard;307;",
-		});
-		mockRequireWriteAccess.mockRejectedValueOnce(redirect);
-
-		await expect(updateDeviceDailyCap("device-1", 2500)).rejects.toBe(redirect);
-	});
-
-	it.each([
-		["below the floor", 499, /at least 500/],
-		["above the hard guard", 5001, /cannot exceed 5000/],
-		["fractional", 2500.5, /whole number/],
-		["not a number", Number.NaN, /must be a number/],
-	])("rejects a cap %s without reading the device", async (_label, value, message) => {
-		const result = await updateDeviceDailyCap("device-1", value);
-
-		expect(result).toEqual({ success: false, error: expect.stringMatching(message) });
-		expect(db.energyDevice.findFirst).not.toHaveBeenCalled();
-	});
-
-	it("answers not found for a device on another tenant's pond", async () => {
-		db.energyDevice.findFirst.mockResolvedValue(null);
-
-		const result = await updateDeviceDailyCap("device-b-1", 2500);
-
-		expect(result).toEqual({ success: false, error: "Device not found" });
-		expect(db.energyDevice.update).not.toHaveBeenCalled();
-	});
-
-	it("stores the new ceiling and audits the previous value", async () => {
-		db.energyDevice.findFirst.mockResolvedValue({ id: "device-1", dailyCapG: 1800 });
-
-		const result = await updateDeviceDailyCap("device-1", 2500);
-
-		expect(result).toEqual({ success: true, dailyCapG: 2500 });
-		expect(db.energyDevice.update).toHaveBeenCalledWith({
-			where: { id: "device-1" },
-			data: { dailyCapG: 2500 },
-		});
-		expect(db.deviceStateEvent.create).toHaveBeenCalledWith({
-			data: {
-				deviceId: "device-1",
-				eventType: "daily_cap_changed",
-				source: "user",
-				actorId: "farm-a",
-				metadata: { previousCapG: 1800, dailyCapG: 2500 },
-			},
-		});
-		expect(db.$transaction).toHaveBeenCalledTimes(1);
-		expect(db.$transaction.mock.calls[0]?.[0]).toHaveLength(2);
-		expect(mockRevalidate).toHaveBeenCalledWith("/[locale]/(dashboard)", "layout");
-	});
-
-	it("scopes the device lookup to the caller's own ponds", async () => {
-		db.energyDevice.findFirst.mockResolvedValue({ id: "device-1", dailyCapG: 2000 });
-
-		await updateDeviceDailyCap("device-1", 2000);
-
-		expect(db.energyDevice.findFirst).toHaveBeenCalledWith({
-			where: { id: "device-1", pond: { ownerId: "farm-a" } },
-			select: { id: true, dailyCapG: true },
-		});
-	});
-
-	it("returns a generic error when the transaction fails", async () => {
-		const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-		db.energyDevice.findFirst.mockResolvedValue({ id: "device-1", dailyCapG: 2000 });
-		db.$transaction.mockRejectedValue(new Error("db down"));
-
-		const result = await updateDeviceDailyCap("device-1", 2500);
-
-		expect(result).toEqual({
-			success: false,
-			error: "Failed to update the daily feed ceiling",
 		});
 		consoleError.mockRestore();
 	});

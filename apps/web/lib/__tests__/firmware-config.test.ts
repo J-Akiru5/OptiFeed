@@ -61,7 +61,6 @@ const DEVICE = {
 	tempOffsetC: 0,
 	hopperFullCm: 5,
 	hopperEmptyCm: 30,
-	dailyCapG: 2000,
 	maxDispenseMs: 300_000,
 	waterTempExpected: true,
 	hopperExpected: true,
@@ -167,14 +166,13 @@ describe("buildFirmwareConfig", () => {
 		}
 	});
 
-	it("overlays the device row and the resolved daily ceiling", () => {
+	it("overlays the device row without sending a per-device daily ceiling", () => {
 		const config = build({
 			gramsPerFeeding: 175,
 			buttonFeedGrams: 120,
 			gramsPerSecond: 6.5,
 			hopperFullCm: 6,
 			hopperEmptyCm: 28,
-			dailyCapG: 2500,
 			maxDispenseMs: 120_000,
 		});
 		expect(config.grams_per_feeding).toBe(175);
@@ -182,12 +180,12 @@ describe("buildFirmwareConfig", () => {
 		expect(config.grams_per_second).toBe(6.5);
 		expect(config.hopper_full_cm).toBe(6);
 		expect(config.hopper_empty_cm).toBe(28);
-		expect(config.max_grams_per_day).toBe(2500);
+		expect(config.max_grams_per_day).toBe(5000);
 		expect(config.max_dispense_ms).toBe(120_000);
 	});
 
 	it("clamps a bad device row instead of sending it to the device", () => {
-		const config = build({ gramsPerSecond: 5000, dailyCapG: 50_000, maxDispenseMs: 45 });
+		const config = build({ gramsPerSecond: 5000, maxDispenseMs: 45 });
 		expect(config.grams_per_second).toBe(50);
 		expect(config.max_grams_per_day).toBe(5000);
 		expect(config.max_dispense_ms).toBe(5000);

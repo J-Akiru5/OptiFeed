@@ -156,16 +156,16 @@ describe("remoteFeedDevice", () => {
 		expect(row.after).toMatchObject({ grams: 5001, code: "invalid_grams" });
 	});
 
-	it("enforces the daily cap through the shared tenant command path", async () => {
+	it("no longer enforces a daily ceiling through the shared tenant command path", async () => {
 		allowDevice();
 		tx.feedRequest.aggregate.mockResolvedValue({ _sum: { grams: 4950 } });
 
 		const result = await remoteFeedDevice({ deviceId: DEVICE_ID, grams: 150, reason: REASON });
 
-		expect(result).toMatchObject({ success: false, code: "feed_refused" });
-		expect(result).toHaveProperty("error", expect.stringContaining("daily ceiling"));
-		expect(tx.feedRequest.create).not.toHaveBeenCalled();
-		expect(auditRows()).toHaveLength(1);
+		expect(result).toEqual({ success: true });
+		expect(tx.feedRequest.create).toHaveBeenCalledWith({
+			data: { deviceId: DEVICE_ID, grams: 150, status: "pending" },
+		});
 	});
 
 	it("refuses an offline device (no silent queueing)", async () => {

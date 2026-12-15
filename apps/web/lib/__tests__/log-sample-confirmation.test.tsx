@@ -162,7 +162,6 @@ describe("biomass sample confirmation gate (#3 objective)", () => {
 
 const SKIPPED_REASONS: Array<[string, string]> = [
 	["population", "skippedPopulation"],
-	["daily_cap", "skippedDailyCap"],
 	["relay_window", "skippedRelayWindow"],
 	["deviation", "skippedDeviation"],
 	["no_device", "skippedNoDevice"],

@@ -3,13 +3,8 @@
 import { getCurrentPondOwnerId, requireWriteAccess } from "@/lib/auth/session";
 import { MAX_ACCEPTED_FEED_GRAMS, feedGramsSchema, formatZodError } from "@/lib/limits";
 import { getActivePond } from "@/lib/pond-selection";
-import {
-	PREDICTION_DEVIATION_THRESHOLD,
-	type PredictionConfidence,
-	predictionUpperBound,
-} from "@/lib/prediction";
+import { PREDICTION_DEVIATION_THRESHOLD, type PredictionConfidence } from "@/lib/prediction";
 import prisma from "@/lib/prisma";
-import { resolveCurrentSchedule } from "@/lib/schedule/resolve-current";
 import { revalidatePath } from "next/cache";
 
 export interface ApplyPredictionContext {
@@ -54,10 +49,8 @@ function sanitiseContext(context?: ApplyPredictionContext) {
  *  1. ADMIN/OPERATOR write access.
  *  2. The device must belong to the currently selected pond and the caller.
  *  3. feedGramsSchema range (1 g to the 5,000 g sanity bound).
- *  4. The daily ceiling is the only gram cap: per-meal grams cannot exceed
- *     dailyCap ÷ feedsPerDay.
- *  5. ±50% deviation veto against the value on the device.
- *  6. Compare-and-swap update so a concurrent schedule change cannot be
+ *  4. ±50% deviation veto against the value on the device.
+ *  5. Compare-and-swap update so a concurrent schedule change cannot be
  *     overwritten by a stale prediction.
  */
 export async function applyPredictedGrams(
@@ -84,8 +77,6 @@ export async function applyPredictedGrams(
 				id: true,
 				pondId: true,
 				gramsPerFeeding: true,
-				hopperCapacityG: true,
-				dailyCapG: true,
 			},
 		});
 
@@ -99,16 +90,6 @@ export async function applyPredictedGrams(
 		const gramsCheck = feedGramsSchema.safeParse(safeGrams);
 		if (!gramsCheck.success) {
 			return { success: false, error: formatZodError(gramsCheck.error) };
-		}
-
-		const currentConfig = await resolveCurrentSchedule(device.pondId, device.id);
-		const feedsPerDay = currentConfig?.feedsPerDay ?? 0;
-		const upperBound = predictionUpperBound(feedsPerDay, device.hopperCapacityG, device.dailyCapG);
-		if (safeGrams > upperBound + 0.05) {
-			return {
-				success: false,
-				error: `That amount exceeds today's daily ceiling divided over ${feedsPerDay || "the"} meals (${upperBound.toFixed(1)} g per meal).`,
-			};
 		}
 
 		const previousGrams = device.gramsPerFeeding;

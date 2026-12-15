@@ -77,7 +77,6 @@ vi.mock("next-intl/server", () => ({ getLocale: vi.fn(async () => "en") }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import {
-	adminUpdateDeviceDailyCap,
 	changeMemberRole,
 	createPond,
 	createPondWithFarmer,
@@ -283,70 +282,6 @@ describe("listTenantMembers", () => {
 		signInAs(FARMER_A_ID);
 
 		await expect(listTenantMembers()).rejects.toThrow("NEXT_REDIRECT");
-	});
-});
-
-describe("adminUpdateDeviceDailyCap", () => {
-	it("stores the ceiling and records the admin actor in the event", async () => {
-		const result = await adminUpdateDeviceDailyCap(DEVICE_A_1, 2500);
-
-		expect(result).toEqual({ success: true, dailyCapG: 2500 });
-		const device = tenancy().tables.energyDevices.find((row) => row.id === DEVICE_A_1);
-		expect((device as { dailyCapG?: number } | undefined)?.dailyCapG).toBe(2500);
-		const event = tenancy().tables.deviceStateEvents.find(
-			(row) => row.eventType === "daily_cap_changed",
-		);
-		expect(event).toMatchObject({
-			deviceId: DEVICE_A_1,
-			source: "user",
-			actorId: ADMIN_A_ID,
-			metadata: { dailyCapG: 2500, changedBy: "admin" },
-		});
-	});
-
-	it("refuses a device on another tenant's pond", async () => {
-		const result = await adminUpdateDeviceDailyCap(DEVICE_B_1, 2500);
-
-		expect(result).toEqual({ success: false, error: "Device not found" });
-		expect(
-			tenancy().tables.deviceStateEvents.some((row) => row.eventType === "daily_cap_changed"),
-		).toBe(false);
-	});
-
-	it("rejects a cap outside the writable window before reading the device", async () => {
-		const findFirst = vi.spyOn(client().energyDevice, "findFirst");
-
-		const result = await adminUpdateDeviceDailyCap(DEVICE_A_1, 100);
-
-		expect(result).toEqual({ success: false, error: expect.stringContaining("500") });
-		expect(findFirst).not.toHaveBeenCalled();
-	});
-
-	it("returns a generic error when the transaction fails", async () => {
-		const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-		vi.spyOn(client().energyDevice, "update").mockRejectedValueOnce(new Error("db down"));
-
-		const result = await adminUpdateDeviceDailyCap(DEVICE_A_1, 2500);
-
-		expect(result).toEqual({
-			success: false,
-			error: "Failed to update the daily feed ceiling",
-		});
-		consoleError.mockRestore();
-	});
-
-	it("denies a non-admin before reading the device", async () => {
-		signInAs(FARMER_A_ID);
-		const findFirst = vi.spyOn(client().energyDevice, "findFirst");
-
-		// The tenant-admin guard runs first and the action returns its own
-		// reason (#336), not the generic database failure.
-		await expect(adminUpdateDeviceDailyCap(DEVICE_A_1, 2500)).resolves.toEqual({
-			success: false,
-			error: "You do not have permission to make this change.",
-			code: "wrong_role",
-		});
-		expect(findFirst).not.toHaveBeenCalled();
 	});
 });
 

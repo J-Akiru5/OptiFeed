@@ -84,7 +84,6 @@ vi.mock("next-intl/server", () => ({ getLocale: vi.fn(async () => "en") }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import {
-	adminUpdateDeviceDailyCap,
 	changeMemberRole,
 	createPond,
 	createPondWithFarmer,
@@ -118,9 +117,8 @@ type AdminActionCase = {
 	/** The extra permission the action asserts, or null for tenant-admin only. */
 	permission: "manage_members" | "manage_farms_ponds" | null;
 	/**
-	 * How a guard refusal surfaces. Every action rethrows a redirect except
-	 * `adminUpdateDeviceDailyCap`, which opts into the guard's typed denial so
-	 * the reason reaches the UI (#336).
+	 * How a guard refusal surfaces. Every action rethrows a redirect unless it
+	 * opts into the guard's typed denial so the reason reaches the UI (#336).
 	 */
 	guardFailure?: "redirect" | "error";
 	run: () => Promise<unknown>;
@@ -212,12 +210,6 @@ const adminActions: readonly AdminActionCase[] = [
 	},
 	{ name: "getDevices", permission: null, run: () => getDevices() },
 	{ name: "getPendingDevices", permission: null, run: () => getPendingDevices() },
-	{
-		name: "adminUpdateDeviceDailyCap",
-		permission: null,
-		guardFailure: "error",
-		run: () => adminUpdateDeviceDailyCap(DEVICE_A_1, 2500),
-	},
 	{ name: "revealDeviceToken", permission: null, run: () => revealDeviceToken(DEVICE_A_1) },
 	{ name: "getDevicesForLabels", permission: null, run: () => getDevicesForLabels([]) },
 	{ name: "getAllFarmHierarchies", permission: null, run: () => getAllFarmHierarchies() },
@@ -357,62 +349,5 @@ describe("guard ordering keeps the tenant boundary intact", () => {
 		expect(holder.invite).toHaveBeenCalledWith(
 			expect.objectContaining({ orgId: ORG_A_ID, invitedBy: ADMIN_A_ID }),
 		);
-	});
-});
-
-describe("adminUpdateDeviceDailyCap authorization reasons (#336)", () => {
-	const WRONG_ROLE = {
-		success: false,
-		error: "You do not have permission to make this change.",
-		code: "wrong_role",
-	};
-
-	it("returns wrong_role for an OPERATOR instead of a generic failure", async () => {
-		signInAs(FARMER_A_ID);
-
-		await expect(adminUpdateDeviceDailyCap(DEVICE_A_1, 2500)).resolves.toEqual(WRONG_ROLE);
-	});
-
-	it("returns not_authenticated when there is no session", async () => {
-		mockUser.mockResolvedValue(null);
-
-		await expect(adminUpdateDeviceDailyCap(DEVICE_A_1, 2500)).resolves.toEqual({
-			success: false,
-			error: "Your session has ended. Sign in again to continue.",
-			code: "not_authenticated",
-		});
-	});
-
-	it("returns password_change_required for a flagged user", async () => {
-		userById(tenancy(), ADMIN_A_ID).mustChangePassword = true;
-		signInAs(ADMIN_A_ID);
-
-		await expect(adminUpdateDeviceDailyCap(DEVICE_A_1, 2500)).resolves.toEqual({
-			success: false,
-			error: "Change your temporary password before making changes.",
-			code: "password_change_required",
-		});
-	});
-
-	it("returns org_suspended when the only admin organization is not active", async () => {
-		const org = tenancy().tables.organizations.find((row) => row.id === ORG_A_ID);
-		if (!org) throw new Error("org A missing");
-		org.status = "SUSPENDED";
-		signInAs(ADMIN_A_ID);
-
-		await expect(adminUpdateDeviceDailyCap(DEVICE_A_1, 2500)).resolves.toEqual({
-			success: false,
-			error: "Your organization is suspended, so changes are paused.",
-			code: "org_suspended",
-		});
-	});
-
-	it("still lets an OWNER change the ceiling", async () => {
-		signInAs(ADMIN_A_ID);
-
-		await expect(adminUpdateDeviceDailyCap(DEVICE_A_1, 2500)).resolves.toEqual({
-			success: true,
-			dailyCapG: 2500,
-		});
 	});
 });

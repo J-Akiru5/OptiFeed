@@ -51,7 +51,6 @@ const DEVICE = {
 	id: "dev-1",
 	gramsPerFeeding: 1000,
 	hopperCapacityG: 22_190,
-	dailyCapG: 6000,
 };
 
 const SAMPLES = [
@@ -149,12 +148,11 @@ describe("a fully configured pond", () => {
 		});
 	});
 
-	it("derives the device ceiling from the hopper and the daily cap", async () => {
+	it("uses the 5,000 g sanity bound as the device per-meal limit", async () => {
 		const loaded = await loadGrowthPlanForPond("pond-1");
 
-		// 6,000 g configured (capped at the 5,000 g guard) over 3 meals is the
-		// daily ceiling shared three ways; there is no 1,000 g per-request cap.
-		expect(loaded?.plan.device.maxGramsPerFeeding).toBeCloseTo(1666.7, 1);
+		// No daily or hopper ceiling feeds this any more.
+		expect(loaded?.plan.device.maxGramsPerFeeding).toBe(5000);
 	});
 });
 
@@ -241,8 +239,7 @@ describe("last applied adjustment", () => {
 		const plan = (await loadGrowthPlanForPond("pond-1"))?.plan;
 
 		expect(plan).toMatchObject({ hasPriorAdjustment: false, nextAdjustmentDate: null });
-		// A different cycle's adjustment must not open the 15-day window; this plan
-		// is blocked by the device ceiling instead.
+		// A different cycle's adjustment must not open the 15-day window.
 		expect(plan?.adjustmentBlock).not.toBe("adjustmentWindow");
 	});
 

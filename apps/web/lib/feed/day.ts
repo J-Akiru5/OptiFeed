@@ -1,5 +1,5 @@
 /**
- * The Asia/Manila day window (UTC+8) used by every daily feed ceiling.
+ * The Asia/Manila day window (UTC+8) used by daily usage windows.
  *
  * The timestamp columns store UTC, so a Manila day starts at 16:00 UTC on the
  * previous calendar day. Manual feeds, calibration runs and the Feed Now limit

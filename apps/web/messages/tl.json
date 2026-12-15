@@ -343,7 +343,7 @@
 					"presetsLabel": "Mabilisang preset",
 					"presetValue": "{seconds}s",
 					"expectedDose": "Inaasahang test dose",
-					"feedWarning": "Gumagamit ito ng totoong pakain at binibilang sa pang-araw-araw na hangganan ng pakain.",
+					"feedWarning": "Gumagamit ito ng totoong pakain.",
 					"runButton": "Patakbuhin ang test dose",
 					"queueing": "Ini-queue ang test dose…",
 					"runAnother": "Magpatakbo ng panibagong test",
@@ -409,7 +409,7 @@
 					"blockedInvalidTarget": "Maglagay ng target mula {min} hanggang {max} g.",
 					"blockedTooLong": "Nangangailangan ang target na iyon ng higit sa {seconds} s na relay time. Maglagay ng mas maliit na target.",
 					"expectedDose": "Target na dose na ilalabas",
-					"feedWarning": "Nagpapalabas ito ng totoong pakain at binibilang sa pang-araw-araw na hangganan ng pakain.",
+					"feedWarning": "Nagpapalabas ito ng totoong pakain.",
 					"runButton": "Ilabas ang target dose",
 					"queueing": "Ini-queue ang target dose…",
 					"statusPending": "Naka-queue — hinihintay na kunin ng device ang target check…",
@@ -546,13 +546,6 @@
 			},
 			"hopperCalibration": "Kalibrasyon ng Hopper",
 			"hopperCalibrationDesc": "Itakda ang mga distansya ng ultrasonic sensor para sa iyong hopper. Ginagamit para kalkulahin ang porsyento ng antas ng pakain at ang tantiyang natitirang araw.",
-			"dailyCeiling": "Pang-araw-araw na hangganan ng pakain",
-			"dailyCeilingDesc": "Ang pinakamaraming pakain na maaaring ilabas ng feeder na ito sa isang araw sa Asia/Manila. 2,000 g ang default; hindi maaaring lumampas sa 5,000 g na guard.",
-			"dailyCeilingLabel": "Hangganan (g/araw)",
-			"dailyCeilingHint": "Default na 2000 g. Saklaw 500-5000 g.",
-			"dailyCeilingSave": "I-save ang hangganan",
-			"dailyCeilingSaved": "Na-save ang pang-araw-araw na hangganan.",
-			"dailyCeilingError": "Hindi ma-save ang pang-araw-araw na hangganan.",
 			"buttonFeed": "Dami ng pakain sa button",
 			"buttonFeedDesc": "Kung gaano karaming pakain ang inilalabas sa isang pindot ng physical button ng feeder. Ipinapadala ito sa device sa susunod na poll.",
 			"buttonFeedLabel": "Dose bawat pindot (g)",
@@ -1542,7 +1535,7 @@
 				"safetyDesc": "Sa loob lang ng saklaw na ito makakapagmungkahi ang advisor. Magbabago lang ang iskedyul ng device mo kapag inilapat mo.",
 				"safetyClamped": "Nakalimit sa ligtas na saklaw",
 				"safetyNotClamped": "Nasa loob ng ligtas na saklaw",
-				"safetyClamp_deviceLimit": "Limitasyon ng device / pang-araw-araw",
+				"safetyClamp_deviceLimit": "5,000 g na limit",
 				"safetyClamp_deviationBand": "±{pct}% na limitasyon sa pagbabago",
 				"safetyClamp_baselineBand": "Sa loob ng ±20% ng formula",
 				"safetyClamp_minimum": "Minimum na 1 g",
@@ -1854,7 +1847,6 @@
 			"derivedPerMeal": "Bawat pagpapakain",
 			"derivedDailyCost": "Gastos sa feed kada araw",
 			"derivedMealCost": "Gastos kada pagpapakain",
-			"derivedDeviceCeiling": "Hangganan ng device",
 			"derivedDeviceMaxDose": "Pinakamataas na dose bawat pagpapakain",
 			"derivedHint": "Ang mga numerong ito ay mula sa rate ng pagpapakain, populasyon at pinakabagong sample mo. Ito ang ilalabas ng feeder.",
 			"derivedNoBiomass": "Magdagdag ng sampling batch (karaniwang timbang ng katawan) para makita ang gramong nalilikha ng mga setting na ito.",
@@ -1866,16 +1858,10 @@
 			"discardDraft": "Itapon ang draft",
 			"draftDiscarded": "Itinapon ang mga hindi pa na-save na pagbabago.",
 			"conflicts": {
-				"dailyTitle": "Lumalampas ang pang-araw-araw na pakain sa hangganan ng device",
 				"relayTitle": "Mas mahaba ang isang pagpapakain kaysa sa relay window",
 				"pondWins": "Ang mga setting ng pond ang masusunod. Dapat sumunod ang feeder sa pond na ito, kaya baguhin ang setting ng device sa ibaba.",
 				"suggestedFeeds": "Kung itataas ang pagpapakain bawat araw sa {count}, kasya ito sa window.",
 				"preExisting": "Ang na-save na setting ng pond ay humihingi ng {saved} bawat pagpapakain — higit pa sa {max} na kaya ng feeder na ito sa isang relay window. Hindi ang iyong pagbabago ang sanhi.",
-				"aboveHardMax": "Kailangan ng pond ang higit sa hard safety maximum na {max} bawat araw. Bawasan ang rate ng pagpapakain o populasyon.",
-				"platformCap": "Ang platform safety cap ang nagtatakda ng hangganang ito; kailangang itaas ito ng platform admin.",
-				"hopperCap": "Ang naka-calibrate na kapasidad ng hopper ang hangganan; i-recalibrate ang hopper para makahawak ng mas marami.",
-				"usePondValue": "Gamitin ang value ng pond ({value})",
-				"usePondValueDone": "Naitakda ang hangganan ng device sa {value} bawat araw.",
 				"openSetting": "Buksan ang setting ng device"
 			},
 			"errors": {
@@ -1891,7 +1877,6 @@
 				"depthInvalid": "Maglagay ng lalim na higit sa 0.",
 				"priceInvalid": "Maglagay ng presyo ng pakain na 0 o higit pa.",
 				"invalidNumber": "Maglagay ng numero.",
-				"deviceDailyCeiling": "Kailangan ng pond ang {pond}/araw, na lampas sa hangganan ng device na {device}/araw.",
 				"deviceRelayTime": "Ang isang pagpapakain ay {pond}, mas mahaba kaysa sa {device} na kayang patakbuhin ng feeder sa isang relay window."
 			},
 			"growthDefaultsSectionTitle": "Mga default ng paglaki",
@@ -2085,7 +2070,6 @@
 			"confirmCheckbox": "Kinukumpirma ko na ang mga sukat na ito ay kinuha at inilagay nang tama.",
 			"resultApplied": "Na-update ang schedule ng device sa {grams}g bawat pagpapakain ({daily}g kada araw).",
 			"skippedPopulation": "Walang pagbabago sa schedule ng device — itakda ang populasyon ng isda sa pond para makalkula ang biomass.",
-			"skippedDailyCap": "Walang pagbabago sa schedule ng device — ang nakalkulang dosis ay lampas sa daily feed cap ng pond.",
 			"skippedRelayWindow": "Walang pagbabago sa schedule ng device — sarado ang feeding window ng device, kaya hindi naipadala ang bagong dosis.",
 			"skippedDeviation": "Walang pagbabago sa schedule ng device — ang nakalkulang dosis ay lumalayo nang higit sa pinapayagang halaga mula sa kasalukuyang setting. Suriin ang mga sukat bago ito i-apply.",
 			"skippedOutOfRange": "Walang pagbabago sa schedule ng device — ang nakalkulang dosis ay labas sa pinapayagang saklaw.",
@@ -3014,8 +2998,6 @@
 			"required": "kailangan",
 			"rowsReady": "{valid} sa {total} row ang handa nang i-import.",
 			"schedulePreview": "{count} pagkain mula {start} hanggang {end}.",
-			"capOk": "Kabuuang {daily} g bawat araw, pasok sa limitasyong {cap} g.",
-			"capOver": "Maglalabas ang iskedyul na ito ng {daily} g bawat araw, lampas sa limitasyong {cap} g. Bawasan muna ang bilang ng pagkain.",
 			"scheduleNote": "Papalitan ng pag-import ang oras ng pagpapakain at bilang ng pagkain. Galing sa settings ng pond ang gramo bawat pagkain.",
 			"scheduleApplied": "Naipadala na ang iskedyul sa feeder.",
 			"reports": {
@@ -3534,7 +3516,7 @@
 			"paused": "Naka-pause ang iskedyul.",
 			"resumed": "Naipagpatuloy ang iskedyul.",
 			"pauseFailed": "Nabigo ang schedule command.",
-			"note": "Gumagamit ang mga command ng karaniwang patakaran ng server: ang pang-araw-araw na hangganan, ang relay window at ang sariling safety check ng unit. Maaari pa ring tumanggi ang unit (walang laman ang hopper, offline).",
+			"note": "Gumagamit ang mga command ng karaniwang patakaran ng server: ang relay window at ang sariling safety check ng unit. Maaari pa ring tumanggi ang unit (walang laman ang hopper, offline).",
 			"reasonAria": "Dahilan sa pagkontrol sa {label}",
 			"grams": "Gramo",
 			"feed": "Magpakain",
@@ -4378,15 +4360,13 @@
 			},
 			"safety": {
 				"title": "Mga safety cap sa pagpapakain",
-				"description": "Mga ceiling sa server side para sa bawat feed command. Mabababa lang ang mga ito kaysa sa hard-coded maximum, hindi kailanman maiaangat.",
+				"description": "Ceiling sa server side ng relay time para sa bawat feed command. Mabababa lang ito kaysa sa hard-coded maximum, hindi kailanman maiaangat.",
 				"maxDispenseLabel": "Maximum na relay time (ms)",
 				"maxDispenseHint": "Buong millisecond mula {min} hanggang {max}.",
-				"dailyCapLabel": "Factor ng pang-araw-araw na allowance",
-				"dailyCapHint": "Isang fraction mula {min} hanggang {max} ng hard daily cap.",
-				"hardMaxNote": "Hard-coded maximum: {ms} ms bawat dose at factor na {factor}. Palaging ginagamit ng reader ang mas mababa sa setting na ito at sa hard maximum.",
+				"hardMaxNote": "Hard-coded maximum: {ms} ms bawat dose. Palaging ginagamit ng reader ang mas mababa sa setting na ito at sa hard maximum.",
 				"save": "I-save ang mga safety cap",
 				"saved": "Na-save ang mga safety cap sa pagpapakain.",
-				"invalid": "Suriin ang dalawang value: dapat nasa loob ng pinapayagang range ang mga ito."
+				"invalid": "Suriin ang value: dapat nasa loob ng pinapayagang range ito."
 			},
 			"defaults": {
 				"title": "Mga default para sa bagong organisasyon",
@@ -4977,7 +4957,7 @@
 			"exceptionsTitle": "Mga aksyong walang step-up",
 			"exceptionsDescription": "Binabago nito ang setting ng buong platform na may nakasulat na dahilan at audit na may bago/pagkatapos. Naibabalik ito at wala itong hinahawakang datos ng tenant, kaya hindi na ito humihingi ng password muli.",
 			"notes": {
-				"feedingCaps": "Ang oras ng dispense at arawang dami ng pagkain ay maaari lamang ibaba sa ilalim ng hard maximum. Naibabalik, kailangan ang dahilan, may audit.",
+				"feedingCaps": "Ang oras ng dispense ay maaari lamang ibaba sa ilalim ng hard maximum. Naibabalik, kailangan ang dahilan, may audit.",
 				"featureFlag": "Binubuksan o pinapatay ang feature ng platform. Naibabalik, kailangan ang dahilan, may audit.",
 				"firmwareGates": "Nagtatakda ng pinakamababang firmware na maaaring patakbuhin ng device. Naibabalik, kailangan ang dahilan, may audit.",
 				"otaPolicy": "Ginagalaw ang OTA check, signal, window at timeout limits sa loob ng envelope ng firmware. Nabe-revert, kailangan ang dahilan, may audit.",
@@ -5442,10 +5422,6 @@
 				"title": "Iskedyul ng pagpapakain",
 				"description": "Ang agwat ng oras kung kailan naglalabas ng pakain ang feeder."
 			},
-			"dailyFeedCeiling": {
-				"title": "Pang-araw-araw na hangganan ng pakain",
-				"description": "Ang pinakamaraming pakain na maaaring ilabas ng isang feeder sa isang araw."
-			},
 			"perMealCeiling": {
 				"title": "Hangganan ng pakain kada pagpapakain",
 				"description": "Ang pinakamaraming pakain na maaaring ilabas sa isang pagpapakain, itinatakda ng relay window at kalibrasyon."
@@ -5500,7 +5476,7 @@
 			},
 			"platformSafetyCaps": {
 				"title": "Mga hangganan sa kaligtasan ng pagpapakain",
-				"description": "Mga hangganan sa relay time at pang-araw-araw na allowance para sa buong platform."
+				"description": "Hangganan sa relay time para sa buong platform."
 			},
 			"platformOrgDefaults": {
 				"title": "Mga default ng organisasyon",
@@ -5616,7 +5592,7 @@
 			}
 		},
 		"items": {
-			"dashboard-feed-now": "Agad na inilalabas ng Magpakain Ngayon ang susunod na naka-iskedyul na dose. Nagtatanong muna ito ng kumpirmasyon, hinaharangan habang offline ang feeder, at sinusunod ang pang-araw-araw na hangganan.",
+			"dashboard-feed-now": "Agad na inilalabas ng Magpakain Ngayon ang susunod na naka-iskedyul na dose. Nagtatanong muna ito ng kumpirmasyon at hinaharangan habang offline ang feeder.",
 			"dashboard-next-feeding": "Ipinapakita ng tile ng susunod na pagpapakain kung kailan tatakbo ang feeder at gaano karami ang ilalabas nito, mula sa iskedyul na ginagamit ng feeder.",
 			"dashboard-fcr": "Inihahambing ng feed conversion ratio ang naggamit na pakain sa dagdag na timbang. I-tap ang tile para sa mga growth chart at sa planong nasa likod ng numero.",
 			"dashboard-ai-advisor": "Nagmumungkahi ang AI advisor ng rasyon batay sa growth plan ng pond na ito at sa kamakailang pagpapakain. Buksan ito para sa paliwanag, o i-refresh para sa bagong mungkahi.",
@@ -5651,7 +5627,6 @@
 			"settings-pond": "Naglalaman ang mga setting ng pond ng rate ng pagpapakain, bilang ng pagpapakain kada araw, agwat ng sampling at laki ng pond. Ang pag-save ay nagpapa-queue ng pagbabago sa feeder.",
 			"settings-calibration": "Ang rate calibration ay naglalabas ng may sukat na dose at nagwawasto ng gram kada segundo. Ang target check ay naglalabas ng dose na iyong titimbangin, at inuulit hanggang ang error ay nasa loob ng limang porsyento.",
 			"settings-hopper": "Ginagawang gramo ng hopper calibration ang reading ng distansya ng sensor, gamit ang taas kapag puno at walang laman, diyametro ng tangke at densidad ng feed. Ilagay ang diyametro ng tangke nang isang beses at ang app na ang magkuwenta ng kapasidad.",
-			"settings-daily-ceiling": "Ang pang-araw-araw na hangganan ang pinakamaraming pakain na maaaring ilabas ng feeder na ito sa isang araw ng bukid. Nagsisimula ito sa 2,000 g at maaaring itaas hanggang sa 5,000 g na safety guard.",
 			"settings-recalibration": "Itakda kung gaano kadalas dapat i-recalibrate ang feeder. Minamarkahan ng app ang device bilang overdue kapag lumampas ang agwat.",
 			"settings-password": "Palitan ang iyong password dito. Mananatili kang naka-sign in sa device na ito.",
 			"settings-notifications": "Pinipili ng mga setting ng abiso kung aling alerto ang dumarating sa app at alin ang ipinapadala rin sa email.",

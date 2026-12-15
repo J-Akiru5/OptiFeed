@@ -43,8 +43,6 @@ export default async function PondSettingsPage() {
 		where: { pondId: pond.id },
 		select: {
 			id: true,
-			dailyCapG: true,
-			hopperCapacityG: true,
 			gramsPerSecond: true,
 		},
 	});
@@ -76,11 +74,8 @@ export default async function PondSettingsPage() {
 	const device = energyDevice
 		? buildPondDeviceConstraints({
 				deviceId: energyDevice.id,
-				configuredDailyCapG: energyDevice.dailyCapG,
-				hopperCapacityG: energyDevice.hopperCapacityG,
 				gramsPerSecond: energyDevice.gramsPerSecond,
 				maxDispenseMs: feedingLimits.maxDispenseMs,
-				dailyCapFactor: feedingLimits.dailyCapFactor,
 			})
 		: null;
 

@@ -9,7 +9,7 @@ import { syncDeviceGramsForPond } from "@/lib/feed-grams";
 import { setSchedulePause } from "@/lib/feed/commands";
 import { resolveDeviceDose } from "@/lib/feeding/derive";
 import { MAX_CSV_IMPORT_BYTES } from "@/lib/jobs/import-data";
-import { formatZodError, resolveDailyCapG, scheduleInputSchema } from "@/lib/limits";
+import { formatZodError, scheduleInputSchema } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { resolveCurrentSchedule } from "@/lib/schedule/resolve-current";
 import { getFeedingLimits } from "@/lib/settings/feeding-caps";
@@ -110,11 +110,6 @@ export async function updateScheduleCommand(
 		}
 
 		const limits = await getFeedingLimits();
-		const dailyCapG = resolveDailyCapG({
-			configuredCapG: device.dailyCapG,
-			hopperCapacityG: device.hopperCapacityG,
-			dailyCapFactor: limits.dailyCapFactor,
-		});
 
 		// The dose the feeder will run after this change (#430): the derived one
 		// when the pond has a sample, otherwise the dose it runs today. Checking
@@ -134,20 +129,12 @@ export async function updateScheduleCommand(
 			constraints: {
 				gramsPerSecond: device.gramsPerSecond,
 				maxDispenseMs: limits.maxDispenseMs,
-				effectiveDailyCapG: dailyCapG,
 			},
 		});
 		if (violation === "relay-time") {
 			return {
 				success: false,
 				error: `Feed amount of ${Math.round(effectiveGrams)} g would take more than ${limits.maxDispenseMs / 1000} s of relay time at ${device.gramsPerSecond} g/s. Add more meals per day or reduce the feed amount.`,
-			};
-		}
-		if (violation === "daily-ceiling") {
-			const scheduledDailyG = effectiveGrams * input.feedsPerDay;
-			return {
-				success: false,
-				error: `Schedule would dispense ${Math.round(scheduledDailyG)} g/day — over the ${Math.round(dailyCapG)} g/day limit. Lower feeds per day or the feed amount.`,
 			};
 		}
 
@@ -236,9 +223,9 @@ export async function updateScheduleCommand(
 /**
  * Apply a feeding schedule imported from a sheet (I-107). The canonical CSV the
  * preview produced is validated again here, never trusted, and the window and
- * meal count it describes go through `updateScheduleCommand`, so the daily cap,
- * the relay-time guard, the fallow check and the audit event all apply. The
- * feeding rate and the button feed amount are kept as they are.
+ * meal count it describes go through `updateScheduleCommand`, so the relay-time
+ * guard, the fallow check and the audit event all apply. The feeding rate and
+ * the button feed amount are kept as they are.
  */
 export async function importFeedingSchedule(csvData: string): Promise<UpdateScheduleResult> {
 	await requireWriteAccess();

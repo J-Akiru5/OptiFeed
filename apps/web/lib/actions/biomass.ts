@@ -12,7 +12,6 @@ import {
 	fishSampleRowSchema,
 	fishSamplesSchema,
 	formatZodError,
-	resolveDailyCapG,
 } from "@/lib/limits";
 import prisma from "@/lib/prisma";
 import { getDeviceStatusPolicy } from "@/lib/settings/device-status";
@@ -90,8 +89,6 @@ interface DoseDevice {
 	id: string;
 	gramsPerFeeding: number;
 	gramsPerSecond: number;
-	dailyCapG: number | null;
-	hopperCapacityG: number | null;
 }
 
 interface DoseDeviceRow extends DoseDevice {
@@ -114,16 +111,14 @@ const DEVICE_DOSE_SELECT = {
 	id: true,
 	gramsPerFeeding: true,
 	gramsPerSecond: true,
-	dailyCapG: true,
-	hopperCapacityG: true,
 	lastSeenAt: true,
 } as const;
 
 /**
  * Decide the dose a validated sample implies. Nothing is written here; every
  * safety gate the biomass path had before still runs in the same order:
- * configuration → feeder → live count → sanity bound → daily ceiling →
- * relay-time window → 50% one-step deviation.
+ * configuration → feeder → live count → sanity bound → relay-time window →
+ * 50% one-step deviation.
  */
 async function decideDoseFromValidatedSample(params: {
 	pond: PondDoseSettings;
@@ -204,35 +199,11 @@ async function decideDoseFromValidatedSample(params: {
 		};
 	}
 
-	// The daily ceiling is the only gram cap. feedGramsSchema is just the
-	// 5,000 g sanity bound, so a within-schema dose still has to fit the
-	// pond's daily allowance before it may move the device.
+	// No daily gram ceiling applies; feedGramsSchema is the 5,000 g sanity
+	// bound. The relay-time window (#430) is the next physical guard: a meal
+	// the feeder cannot finish is refused here too, so the auto-adjust can
+	// never push a dose the hardware cannot run in one relay window.
 	const feedingLimits = await getFeedingLimits();
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor: feedingLimits.dailyCapFactor,
-	});
-	const scheduledDailyG = newGrams * pond.feedsPerDay;
-	if (scheduledDailyG > dailyCapG + 0.05) {
-		return {
-			status: "rejected_out_of_range",
-			calculatedGrams: newGrams,
-			effectiveGrams: previousGrams,
-			reason: "recommendation would exceed the daily feed ceiling",
-			detail: {
-				autoAdjustRejected: true,
-				gramsProposed: newGrams,
-				gramsCurrent: device.gramsPerFeeding,
-				scheduledDailyG,
-				dailyCapG,
-			},
-		};
-	}
-
-	// The relay-time window (#430): a meal the feeder cannot finish is
-	// refused here too, so the auto-adjust can never push a dose the
-	// hardware cannot run in one relay window.
 	const maxDoseG = maxDosePerMealG({
 		gramsPerSecond: device.gramsPerSecond,
 		maxDispenseMs: feedingLimits.maxDispenseMs,

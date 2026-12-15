@@ -1,5 +1,4 @@
 import { ButtonFeedForm } from "@/components/ButtonFeedForm";
-import { DeviceDailyCapForm } from "@/components/DeviceDailyCapForm";
 import { DurationCalibrationForm } from "@/components/DurationCalibrationForm";
 import { HopperCalibrationForm } from "@/components/HopperCalibrationForm";
 import { type HopperFilterEchoReport, HopperFilterForm } from "@/components/HopperFilterForm";
@@ -28,11 +27,7 @@ import {
 	type DeviceSwitcherOption,
 } from "@/components/settings/device-settings-tabs";
 import { saveHopperFilterSettings } from "@/lib/actions/energy";
-import {
-	updateDeviceButtonFeed,
-	updateDeviceDailyCap,
-	updateDeviceSensorPolicy,
-} from "@/lib/actions/settings";
+import { updateDeviceButtonFeed, updateDeviceSensorPolicy } from "@/lib/actions/settings";
 import { getCurrentPermissions, writeCapabilities } from "@/lib/auth/permissions";
 import { canWrite } from "@/lib/auth/session";
 import { computeCalibrationDrift } from "@/lib/calibration/drift";
@@ -72,7 +67,6 @@ import {
 	Activity,
 	CalendarClock,
 	Cpu,
-	Gauge,
 	Hand,
 	History,
 	RefreshCw,
@@ -276,7 +270,6 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					gramsPerSecond: true,
 					gramsPerFeeding: true,
 					buttonFeedGrams: true,
-					dailyCapG: true,
 					lastCalibratedAt: true,
 					recalibrationIntervalDays: true,
 					tempOffsetC: true,
@@ -759,23 +752,6 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					feeding: (
 						<>
 							{!energyDevice && noDeviceState}
-							{/* Daily feed ceiling */}
-							{energyDevice && (
-								<DashboardSection
-									id="daily-ceiling"
-									title={t("dailyCeiling")}
-									description={t("dailyCeilingDesc")}
-									icon={Gauge}
-								>
-									<DeviceDailyCapForm
-										deviceId={energyDevice.id}
-										currentCapG={energyDevice.dailyCapG}
-										saveAction={updateDeviceDailyCap}
-										canWrite={can.canControlFeeder}
-									/>
-								</DashboardSection>
-							)}
-
 							{/* Physical button dose (#658) */}
 							{energyDevice && buttonFeedReport && (
 								<DashboardSection

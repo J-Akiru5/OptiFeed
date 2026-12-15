@@ -450,7 +450,6 @@ export function LogSampleForm({
 		// instead of silently borrowing another cause.
 		const skippedText: Record<string, string> = {
 			population: tLog("skippedPopulation"),
-			daily_cap: tLog("skippedDailyCap"),
 			relay_window: tLog("skippedRelayWindow"),
 			deviation: tLog("skippedDeviation"),
 			out_of_range: tLog("skippedOutOfRange"),

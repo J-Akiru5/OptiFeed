@@ -70,14 +70,14 @@ function ok(
 
 const SETTINGS: SearchRow[] = [
 	{
-		id: "settings:daily-feed-ceiling",
+		id: "settings:per-meal-ceiling",
 		group: "settings",
 		title: "",
-		titleKey: "search.settings.dailyFeedCeiling.title",
-		descriptionKey: "search.settings.dailyFeedCeiling.description",
+		titleKey: "search.settings.perMealCeiling.title",
+		descriptionKey: "search.settings.perMealCeiling.description",
 		keywords: ["ceiling", "cap", "limit", "takda"],
-		href: "/dashboard/settings/hardware#daily-ceiling",
-		settingTarget: "device-daily-ceiling",
+		href: "/dashboard/settings/hardware#calibration",
+		settingTarget: "calibration-form",
 		settingRoute: "/dashboard/settings/hardware",
 	},
 	{
@@ -305,8 +305,12 @@ describe("settings in the palette (#370)", () => {
 	it("finds 'feed ceiling' and shows the settings group", async () => {
 		await renderWithSettings();
 
-		expect(await screen.findByText("Daily feed ceiling")).toBeTruthy();
-		expect(screen.getByText("The most feed one feeder may dispense in a day.")).toBeTruthy();
+		expect(await screen.findByText("Per-meal feed ceiling")).toBeTruthy();
+		expect(
+			screen.getByText(
+				"The most feed one meal may dispense, set by the relay window and calibration.",
+			),
+		).toBeTruthy();
 		expect(screen.getByText("Settings")).toBeTruthy();
 	});
 
@@ -316,29 +320,29 @@ describe("settings in the palette (#370)", () => {
 		fireEvent.keyDown(document, { key: "k", ctrlKey: true });
 
 		expect(await screen.findByText("Suggested for you")).toBeTruthy();
-		expect(screen.queryByText("Daily feed ceiling")).toBeNull();
+		expect(screen.queryByText("Per-meal feed ceiling")).toBeNull();
 	});
 
 	it("opens the page and asks the highlight engine to ring the control", async () => {
 		await renderWithSettings();
 
-		fireEvent.click(await screen.findByText("Daily feed ceiling"));
+		fireEvent.click(await screen.findByText("Per-meal feed ceiling"));
 
 		expect(help.requestHelpTarget).toHaveBeenCalledWith(
-			"device-daily-ceiling",
+			"calibration-form",
 			"/dashboard/settings/hardware",
 		);
-		expect(navigation.push).toHaveBeenCalledWith("/dashboard/settings/hardware#daily-ceiling");
+		expect(navigation.push).toHaveBeenCalledWith("/dashboard/settings/hardware#calibration");
 	});
 
 	it("selects a settings row with Enter too", async () => {
 		const input = await renderWithSettings();
-		await screen.findByText("Daily feed ceiling");
+		await screen.findByText("Per-meal feed ceiling");
 
 		fireEvent.keyDown(input, { key: "Enter" });
 
 		expect(help.requestHelpTarget).toHaveBeenCalled();
-		expect(navigation.push).toHaveBeenCalledWith("/dashboard/settings/hardware#daily-ceiling");
+		expect(navigation.push).toHaveBeenCalledWith("/dashboard/settings/hardware#calibration");
 	});
 
 	it("matches a synonym that is not in the visible label", async () => {
@@ -346,6 +350,6 @@ describe("settings in the palette (#370)", () => {
 		const input = screen.getByRole("searchbox");
 		fireEvent.change(input, { target: { value: "takda" } });
 
-		expect(await screen.findByText("Daily feed ceiling")).toBeTruthy();
+		expect(await screen.findByText("Per-meal feed ceiling")).toBeTruthy();
 	});
 });

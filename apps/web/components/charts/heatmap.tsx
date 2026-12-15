@@ -29,7 +29,7 @@ export interface HeatmapProps extends ChartProps {
 	rows: HeatmapRow[];
 	/** Suffix shown in each cell's tooltip, e.g. `events`. */
 	unit?: string;
-	/** Force the top of the colour scale (for example a device's daily cap). */
+	/** Force the top of the colour scale (for example a target value). */
 	max?: number;
 	/** Localized legend words; the meaning is never carried by shade alone. */
 	legendLabels?: { less: string; more: string };

@@ -91,24 +91,21 @@ describe("normalisePredictionInputs", () => {
 });
 
 describe("clampPredictionGrams safety", () => {
-	it("never exceeds the device ceiling when the deviation floor is higher", () => {
-		// 24 meals/day shares the 2,000 g daily ceiling (83.3 g per meal), but
-		// the current value of 1000 g would put the ±50% floor at 500 g. Device
-		// safety must win.
-		const upper = predictionUpperBound(24, null);
-		const result = clampPredictionGrams(500, {
+	it("clamps above the 5,000 g sanity bound", () => {
+		const upper = predictionUpperBound();
+		const result = clampPredictionGrams(6000, {
 			feedsPerDay: 24,
 			hopperCapacityG: null,
-			currentGrams: 1000,
+			currentGrams: null,
 		});
 		expect(result.grams).toBeLessThanOrEqual(upper);
-		expect(result.grams).toBe(83.3);
+		expect(result.grams).toBe(5000);
 		expect(result.clamped).toBe(true);
 		expect(result.reasons).toContain("deviceLimit");
 	});
 
 	it("reports every reason that binds the value", () => {
-		const result = clampPredictionGrams(5000, {
+		const result = clampPredictionGrams(6000, {
 			feedsPerDay: 3,
 			hopperCapacityG: null,
 			currentGrams: 100,

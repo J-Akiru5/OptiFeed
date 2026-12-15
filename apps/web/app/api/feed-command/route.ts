@@ -14,7 +14,6 @@ import {
 	TEMP_OFFSET_C_MAX,
 	TEMP_OFFSET_C_MIN,
 	clamp,
-	resolveDailyCapG,
 } from "@/lib/limits";
 import { reportError } from "@/lib/observability";
 import prisma from "@/lib/prisma";
@@ -41,7 +40,6 @@ type DeviceConfig = {
 	waterTempExpected: boolean;
 	hopperExpected: boolean;
 	hopperCapacityG: number | null;
-	dailyCapG: number | null;
 	// #659: per-device hopper filter tuning; null keeps the firmware default.
 	hopperRefillMarginPct: number | null;
 	hopperRejectBelowCm: number | null;
@@ -68,10 +66,10 @@ function deviceConfig(device: DeviceConfig) {
 }
 
 /**
- * The 1.7.0 `config` object (I-100). Device values and the resolved daily
- * ceiling overlay the stored platform gates, then every value is clamped into
- * the envelope the firmware enforces. `rev` is a hash of the whole object, so
- * the heartbeat echo tells ops whether the unit applied this exact config.
+ * The 1.7.0 `config` object (I-100). Device values overlay the stored platform
+ * gates, then every value is clamped into the envelope the firmware enforces.
+ * `rev` is a hash of the whole object, so the heartbeat echo tells ops whether
+ * the unit applied this exact config.
  */
 async function firmwareConfigFor(device: DeviceConfig) {
 	const [feedingLimits, gates, deviceStatus, orgHopperLowPct] = await Promise.all([
@@ -82,12 +80,6 @@ async function firmwareConfigFor(device: DeviceConfig) {
 		// rather than aborting the whole poll response.
 		getOrgHopperLowPctForDevice(device),
 	]);
-
-	const dailyCapG = resolveDailyCapG({
-		configuredCapG: device.dailyCapG,
-		hopperCapacityG: device.hopperCapacityG,
-		dailyCapFactor: feedingLimits.dailyCapFactor,
-	});
 
 	return buildFirmwareConfig({
 		device: {
@@ -101,7 +93,6 @@ async function firmwareConfigFor(device: DeviceConfig) {
 			hopperExpected: device.hopperExpected,
 			hopperFullCm: device.hopperFullCm,
 			hopperEmptyCm: device.hopperEmptyCm,
-			dailyCapG,
 			maxDispenseMs: feedingLimits.maxDispenseMs,
 			// #659: only the keys this device has a value for are sent; the rest
 			// keep the firmware's compile-time default.
@@ -204,8 +195,7 @@ export const GET = withApi(
 			}
 
 			if (pendingRequest) {
-				// The 5,000 g clamp is a payload sanity bound, not a feed cap: the
-				// daily ceiling is enforced when the request is queued.
+				// The 5,000 g clamp is a payload sanity bound, not a feed cap.
 				const calibration = pendingRequest.kind === "calibration";
 
 				return Response.json({

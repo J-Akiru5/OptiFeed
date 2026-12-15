@@ -87,7 +87,6 @@ vi.mock("@/lib/actions/growth-plan", () => ({ applyGrowthPlan: vi.fn() }));
 vi.mock("@/lib/actions/growth-target", () => ({ clearGrowthTarget: vi.fn() }));
 vi.mock("@/lib/actions/settings", () => ({
 	updatePondSettings: vi.fn(),
-	updateDeviceDailyCap: vi.fn(),
 	updateDeviceButtonFeed: vi.fn(),
 	updateDeviceSensorPolicy: vi.fn(),
 }));
@@ -485,7 +484,6 @@ describe("dashboard home page", () => {
 				feedLevelPercent: 62,
 				feedLevelUpdatedAt: new Date(),
 				hopperCapacityG: 7000,
-				dailyCapG: 8000,
 				lastCalibratedAt: new Date("2026-10-01T00:00:00Z"),
 				recalibrationIntervalDays: 30,
 				tempOffsetC: -0.5,

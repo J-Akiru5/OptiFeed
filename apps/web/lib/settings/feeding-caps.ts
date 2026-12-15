@@ -6,40 +6,43 @@ import { cache } from "react";
  * Platform-wide feeding safety caps (decision E16, superadmin configuration
  * centre I-14).
  *
- * These are the two caps a platform admin may tighten when a deployment needs
- * a shorter relay run or a smaller daily allowance. They are deliberately
- * *ceilings only*: the hard-coded maxima in `lib/limits.ts` stay authoritative
- * and a stored value is always read through `min(stored, hardMax)`. A setting
- * can therefore never raise a dose above the firmware/server contract, even if
- * a row is edited by hand or written by an older build.
+ * The relay-time ceiling a platform admin may tighten when a deployment needs
+ * a shorter relay run. It is deliberately a *ceiling only*: the hard-coded
+ * maximum in `lib/limits.ts` stays authoritative and a stored value is always
+ * read through `min(stored, hardMax)`. A setting can therefore never raise a
+ * dose above the firmware/server contract, even if a row is edited by hand or
+ * written by an older build.
  *
- * Both the form and the action validate against the hard maxima; the readers
- * clamp as a second line of defence.
+ * Both the form and the action validate against the hard maximum; the reader
+ * clamps as a second line of defence.
  */
 
 export const FEEDING_CAPS_KEY = "feeding.limits";
 
-/** The absolute upper bounds. Nothing may exceed these. */
+/** The absolute upper bound. Nothing may exceed this. */
 export const FEEDING_CAPS_HARD_MAX = {
 	maxDispenseMs: MAX_DISPENSE_MS,
-	dailyCapFactor: 1,
 } as const;
 
 /** Lower bounds keep a lowered cap operationally usable. */
 export const FEEDING_CAPS_MIN = {
 	maxDispenseMs: 5_000,
-	dailyCapFactor: 0.1,
 } as const;
 
 export type FeedingCaps = {
 	maxDispenseMs: number;
+	/**
+	 * @deprecated The platform daily-cap factor was removed. Always 1; kept in
+	 * the shape only so #1046/#1047-owned files still typecheck until they are
+	 * reconciled.
+	 */
 	dailyCapFactor: number;
 };
 
-/** Defaults equal the hard maxima: untouched settings change no behaviour. */
+/** Defaults equal the hard maximum: untouched settings change no behaviour. */
 export const FEEDING_CAPS_DEFAULTS: FeedingCaps = {
 	maxDispenseMs: FEEDING_CAPS_HARD_MAX.maxDispenseMs,
-	dailyCapFactor: FEEDING_CAPS_HARD_MAX.dailyCapFactor,
+	dailyCapFactor: 1,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,7 +68,9 @@ function readNumber(
  *
  * Unknown shapes fall back to the defaults and out-of-range numbers are
  * clamped to `[min, hardMax]`. This is the "readers use min(setting, hardMax)"
- * rule and it is what makes a corrupt or hand-edited row harmless.
+ * rule and it is what makes a corrupt or hand-edited row harmless. A legacy
+ * `dailyCapFactor` in the stored row is ignored (readers receive 1) because the
+ * daily feed ceiling has been removed.
  */
 export function normalizeFeedingCaps(value: unknown): FeedingCaps {
 	const source = isRecord(value) ? value : {};
@@ -77,32 +82,20 @@ export function normalizeFeedingCaps(value: unknown): FeedingCaps {
 			FEEDING_CAPS_DEFAULTS.maxDispenseMs,
 			true,
 		),
-		dailyCapFactor: readNumber(
-			source.dailyCapFactor,
-			FEEDING_CAPS_MIN.dailyCapFactor,
-			FEEDING_CAPS_HARD_MAX.dailyCapFactor,
-			FEEDING_CAPS_DEFAULTS.dailyCapFactor,
-			false,
-		),
+		dailyCapFactor: 1,
 	};
 }
 
 /**
- * True when both values are inside the writable window. Used by the action
- * before saving so a request above a hard maximum is refused outright rather
- * than silently clamped.
+ * True when the value is inside the writable window. Used by the action before
+ * saving so a request above a hard maximum is refused outright rather than
+ * silently clamped.
  */
-export function isWithinFeedingCaps(value: {
-	maxDispenseMs: number;
-	dailyCapFactor: number;
-}): boolean {
+export function isWithinFeedingCaps(value: { maxDispenseMs: number }): boolean {
 	return (
 		Number.isInteger(value.maxDispenseMs) &&
 		value.maxDispenseMs >= FEEDING_CAPS_MIN.maxDispenseMs &&
-		value.maxDispenseMs <= FEEDING_CAPS_HARD_MAX.maxDispenseMs &&
-		Number.isFinite(value.dailyCapFactor) &&
-		value.dailyCapFactor >= FEEDING_CAPS_MIN.dailyCapFactor &&
-		value.dailyCapFactor <= FEEDING_CAPS_HARD_MAX.dailyCapFactor
+		value.maxDispenseMs <= FEEDING_CAPS_HARD_MAX.maxDispenseMs
 	);
 }
 

@@ -105,9 +105,8 @@ describe("updateScheduleCommand dose guard (#430)", () => {
 		expect(db.scheduleCommand.create).toHaveBeenCalledTimes(1);
 	});
 
-	it("refuses a dose that would break the daily ceiling", async () => {
-		// 1,000 g x 6 meals = 6,000 g/day, over the 5,000 g ceiling, while one
-		// meal still fits the relay window.
+	it("accepts a dose whose daily total exceeds the old ceiling when one meal fits the relay window", async () => {
+		// 1,000 g x 6 meals = 6,000 g/day; there is no daily gram ceiling.
 		mockResolveDose.mockResolvedValue({
 			status: "ready",
 			grams: 1000,
@@ -121,9 +120,8 @@ describe("updateScheduleCommand dose guard (#430)", () => {
 			feedsPerDay: 6,
 		});
 
-		expect(result.success).toBe(false);
-		expect(result.error).toContain("limit");
-		expect(db.scheduleCommand.create).not.toHaveBeenCalled();
+		expect(result.success).toBe(true);
+		expect(db.scheduleCommand.create).toHaveBeenCalledTimes(1);
 	});
 
 	it("falls back to the stored dose when no dose can be derived", async () => {

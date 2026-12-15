@@ -628,7 +628,6 @@ describe("the proposal card names the change for the newly exposed writes", () =
 		currentGrams: 120,
 		currentFeedsPerDay: 3,
 		currentRatePct: 2.5,
-		currentDailyCapG: 4000,
 		deviceOnline: true,
 	};
 	const NO_POND = {
@@ -638,7 +637,6 @@ describe("the proposal card names the change for the newly exposed writes", () =
 		currentGrams: null,
 		currentFeedsPerDay: null,
 		currentRatePct: null,
-		currentDailyCapG: null,
 		deviceOnline: null,
 	};
 

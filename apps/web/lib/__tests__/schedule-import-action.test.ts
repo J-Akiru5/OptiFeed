@@ -47,8 +47,6 @@ const device = {
 	buttonFeedGrams: 120,
 	gramsPerFeeding: 150,
 	gramsPerSecond: 10,
-	dailyCapG: 2000,
-	hopperCapacityG: null,
 	pond: { isFallow: false },
 };
 
@@ -119,13 +117,13 @@ describe("importFeedingSchedule", () => {
 		expect(prisma.scheduleCommand.create.mock.calls[0][0].data.feedingRatePct).toBe(2.5);
 	});
 
-	it("still goes through the daily cap of the shared schedule action", async () => {
-		// 3 meals of 150 g is 450 g/day; a 300 g hopper caps the day below that.
+	it("does not apply a daily cap to the imported schedule", async () => {
+		// 3 meals of 150 g is 450 g/day, which used to exceed a 300 g hopper cap.
 		prisma.energyDevice.findFirst.mockResolvedValue({ ...device, hopperCapacityG: 300 });
 
 		const result = await importFeedingSchedule(EVEN);
 
-		expect(result).toEqual({ success: false, error: expect.stringContaining("g/day limit") });
-		expect(prisma.scheduleCommand.create).not.toHaveBeenCalled();
+		expect(result).toEqual({ success: true, commandId: "cmd-1" });
+		expect(prisma.scheduleCommand.create).toHaveBeenCalledTimes(1);
 	});
 });

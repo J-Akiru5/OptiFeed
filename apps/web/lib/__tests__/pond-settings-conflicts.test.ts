@@ -19,11 +19,8 @@ import { describe, expect, it } from "vitest";
 function constraints(overrides: Partial<Parameters<typeof buildPondDeviceConstraints>[0]> = {}) {
 	return buildPondDeviceConstraints({
 		deviceId: "device-1",
-		configuredDailyCapG: 2000,
-		hopperCapacityG: null,
 		gramsPerSecond: 4,
 		maxDispenseMs: 300_000,
-		dailyCapFactor: 1,
 		...overrides,
 	});
 }
@@ -70,34 +67,12 @@ describe("buildPondFeedPreview", () => {
 });
 
 describe("buildPondDeviceConstraints", () => {
-	it("uses the stored ceiling when nothing lowers it", () => {
-		const caps = constraints();
-		expect(caps.effectiveDailyCapG).toBe(2000);
-		expect(caps.dailyCapSource).toBe("device");
-	});
-
-	it("defaults a missing ceiling to 2,000 g and still calls it a device limit", () => {
-		const caps = constraints({ configuredDailyCapG: null });
-		expect(caps.effectiveDailyCapG).toBe(2000);
-		expect(caps.dailyCapSource).toBe("device");
-	});
-
-	it("attributes a lowered platform factor to the platform", () => {
-		const caps = constraints({ dailyCapFactor: 0.5 });
-		expect(caps.effectiveDailyCapG).toBe(1000);
-		expect(caps.dailyCapSource).toBe("platform");
-	});
-
-	it("attributes a smaller hopper to the hopper", () => {
-		const caps = constraints({ hopperCapacityG: 1200 });
-		expect(caps.effectiveDailyCapG).toBe(1200);
-		expect(caps.dailyCapSource).toBe("hopper");
-	});
-
-	it("ignores a hopper larger than the configured ceiling", () => {
-		const caps = constraints({ hopperCapacityG: 5000 });
-		expect(caps.effectiveDailyCapG).toBe(2000);
-		expect(caps.dailyCapSource).toBe("device");
+	it("carries only the relay-window inputs (no daily ceiling)", () => {
+		expect(constraints()).toEqual({
+			deviceId: "device-1",
+			gramsPerSecond: 4,
+			maxDispenseMs: 300_000,
+		});
 	});
 });
 
@@ -106,45 +81,12 @@ describe("detectPondDeviceConflicts", () => {
 		expect(detectPondDeviceConflicts(preview(), constraints())).toEqual([]);
 	});
 
-	it("reports the daily ceiling only once the daily feed is over it", () => {
+	it("does not report a daily ceiling any more", () => {
 		// 2.001% of 100,000 g = 2,001 g/day; four meals keep each dose inside the
-		// relay window, so the daily ceiling is the only conflict.
-		const over = detectPondDeviceConflicts(
-			preview({ feedingRatePct: 2.001, feedsPerDay: 4 }),
-			constraints(),
-		);
-		expect(over).toHaveLength(1);
-		const [conflict] = over;
-		expect(conflict?.code).toBe("daily-ceiling");
-		expect(conflict?.field).toBe("feedingRatePct");
-		expect(conflict?.pondValueG).toBe(2001);
-		expect(conflict?.deviceValueG).toBe(2000);
-		expect(conflict?.href).toBe("/dashboard/settings/hardware#daily-ceiling");
-		expect(conflict?.canUsePondValue).toBe(true);
-		expect(conflict?.pondValueToApplyG).toBe(2001);
-	});
-
-	it("never offers a pond value above the hard safety maximum", () => {
-		const over = detectPondDeviceConflicts(
-			preview({ population: 1000, feedingRatePct: 10, feedsPerDay: 20 }),
-			constraints(),
-		);
-		const daily = over.find((conflict) => conflict.code === "daily-ceiling");
-		expect(daily?.aboveHardMax).toBe(true);
-		expect(daily?.canUsePondValue).toBe(false);
-		expect(daily?.pondValueToApplyG).toBeNull();
-	});
-
-	it("does not offer a device write when the platform or hopper sets the ceiling", () => {
-		for (const caps of [
-			constraints({ dailyCapFactor: 0.5 }),
-			constraints({ hopperCapacityG: 1200 }),
-		]) {
-			const over = detectPondDeviceConflicts(preview({ feedingRatePct: 2.001 }), caps);
-			const daily = over.find((conflict) => conflict.code === "daily-ceiling");
-			expect(daily?.canUsePondValue).toBe(false);
-			expect(daily?.pondValueToApplyG).toBeNull();
-		}
+		// relay window.
+		expect(
+			detectPondDeviceConflicts(preview({ feedingRatePct: 2.001, feedsPerDay: 4 }), constraints()),
+		).toEqual([]);
 	});
 
 	it("allows a meal exactly at the relay window", () => {
@@ -171,7 +113,6 @@ describe("detectPondDeviceConflicts", () => {
 
 describe("maxDosePerMealG and detectDoseViolation (#430)", () => {
 	const window = { gramsPerSecond: 4, maxDispenseMs: 300_000 };
-	const limits = { ...window, effectiveDailyCapG: 5000 };
 
 	it("computes the biggest dose the feeder can run in one meal", () => {
 		expect(maxDosePerMealG(window)).toBe(1200);
@@ -183,24 +124,22 @@ describe("maxDosePerMealG and detectDoseViolation (#430)", () => {
 	});
 
 	it("allows a dose exactly at the relay window", () => {
-		expect(detectDoseViolation({ grams: 1200, feedsPerDay: 2, constraints: limits })).toBeNull();
+		expect(detectDoseViolation({ grams: 1200, feedsPerDay: 2, constraints: window })).toBeNull();
 	});
 
-	it("reports the relay window before the daily ceiling", () => {
-		// 2,110 g per meal is over both limits; the window is the harder one.
-		expect(detectDoseViolation({ grams: 2110, feedsPerDay: 2, constraints: limits })).toBe(
+	it("reports a dose over the relay window", () => {
+		expect(detectDoseViolation({ grams: 2110, feedsPerDay: 2, constraints: window })).toBe(
 			"relay-time",
 		);
 	});
 
-	it("reports the daily ceiling for a dose the feeder can run but cannot afford", () => {
-		expect(detectDoseViolation({ grams: 1000, feedsPerDay: 6, constraints: limits })).toBe(
-			"daily-ceiling",
-		);
+	it("does not report a daily ceiling when no legacy cap is passed", () => {
+		// 6,000 g/day total, but one meal of 1,000 g fits the relay window.
+		expect(detectDoseViolation({ grams: 1000, feedsPerDay: 6, constraints: window })).toBeNull();
 	});
 
-	it("reports nothing for a dose that fits both limits", () => {
-		expect(detectDoseViolation({ grams: 923, feedsPerDay: 4, constraints: limits })).toBeNull();
+	it("reports nothing for a dose that fits the relay window", () => {
+		expect(detectDoseViolation({ grams: 923, feedsPerDay: 4, constraints: window })).toBeNull();
 	});
 });
 

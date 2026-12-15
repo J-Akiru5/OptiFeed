@@ -69,8 +69,6 @@ beforeEach(() => {
 	mockPond.findFirst.mockResolvedValue(POND as never);
 	mockDevice.findFirst.mockResolvedValue({
 		id: "device-1",
-		dailyCapG: 2000,
-		hopperCapacityG: null,
 		gramsPerSecond: 4,
 	} as never);
 	mockBiomass.findFirst.mockResolvedValue({ avgWeightKg: 1 } as never);
@@ -111,27 +109,15 @@ describe("updatePondSettings field validation", () => {
 });
 
 describe("updatePondSettings conflicts with the device", () => {
-	it("refuses a daily plan over the device ceiling and offers the pond value", async () => {
+	it("accepts a daily total above the old ceiling when each meal fits the relay window", async () => {
 		const { updatePondSettings } = await import("@/lib/actions/settings");
-		// 100 fish x 1 kg x 2.5% = 2,500 g/day, over the 2,000 g ceiling.
-		const result = await updatePondSettings("pond-1", 2.5, 2, 15, 100);
+		// 100 fish x 1 kg x 2.5% = 2,500 g/day (above the old 2,000 g ceiling),
+		// 2 meals = 1,250 g/meal > 1,200 g relay window, so use 3 meals:
+		// 833.3 g/meal, which fits. There is no daily gram ceiling any more.
+		const result = await updatePondSettings("pond-1", 2.5, 3, 15, 100);
 
-		expect(result.success).toBe(false);
-		if (!result.success) {
-			const daily = result.conflicts.find((conflict) => conflict.code === "daily-ceiling");
-			expect(daily).toMatchObject({
-				field: "feedingRatePct",
-				pondValueG: 2500,
-				deviceValueG: 2000,
-				canUsePondValue: true,
-				pondValueToApplyG: 2500,
-				href: "/dashboard/settings/hardware#daily-ceiling",
-			});
-			expect(result.error).toContain("2500");
-		}
-		expect(mockSync).not.toHaveBeenCalled();
-		expect(mockSchedule).not.toHaveBeenCalled();
-		expect(mockPond.update).not.toHaveBeenCalled();
+		expect(result).toEqual({ success: true });
+		expect(mockPond.update).toHaveBeenCalled();
 	});
 
 	it("refuses a meal the relay window cannot run and links to the calibration", async () => {

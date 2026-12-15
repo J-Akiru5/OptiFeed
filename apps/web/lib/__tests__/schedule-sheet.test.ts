@@ -1,19 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prisma, resolveActivePond, resolveCurrentSchedule } = vi.hoisted(() => ({
+const { prisma, resolveCurrentSchedule } = vi.hoisted(() => ({
 	prisma: { energyDevice: { findFirst: vi.fn() } },
 	resolveActivePond: vi.fn(),
 	resolveCurrentSchedule: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ default: prisma }));
-vi.mock("@/lib/auth/pond-access", () => ({ resolveActivePond }));
+vi.mock("@/lib/auth/pond-access", () => ({ resolveActivePond: vi.fn() }));
 vi.mock("@/lib/schedule/resolve-current", () => ({ resolveCurrentSchedule }));
-vi.mock("@/lib/settings/feeding-caps", () => ({
-	getFeedingLimits: vi.fn(async () => ({ dailyCapFactor: 1 })),
-}));
 
-import { buildScheduleRows, checkScheduleAgainstCap } from "@/lib/schedule/sheet";
+import { buildScheduleRows } from "@/lib/schedule/sheet";
 
 const at = (hours: number, minutes = 0) => new Date(Date.UTC(2024, 0, 1, hours, minutes));
 
@@ -83,41 +80,5 @@ describe("buildScheduleRows", () => {
 		const rows = await buildScheduleRows("pond-1");
 
 		expect(rows.map((row) => row.time)).toEqual(["22:00", "00:00", "02:00"]);
-	});
-});
-
-describe("checkScheduleAgainstCap", () => {
-	beforeEach(() => {
-		resolveActivePond.mockResolvedValue({ id: "pond-1" });
-		prisma.energyDevice.findFirst.mockResolvedValue({
-			dailyCapG: 1000,
-			hopperCapacityG: null,
-			gramsPerFeeding: 150,
-		});
-	});
-
-	it("is null for a farm without a pond", async () => {
-		resolveActivePond.mockResolvedValue(null);
-
-		expect(await checkScheduleAgainstCap("farm-1", 3)).toBeNull();
-	});
-
-	it("is null for a pond without a feeder", async () => {
-		prisma.energyDevice.findFirst.mockResolvedValue(null);
-
-		expect(await checkScheduleAgainstCap("farm-1", 3)).toBeNull();
-	});
-
-	it("stays within the cap at the limit and goes over one meal later", async () => {
-		expect(await checkScheduleAgainstCap("farm-1", 6)).toEqual({
-			feedsPerDay: 6,
-			dailyG: 900,
-			capG: 1000,
-			overCap: false,
-		});
-		expect(await checkScheduleAgainstCap("farm-1", 7)).toMatchObject({
-			dailyG: 1050,
-			overCap: true,
-		});
 	});
 });

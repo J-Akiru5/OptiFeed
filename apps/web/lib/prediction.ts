@@ -8,7 +8,6 @@ import {
 	MAX_ACCEPTED_FEED_GRAMS,
 	POPULATION_MAX,
 	POPULATION_MIN,
-	resolveDailyCapG,
 } from "@/lib/limits";
 import { calculateNextFeeding } from "@/lib/volumeCalc";
 
@@ -87,9 +86,13 @@ export interface PredictionInputs {
 	latestFcr: number | null;
 	currentGrams: number | null;
 	hopperCapacityG: number | null;
-	/** The pond's daily ceiling; null/undefined uses DEFAULT_DAILY_CAP_G. */
+	/**
+	 * @deprecated Ignored: the daily feed ceiling was removed. Kept optional so
+	 * #1046-owned callers that still pass it keep typechecking until they are
+	 * reconciled.
+	 */
 	dailyCapG?: number | null;
-	/** Platform safety multiplier; may only lower the ceiling. */
+	/** @deprecated Ignored: the platform daily-cap factor was removed. */
 	dailyCapFactor?: number;
 	lastSampleAt: Date | null;
 	isFallow?: boolean;
@@ -223,8 +226,6 @@ export function normalisePredictionInputs(inputs: PredictionInputs): PredictionI
 		latestFcr,
 		currentGrams,
 		hopperCapacityG,
-		dailyCapG: isFiniteNumber(inputs.dailyCapG) && inputs.dailyCapG > 0 ? inputs.dailyCapG : null,
-		dailyCapFactor: isFiniteNumber(inputs.dailyCapFactor) ? inputs.dailyCapFactor : 1,
 		lastSampleAt,
 		isFallow: Boolean(inputs.isFallow),
 		cycle: inputs.cycle ?? null,
@@ -232,31 +233,13 @@ export function normalisePredictionInputs(inputs: PredictionInputs): PredictionI
 }
 
 /**
- * Upper bound for per-meal grams: the daily ceiling spread across feedsPerDay.
- * The only gram cap is the daily ceiling; 5,000 g is a schema sanity bound, not
- * a per-dose cap. The ceiling is the pond's configured value (default 2,000 g),
- * optionally tightened by the platform factor, and never above the 5,000 g
- * daily guard.
+ * Upper bound for per-meal grams: the 5,000 g schema sanity bound.
+ *
+ * There is no daily gram ceiling; a dose is bounded only by this sanity guard,
+ * the ±50% change envelope and the feeder's relay-time check at dispatch.
  */
-export function predictionUpperBound(
-	feedsPerDay: number,
-	hopperCapacityG: number | null,
-	dailyCapG?: number | null,
-	dailyCapFactor = 1,
-): number {
-	const safeFeeds =
-		isFiniteNumber(feedsPerDay) && feedsPerDay > 0
-			? clamp(feedsPerDay, FEEDS_PER_DAY_MIN, FEEDS_PER_DAY_MAX)
-			: 0;
-	const dailyCapPerMeal =
-		safeFeeds > 0
-			? resolveDailyCapG({
-					configuredCapG: dailyCapG,
-					hopperCapacityG,
-					dailyCapFactor,
-				}) / safeFeeds
-			: MAX_ACCEPTED_FEED_GRAMS;
-	return Math.min(MAX_ACCEPTED_FEED_GRAMS, Math.max(1, dailyCapPerMeal));
+export function predictionUpperBound(): number {
+	return MAX_ACCEPTED_FEED_GRAMS;
 }
 
 interface SafetyEnvelope {
@@ -266,17 +249,9 @@ interface SafetyEnvelope {
 }
 
 function safetyEnvelope(
-	inputs: Pick<
-		PredictionInputs,
-		"feedsPerDay" | "hopperCapacityG" | "currentGrams" | "dailyCapG" | "dailyCapFactor"
-	>,
+	inputs: Pick<PredictionInputs, "feedsPerDay" | "hopperCapacityG" | "currentGrams">,
 ): SafetyEnvelope {
-	const upper = predictionUpperBound(
-		inputs.feedsPerDay,
-		inputs.hopperCapacityG,
-		inputs.dailyCapG,
-		inputs.dailyCapFactor,
-	);
+	const upper = predictionUpperBound();
 	const current = inputs.currentGrams;
 	const currentValid = isFiniteNumber(current) && current > 0;
 
@@ -287,24 +262,19 @@ function safetyEnvelope(
 	const min = Math.max(1, deviationMin);
 	const max = Math.min(upper, deviationMax);
 
-	// A tiny hopper can make the device cap stricter than the deviation floor.
-	// Device safety wins: collapse the envelope to the device ceiling rather
-	// than producing a value above the daily cap.
+	// The sanity bound can be stricter than the deviation floor; it wins.
 	return { min: Math.min(min, max), max, upper };
 }
 
 /**
  * Clamps a candidate per-meal grams value into the safe envelope:
- * [1, min(5,000, dailyCap/feedsPerDay)] ∩ [current × (1±50%)] when current is
- * valid. The only gram cap is the daily ceiling; 5,000 g is a sanity bound.
- * Returns the clamped value plus whether/how it was clamped.
+ * [1, 5,000] ∩ [current × (1±50%)] when current is valid. 5,000 g is the
+ * schema sanity bound; there is no daily ceiling. Returns the clamped value
+ * plus whether/how it was clamped.
  */
 export function clampPredictionGrams(
 	candidate: number,
-	inputs: Pick<
-		PredictionInputs,
-		"feedsPerDay" | "hopperCapacityG" | "currentGrams" | "dailyCapG" | "dailyCapFactor"
-	>,
+	inputs: Pick<PredictionInputs, "feedsPerDay" | "hopperCapacityG" | "currentGrams">,
 ): { grams: number; clamped: boolean; reasons: PredictionClampReason[] } {
 	const envelope = safetyEnvelope(inputs);
 	const reasons = new Set<PredictionClampReason>();
@@ -669,7 +639,7 @@ ${JSON.stringify(data, null, 2)}
 
 RULES:
 - Your "grams" value MUST be a number between safeMinimumGrams and safeMaximumGrams.
-- The safe envelope already enforces the device daily cap and the ±50% change limit. Do not argue with it.
+- The safe envelope already enforces the 5,000 g sanity bound and the ±50% change limit. Do not argue with it.
 - Prefer the standard formula baseline unless the FCR clearly justifies a small nudge (max ±15%).
 - Confidence "high" only when the sample is ≤21 days old AND an FCR value exists.
 - Confidence "medium" only when the sample is ≤42 days old.

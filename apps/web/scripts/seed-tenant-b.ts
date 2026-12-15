@@ -294,7 +294,6 @@ async function seedDevices(
 				hopperEmptyCm: 30,
 				hopperFullCm: 5,
 				hopperCapacityG: device.hopperCapacityG,
-				dailyCapG: 2000,
 				gramsPerSecond: 4,
 				lastCalibratedAt: new Date(now.getTime() - 12 * 24 * 60 * 60 * 1000),
 				recalibrationIntervalDays: 30,

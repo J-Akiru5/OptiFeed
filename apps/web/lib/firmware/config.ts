@@ -13,9 +13,9 @@
  *
  * Envelope rules (also enforced in the firmware):
  * - `min`/`max` per field is the outer bound a dashboard value can never leave;
- * - the daily ceiling (`max_grams_per_day`) is the only gram cap (E38);
- * - there is no per-dose cap: `max_grams_per_dose` is derived by the firmware as
- *   `min(max_grams_per_day, max_dispense_ms / 1000 * grams_per_second)`;
+ * - `max_grams_per_day` is the firmware's own envelope field; the dashboard no
+ *   longer sends a per-device daily ceiling, so the stored gate default (5,000)
+ *   stays in force until the firmware drops the field;
  * - `motor_min_pulse_ms` is the floor (issue #661): the shortest relay on-time
  *   the auger reliably turns. The firmware refuses a dose whose computed
  *   on-time is shorter with `dose_below_min_pulse` instead of energizing the
@@ -755,8 +755,6 @@ export interface DeviceConfigInput {
 	 */
 	waterTempExpected?: boolean | null;
 	hopperExpected?: boolean | null;
-	/** Resolved daily ceiling (`resolveDailyCapG`), already factor/hopper capped. */
-	dailyCapG: number;
 	/** Platform relay-time cap (`feeding.limits.maxDispenseMs`). */
 	maxDispenseMs: number;
 	/**
@@ -784,8 +782,8 @@ export interface BuildFirmwareConfigInput {
 /**
  * Build the `config` object for one device.
  *
- * Device values and the resolved daily ceiling are overlaid on the stored gate
- * values, then every field is clamped into the envelope one last time. The
+ * Device values are overlaid on the stored gate values, then every field is
+ * clamped into the envelope one last time. The
  * result is what the firmware validates, so a bad device row cannot raise a
  * bound; the firmware would reject it and keep last-good either way.
  */
@@ -811,7 +809,6 @@ export function buildFirmwareConfig(input: BuildFirmwareConfigInput): FirmwareCo
 	set("hopper_empty_cm", input.device.hopperEmptyCm);
 	setFlag("water_temp_expected", input.device.waterTempExpected);
 	setFlag("hopper_expected", input.device.hopperExpected);
-	set("max_grams_per_day", input.device.dailyCapG);
 	set("max_dispense_ms", input.device.maxDispenseMs);
 	set("weak_after_min", input.deviceStatus?.weakAfterMin);
 	set("offline_after_min", input.deviceStatus?.offlineAfterMin);

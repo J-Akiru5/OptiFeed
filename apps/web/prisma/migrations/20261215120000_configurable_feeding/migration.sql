@@ -92,12 +92,14 @@ CREATE INDEX IF NOT EXISTS "DeviceConfigVersion_deviceId_status_createdAt_idx"
   ON "DeviceConfigVersion"("deviceId", "status", "createdAt");
 
 ALTER TABLE "CalibrationRun" ADD COLUMN IF NOT EXISTS "feedProfileId" TEXT;
+ALTER TABLE "CalibrationRun" ADD COLUMN IF NOT EXISTS "feedRequestId" TEXT;
+ALTER TABLE "FeedRequest" ADD COLUMN IF NOT EXISTS "feedProfileId" TEXT;
 ALTER TABLE "ScheduleCommand" ADD COLUMN IF NOT EXISTS "configVersionId" TEXT;
 
 ALTER TABLE "FeedEvent" ADD COLUMN IF NOT EXISTS "feedProfileId" TEXT;
 ALTER TABLE "FeedEvent" ADD COLUMN IF NOT EXISTS "feedingScheduleId" TEXT;
 ALTER TABLE "FeedEvent" ADD COLUMN IF NOT EXISTS "calibrationRunId" TEXT;
-ALTER TABLE "FeedEvent" ADD COLUMN IF NOT EXISTS "classification" TEXT NOT NULL DEFAULT 'scheduled';
+ALTER TABLE "FeedEvent" ADD COLUMN IF NOT EXISTS "classification" TEXT NOT NULL DEFAULT 'legacy';
 ALTER TABLE "FeedEvent" ADD COLUMN IF NOT EXISTS "targetGrams" DOUBLE PRECISION;
 ALTER TABLE "FeedEvent" ADD COLUMN IF NOT EXISTS "targetDurationMs" INTEGER;
 ALTER TABLE "FeedEvent" ADD COLUMN IF NOT EXISTS "actualDurationMs" INTEGER;
@@ -141,6 +143,138 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'FeedEvent_calibrationRunId_fkey') THEN
     ALTER TABLE "FeedEvent" ADD CONSTRAINT "FeedEvent_calibrationRunId_fkey"
       FOREIGN KEY ("calibrationRunId") REFERENCES "CalibrationRun"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CalibrationRun_feedRequestId_fkey') THEN
+    ALTER TABLE "CalibrationRun" ADD CONSTRAINT "CalibrationRun_feedRequestId_fkey"
+      FOREIGN KEY ("feedRequestId") REFERENCES "FeedRequest"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'FeedRequest_feedProfileId_fkey') THEN
+    ALTER TABLE "FeedRequest" ADD CONSTRAINT "FeedRequest_feedProfileId_fkey"
+      FOREIGN KEY ("feedProfileId") REFERENCES "FeedProfile"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+  END IF;
+END $$;
+
+ALTER TABLE "FeedProfile" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "FeedingSchedule" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "FeedingAllocation" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "DeviceConfigVersion" ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'FeedProfile' AND policyname = 'tenant_app_feed_profile'
+  ) THEN
+    CREATE POLICY tenant_app_feed_profile ON "FeedProfile"
+      FOR ALL TO optifeed_app
+      USING (
+        EXISTS (
+          SELECT 1 FROM "Farm" f
+          WHERE f.id = "FeedProfile"."farmId"
+            AND f."ownerId" = ANY (string_to_array(current_setting('app.farm_ids', true), ','))
+        )
+      )
+      WITH CHECK (
+        EXISTS (
+          SELECT 1 FROM "Farm" f
+          WHERE f.id = "FeedProfile"."farmId"
+            AND f."ownerId" = ANY (string_to_array(current_setting('app.farm_ids', true), ','))
+        )
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'FeedingSchedule' AND policyname = 'tenant_app_feeding_schedule'
+  ) THEN
+    CREATE POLICY tenant_app_feeding_schedule ON "FeedingSchedule"
+      FOR ALL TO optifeed_app
+      USING (
+        EXISTS (
+          SELECT 1
+          FROM "EnergyDevice" d
+          JOIN "Pond" p ON p.id = d."pondId"
+          WHERE d.id = "FeedingSchedule"."deviceId"
+            AND p."ownerId" = ANY (string_to_array(current_setting('app.farm_ids', true), ','))
+        )
+      )
+      WITH CHECK (
+        EXISTS (
+          SELECT 1
+          FROM "EnergyDevice" d
+          JOIN "Pond" p ON p.id = d."pondId"
+          WHERE d.id = "FeedingSchedule"."deviceId"
+            AND p."ownerId" = ANY (string_to_array(current_setting('app.farm_ids', true), ','))
+        )
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'FeedingAllocation' AND policyname = 'tenant_app_feeding_allocation'
+  ) THEN
+    CREATE POLICY tenant_app_feeding_allocation ON "FeedingAllocation"
+      FOR ALL TO optifeed_app
+      USING (
+        EXISTS (
+          SELECT 1
+          FROM "FeedingSchedule" s
+          JOIN "EnergyDevice" d ON d.id = s."deviceId"
+          JOIN "Pond" p ON p.id = d."pondId"
+          WHERE s.id = "FeedingAllocation"."scheduleId"
+            AND p."ownerId" = ANY (string_to_array(current_setting('app.farm_ids', true), ','))
+        )
+      )
+      WITH CHECK (
+        EXISTS (
+          SELECT 1
+          FROM "FeedingSchedule" s
+          JOIN "EnergyDevice" d ON d.id = s."deviceId"
+          JOIN "Pond" p ON p.id = d."pondId"
+          WHERE s.id = "FeedingAllocation"."scheduleId"
+            AND p."ownerId" = ANY (string_to_array(current_setting('app.farm_ids', true), ','))
+        )
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'DeviceConfigVersion' AND policyname = 'tenant_app_device_config_version'
+  ) THEN
+    CREATE POLICY tenant_app_device_config_version ON "DeviceConfigVersion"
+      FOR ALL TO optifeed_app
+      USING (
+        EXISTS (
+          SELECT 1
+          FROM "EnergyDevice" d
+          JOIN "Pond" p ON p.id = d."pondId"
+          WHERE d.id = "DeviceConfigVersion"."deviceId"
+            AND p."ownerId" = ANY (string_to_array(current_setting('app.farm_ids', true), ','))
+        )
+      )
+      WITH CHECK (
+        EXISTS (
+          SELECT 1
+          FROM "EnergyDevice" d
+          JOIN "Pond" p ON p.id = d."pondId"
+          WHERE d.id = "DeviceConfigVersion"."deviceId"
+            AND p."ownerId" = ANY (string_to_array(current_setting('app.farm_ids', true), ','))
+        )
+      );
+  END IF;
+END $$;
+
+-- Explicit runtime-role grants for parity with the newer migrations. The role
+-- is created by the tenant-role phase-1 migration; guard for fresh tooling
+-- databases that only replay this migration in isolation.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'optifeed_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON
+      "FeedProfile", "FeedingSchedule", "FeedingAllocation", "DeviceConfigVersion"
+      TO optifeed_app;
   END IF;
 END $$;
 

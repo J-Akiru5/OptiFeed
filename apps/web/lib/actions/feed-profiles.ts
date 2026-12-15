@@ -60,8 +60,6 @@ async function writeContext(): Promise<{
 	farmId: string | null;
 	actorId: string;
 }> {
-	await requireWriteAccess();
-	await requirePermission("manage_schedule");
 	const ownerId = await getCurrentPondOwnerId();
 	const user = await getCurrentUser();
 	if (!user) throw new Error("Not authenticated.");
@@ -137,6 +135,8 @@ export async function listFeedProfiles(input?: {
 export async function createFeedProfile(
 	input: FeedProfileActionInput,
 ): Promise<FeedProfileActionResult> {
+	await requireWriteAccess();
+	await requirePermission("manage_schedule");
 	const { ownerId, farmId, actorId } = await writeContext();
 	if (!farmId) return { success: false, error: "Farm not found." };
 	const parsed = feedProfileMutationSchema.safeParse(input);
@@ -190,6 +190,8 @@ export async function updateFeedProfile(
 	feedProfileId: string,
 	input: FeedProfileActionInput,
 ): Promise<FeedProfileActionResult> {
+	await requireWriteAccess();
+	await requirePermission("manage_schedule");
 	const { ownerId, farmId, actorId } = await writeContext();
 	if (!farmId) return { success: false, error: "Farm not found." };
 	const parsed = feedProfileMutationSchema.safeParse(input);
@@ -256,6 +258,8 @@ export async function archiveFeedProfile(
 	feedProfileId: string,
 	deviceId?: string,
 ): Promise<FeedProfileActionResult> {
+	await requireWriteAccess();
+	await requirePermission("manage_schedule");
 	const { ownerId, farmId, actorId } = await writeContext();
 	if (!farmId) return { success: false, error: "Farm not found." };
 	if (!feedProfileId.trim()) return { success: false, error: "Feed profile not found." };
@@ -303,6 +307,8 @@ export async function archiveFeedProfile(
 export async function createCalibrationRun(
 	input: CalibrationRunInput,
 ): Promise<CalibrationRunActionResult> {
+	await requireWriteAccess();
+	await requirePermission("manage_schedule");
 	const { ownerId, farmId, actorId } = await writeContext();
 	if (!farmId) return { success: false, error: "Farm not found." };
 	const parsed = calibrationRunInputSchema.safeParse(input);
@@ -413,6 +419,8 @@ export async function listCalibrationRuns(
 export async function approveCalibrationRun(
 	calibrationRunId: string,
 ): Promise<CalibrationRunActionResult> {
+	await requireWriteAccess();
+	await requirePermission("manage_schedule");
 	const { ownerId, farmId, actorId } = await writeContext();
 	if (!farmId) return { success: false, error: "Farm not found." };
 	if (!calibrationRunId.trim()) {

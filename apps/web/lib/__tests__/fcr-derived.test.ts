@@ -101,9 +101,20 @@ describe("feedGivenKgInWindow (FCR scope)", () => {
 		expect(kg).toBeCloseTo(33, 10);
 		const where = prismaMock.aggregate.mock.calls[0][0].where;
 		expect(where.dataSource).toEqual({ notIn: ["seed", "synthetic"] });
+		expect(where.classification).toEqual({ not: "calibration" });
 		// Feed before the first sampling day and after the last one cannot enter.
 		expect(where.receivedAt.gte.toISOString()).toBe("2026-08-21T16:00:00.000Z");
 		expect(where.receivedAt.lt.toISOString()).toBe("2026-10-22T16:00:00.000Z");
+	});
+
+	it("keeps legacy and production rows but excludes calibration-only feeding", async () => {
+		prismaMock.findMany.mockResolvedValue([{ id: "device-1" }]);
+		prismaMock.aggregate.mockResolvedValue({ _sum: { grams: 10_000 } });
+		const kg = await feedGivenKgInWindow("pond-1", { from: null });
+		expect(kg).toBe(10);
+		const where = prismaMock.aggregate.mock.calls[0][0].where;
+		expect(where.classification).toEqual({ not: "calibration" });
+		expect(where.dataSource.notIn).toEqual(["seed", "synthetic"]);
 	});
 
 	it("does not query feed for a pond with no device", async () => {

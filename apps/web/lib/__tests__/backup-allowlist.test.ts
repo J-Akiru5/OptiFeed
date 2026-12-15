@@ -90,17 +90,39 @@ const FOREIGN_KEYS: Record<string, { column: string; table: string; nullable?: b
 		{ column: "deviceId", table: "EnergyDevice", nullable: true },
 	],
 	PondGrowthOverride: [{ column: "pondId", table: "Pond" }],
+	FeedProfile: [{ column: "farmId", table: "Farm" }],
 	FeedingEvent: [{ column: "deviceId", table: "Device" }],
-	FeedEvent: [{ column: "deviceId", table: "EnergyDevice" }],
-	FeedRequest: [{ column: "deviceId", table: "EnergyDevice" }],
+	FeedEvent: [
+		{ column: "deviceId", table: "EnergyDevice" },
+		{ column: "feedProfileId", table: "FeedProfile", nullable: true },
+		{ column: "feedingScheduleId", table: "FeedingSchedule", nullable: true },
+		{ column: "calibrationRunId", table: "CalibrationRun", nullable: true },
+	],
+	FeedRequest: [
+		{ column: "deviceId", table: "EnergyDevice" },
+		{ column: "feedProfileId", table: "FeedProfile", nullable: true },
+	],
 	DeviceStateEvent: [{ column: "deviceId", table: "EnergyDevice" }],
 	ScheduleCommand: [
 		{ column: "deviceId", table: "EnergyDevice" },
 		{ column: "pondId", table: "Pond" },
+		{ column: "configVersionId", table: "DeviceConfigVersion", nullable: true },
 	],
 	FeedLevelLog: [{ column: "deviceId", table: "EnergyDevice" }],
 	WaterTempLog: [{ column: "deviceId", table: "EnergyDevice" }],
-	CalibrationRun: [{ column: "deviceId", table: "EnergyDevice" }],
+	CalibrationRun: [
+		{ column: "deviceId", table: "EnergyDevice" },
+		{ column: "feedProfileId", table: "FeedProfile", nullable: true },
+		{ column: "feedRequestId", table: "FeedRequest", nullable: true },
+	],
+	FeedingSchedule: [
+		{ column: "deviceId", table: "EnergyDevice" },
+		{ column: "pondId", table: "Pond" },
+		{ column: "feedProfileId", table: "FeedProfile" },
+		{ column: "calibrationRunId", table: "CalibrationRun", nullable: true },
+	],
+	FeedingAllocation: [{ column: "scheduleId", table: "FeedingSchedule" }],
+	DeviceConfigVersion: [{ column: "deviceId", table: "EnergyDevice" }],
 };
 
 describe("export allow-list", () => {

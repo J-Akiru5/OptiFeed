@@ -514,8 +514,20 @@ export async function updateTenantPond(input: UpdateTenantPondInput): Promise<Po
 			});
 
 			// Queue the new schedule for every feeder on the pond; the device poll
-			// picks it up and acks it through the normal command path.
+			// picks it up and acks it through the normal command path. A feeder
+			// with configurable FeedingSchedule rows keeps that authoritative v2
+			// configuration instead of being overwritten by a legacy command.
 			for (const device of devices) {
+				const configurableSchedule = await (
+					tx as {
+						feedingSchedule?: {
+							findFirst: (args: unknown) => Promise<{ id: string } | null>;
+						};
+					}
+				).feedingSchedule
+					?.findFirst({ where: { deviceId: device.id }, select: { id: true } })
+					.catch(() => null);
+				if (configurableSchedule) continue;
 				const command = await tx.scheduleCommand.create({
 					data: {
 						deviceId: device.id,

@@ -134,7 +134,7 @@ describe("loop() decides whether a falling edge is a real press", () => {
 describe("the feed button is polled, not interrupt-driven", () => {
 	it("discards a candidate press before the relay energizes", () => {
 		const dispense = bodyOf(
-			"void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration) {",
+			"void dispenseFeed(float grams, const char* source, const String &requestId, bool calibration,",
 		);
 		expect(dispense).toContain("maskFeedButtonInterrupt();");
 		expect(dispense.indexOf("maskFeedButtonInterrupt();")).toBeLessThan(
@@ -191,7 +191,7 @@ describe("telemetry and the existing paths keep working", () => {
 		expect(download).not.toContain('dispenseFeed(cachedButtonFeedGrams, "button", String())');
 	});
 
-	it("is firmware 1.11.3", () => {
-		expect(firmware).toContain('#define FW_VERSION "1.11.3"');
+	it("is firmware 1.12.0", () => {
+		expect(firmware).toContain('#define FW_VERSION "1.12.0"');
 	});
 });

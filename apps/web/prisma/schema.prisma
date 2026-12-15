@@ -403,6 +403,7 @@ model FeedProfile {
 	calibrations     CalibrationRun[]
 	feedingSchedules FeedingSchedule[]
 	feedEvents       FeedEvent[]
+	feedRequests     FeedRequest[]
 
 	@@unique([farmId, name])
 	@@index([farmId, archivedAt])
@@ -525,7 +526,7 @@ model FeedEvent {
   feedProfileId        String?
   feedingScheduleId    String?
   calibrationRunId     String?
-  classification       String   @default("scheduled") // scheduled | manual | adjusted | calibration
+  classification       String   @default("legacy") // legacy | scheduled | manual | adjusted | calibration
   targetGrams          Float?
   targetDurationMs     Int?
   actualDurationMs     Int?
@@ -558,6 +559,9 @@ model FeedRequest {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   farmId    String? // immutable ownership stamp — no FK by design (survives farm lifecycle)
+  feedProfileId String?
+  feedProfile FeedProfile? @relation(fields: [feedProfileId], references: [id], onDelete: SetNull)
+  calibrationRuns CalibrationRun[]
 
   device EnergyDevice @relation(fields: [deviceId], references: [id])
 
@@ -1200,8 +1204,10 @@ model CalibrationRun {
   createdById          String?
   createdAt            DateTime        @default(now())
   feedProfileId        String?
+  feedRequestId        String?
   device               EnergyDevice    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   feedProfile          FeedProfile?    @relation(fields: [feedProfileId], references: [id], onDelete: SetNull)
+  feedRequest          FeedRequest?    @relation(fields: [feedRequestId], references: [id], onDelete: SetNull)
   feedingSchedules     FeedingSchedule[]
   feedEvents           FeedEvent[]
 

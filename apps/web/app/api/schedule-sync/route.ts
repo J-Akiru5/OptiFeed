@@ -150,6 +150,7 @@ export const GET = withApi(
 					status: { in: ["pending", "sent"] },
 				},
 				orderBy: { createdAt: "desc" },
+				include: { configVersion: true },
 			});
 
 			if (pendingCommand) {
@@ -163,6 +164,12 @@ export const GET = withApi(
 				});
 
 				if (marked.count > 0) {
+					if (pendingCommand.configVersionId) {
+						await prisma.deviceConfigVersion.update({
+							where: { id: pendingCommand.configVersionId },
+							data: { status: "sent" },
+						});
+					}
 					await prisma.deviceStateEvent.create({
 						data: {
 							deviceId: device.id,
@@ -176,6 +183,53 @@ export const GET = withApi(
 								feedingRatePct: pendingCommand.feedingRatePct,
 							},
 						},
+					});
+				}
+
+				const version = pendingCommand.configVersion;
+				if (version) {
+					const payload = version.payload as {
+						version?: number;
+						schema_version?: number;
+						paused?: boolean;
+						rev?: number;
+					};
+					const requiresV2 = payload.version === 2;
+					const paused = payload.paused === true;
+					if (requiresV2) {
+						return Response.json({
+							...timeSync,
+							// A v2 payload is never allowed to masquerade as a smaller
+							// legacy schedule. Legacy devices keep their last valid
+							// schedule until they can acknowledge schema v2.
+							schedule_changed: false,
+							paused,
+							command_id: pendingCommand.id,
+							schedule_start: null,
+							schedule_end: null,
+							feeds_per_day: 0,
+							feeding_rate_pct: null,
+							schema_version: 2,
+							requires_v2: true,
+							config_rev: version.version,
+							config_checksum: version.checksum,
+							config: payload,
+							...deviceConfig(device),
+						});
+					}
+					// Legacy-compatible v1: keep the flat fields the existing
+					// firmware understands and do NOT send a `config` object (old
+					// firmware would treat it as its scalar config contract).
+					return Response.json({
+						...timeSync,
+						schedule_changed: true,
+						paused,
+						command_id: pendingCommand.id,
+						schedule_start: paused ? null : formatTime(pendingCommand.scheduleStart),
+						schedule_end: paused ? null : formatTime(pendingCommand.scheduleEnd),
+						feeds_per_day: paused ? 0 : pendingCommand.feedsPerDay,
+						feeding_rate_pct: paused ? null : pendingCommand.feedingRatePct,
+						...deviceConfig(device),
 					});
 				}
 

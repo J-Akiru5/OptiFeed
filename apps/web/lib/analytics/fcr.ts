@@ -147,6 +147,7 @@ export async function feedGivenKgInWindow(
 			eventType: "feed_dispensed",
 			grams: { not: null },
 			dataSource: { notIn: [...FCR_EXCLUDED_DATA_SOURCES] },
+			classification: { not: "calibration" },
 			...(window.from || window.to || window.toExclusive
 				? {
 						receivedAt: {
@@ -380,6 +381,7 @@ export async function storedFcrCoverageForReport(
 						grams: { gt: 0 },
 						// Same scope as feedGivenKgInWindow: artefacts are not feed.
 						dataSource: { notIn: [...FCR_EXCLUDED_DATA_SOURCES] },
+						classification: { not: "calibration" },
 						receivedAt: { gte: new Date(from), lte: new Date(to) },
 					},
 				}),
@@ -435,6 +437,7 @@ export async function loadStoredFcrAssessments<T extends StoredFcrRow>(
 						grams: { gt: 0 },
 						// Same scope as feedGivenKgInWindow: artefacts are not feed.
 						dataSource: { notIn: [...FCR_EXCLUDED_DATA_SOURCES] },
+						classification: { not: "calibration" },
 						receivedAt: { gte: from, lte: to },
 					},
 					select: { receivedAt: true },

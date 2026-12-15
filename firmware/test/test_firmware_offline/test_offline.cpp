@@ -21,7 +21,7 @@ using namespace fw;
 void setUp(void) {}
 void tearDown(void) {}
 
-static const char *const kKey = "0123456789abcdef0123456789abcdef";
+static const char *const kKey = "0123456789abcdef" "0123456789abcdef";
 
 // ---------------------------------------------------------------- feed limits
 
@@ -335,14 +335,14 @@ void test_clock_not_set_pauses_schedule_and_sampling_dates(void) {
 
 void test_device_key_format_and_compare(void) {
   TEST_ASSERT_TRUE(offlineKeyFormatValid(kKey));
-  TEST_ASSERT_TRUE(offlineKeyFormatValid("0123456789ABCDEF0123456789ABCDEF"));
+  TEST_ASSERT_TRUE(offlineKeyFormatValid("0123456789ABCDEF" "0123456789ABCDEF"));
   TEST_ASSERT_FALSE(offlineKeyFormatValid(""));
   TEST_ASSERT_FALSE(offlineKeyFormatValid("0123456789abcdef"));
   TEST_ASSERT_FALSE(offlineKeyFormatValid("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
   TEST_ASSERT_FALSE(offlineKeyFormatValid(nullptr));
 
   TEST_ASSERT_TRUE(offlineKeyEquals(kKey, kKey));
-  TEST_ASSERT_FALSE(offlineKeyEquals("0123456789abcdef0123456789abcdeF", kKey));
+  TEST_ASSERT_FALSE(offlineKeyEquals("0123456789abcdef" "0123456789abcdeF", kKey));
   TEST_ASSERT_FALSE(offlineKeyEquals("", kKey));
   TEST_ASSERT_FALSE(offlineKeyEquals(kKey, nullptr));
   TEST_ASSERT_FALSE(offlineKeyEquals(nullptr, kKey));

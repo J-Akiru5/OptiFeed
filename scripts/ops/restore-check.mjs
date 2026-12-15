@@ -201,9 +201,7 @@ export const FOREIGN_KEYS = {
 		{ column: "feedProfileId", table: "FeedProfile", target: "id", nullable: true },
 		{ column: "feedRequestId", table: "FeedRequest", target: "id", nullable: true },
 	],
-	CalibrationTestSeries: [
-		{ column: "calibrationRunId", table: "CalibrationRun", target: "id" },
-	],
+	CalibrationTestSeries: [{ column: "calibrationRunId", table: "CalibrationRun", target: "id" }],
 	CalibrationSample: [{ column: "seriesId", table: "CalibrationTestSeries", target: "id" }],
 	FeedingSchedule: [
 		{ column: "deviceId", table: "EnergyDevice", target: "id" },

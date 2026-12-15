@@ -1,8 +1,9 @@
 # OptiFeed — Branch, CI and Deployment Workflow
 
-Last verified: 2026-11-04. Deployment policy set 2026-10-26 (section 1),
-reconciled across the repository on 2026-10-31 (#323), and reconfirmed by the
-owner on 2026-11-04: the repository allowlist is authoritative (D7).
+Last verified: 2026-12-15 (promotion #1045, section 10). Deployment policy set
+2026-10-26 (section 1), reconciled across the repository on 2026-10-31 (#323),
+and reconfirmed by the owner on 2026-11-04: the repository allowlist is
+authoritative (D7).
 
 This document is the operational contract for how code reaches staging and
 production. `CONTRIBUTING.md` covers the day-to-day developer workflow; this
@@ -322,7 +323,8 @@ setting **Allow GitHub Actions to create and approve pull requests** is enabled;
 the approval half of that setting is unused.
 
 The human gate is unchanged: `quality` must pass, the bot cannot approve or
-merge, and only Jeff merges `main`. The current release is PR #79.
+merge, and only Jeff merges `main`. The current release is PR #1045 (merged
+2026-12-15); PR #79 was the first bot-authored release PR.
 
 ### 5.5 Hotfix
 
@@ -441,16 +443,20 @@ so the human rule stands: no agent promotes `main` without that authorization.
 | `staging` build skips migrations | Verified | Deployment log: `[migrate] skipped (VERCEL_ENV=preview)` |
 | Allowlist matches this document | **Guarded in CI** | `scripts/ops/deployment-policy.mjs` runs inside `quality` and asserts the exact `git.deploymentEnabled` set (`main`/`staging` true, `*`/`**` false, every other branch false) plus this document's block |
 | Deployment Protection on previews | **Required — not verifiable from the repository** | Dashboard-only control: Vercel → project `opti-feed-web` → Settings → Deployment Protection → Vercel Authentication for Preview (section 2.1). The owner must enable and verify it |
-| Production approval gate | Configured on GitHub | `main` protection: PR required, 1 approval, `quality`, admins enforced |
+| Production approval gate | **Discrepancy found 2026-12-15 — not verified** | Documented as PR required, 1 approval, `quality`, admins enforced (section 9), but PR #1045 merged with **no recorded approving review**, and `GET /repos/J-Akiru5/OptiFeed/branches/main/protection` returns 404 to a non-admin token (GitHub also returns 404 when protection exists and the caller lacks admin, so the API cannot settle it). Owner must confirm the settings in the GitHub UI |
 | CI validates PRs into `develop`/`staging`/`main` | Verified | PR #50 `quality` pass; PR #51 `quality` pass |
 | CI validates pushes to `develop`/`staging`/`main` | Verified | Runs 39537076187 and 39538117781, both pass |
 | Firmware compiles | Verified | `Firmware` workflow `compile` success on `aa88ef2` and `6d858d6` |
-| Release PR is bot-authored | Verified | PR #79 author `app/github-actions`, `REVIEW_REQUIRED`, `quality` + `Firmware` + Vercel green |
-| Database migrations | Verified | `prisma migrate status`: 28/28 applied and schema up to date; production `migrate deploy` is a no-op |
+| Release PR is bot-authored | **Verified 2026-12-15** | PR **#1045** opened by `release-pr.yml` with author `app/github-actions` (same mechanism as #79); `quality` + `bundle budget + latency` + Vercel green |
+| Database migrations | **Verified 2026-12-15 — partly inferred** | 28/28 applied at v1.34.1; release #1045 added `apps/web/prisma/migrations/20261215120000_configurable_feeding` (prefix unique — the duplicate `20261104130000` pair predates this release and is already in `main`). Application in production is **inferred**, not observed: production builds run `prisma migrate deploy` and the build for `b2304fa9` succeeded; the build log and `_prisma_migrations` were not read |
 | `develop`/`staging` protection | Configured on GitHub | PR + `quality` + `bundle budget + latency`, no force push, no deletion, admins enforced |
 | Staging database | Shared with production **by decision** (section 6) | — |
 | Container image builds | **Configured, not yet observed** | `.github/workflows/docker.yml` runs `docker build` with the Dockerfile defaults (no push) when its inputs change; the first run happens after merge |
 | Production deploy executed | **Verified 2026-10-31** | v1.34.1 is live on `main` (PR #397) |
+| Production deploy executed (configurable feeding) | **Verified 2026-12-15** | PR **#1045** merged `staging` → `main` at **`b2304fa9`** (parent `3114cb3f`, the #1044 merge); Vercel status "Deployment has completed" (deployment `2Z63Qw5WM1CBE16v4e97DeUAksHH`); `https://pakaonai.syntaxure.dev/api/health` → `{"status":"ok"}`; `origin/main` and `origin/staging` trees identical (0 files differ) after the merge |
+| Pre-release database backup (section 5.3) | **Not met — owner action outstanding** | No pre-migration dump recorded for #1045. `docs/operations/backup-and-recovery.md` §4.1 (provider backup/PITR) is still entirely "Not verified" and issue **#672** is open. The CI `restore-drill.yml` passed for the candidate SHA (2026-12-15) but covers only the logical dump path against a disposable container, not a provider recovery point |
+| Pre-production smoke test (section 7) for the #1045 candidate | **Not run** | Recorded as not run rather than assumed; section 7 states a build that deployed is not a smoke test |
+| Promotion command (section 5.0) for #1045 | **Not verified** | PR merged by `Karlcalimotan`; no standing authorization for the OpenCode lead exists under `docs/missions/`. Record who commanded this promotion |
 
 Rows that described the pre-2026-10-26 configuration (`develop` deployed,
 `staging` did not) were removed on 2026-10-31 because the allowlist and the
@@ -467,7 +473,12 @@ promotion record contradict them; the history remains in Git.
    standing authorization recorded in `docs/missions/`.
 3. Confirm GitHub plan/permissions for required reviewers, if enforcement of a
    second human approval on `main` is required beyond the current settings.
-4. Revisit the shared staging/production database decision when real customer
+4. Confirm `main` branch protection is actually configured (section 9).
+   Observed 2026-12-15: `GET /repos/J-Akiru5/OptiFeed/branches/main/protection`
+   returns 404 to a non-admin token and PR #1045 merged with **no recorded
+   approving review** — either protection is off, it was bypassed, or the API
+   simply hides it from non-admins. Only the repository settings can settle it.
+5. Revisit the shared staging/production database decision when real customer
    data, external users, or paid tenants arrive (section 6).
 
 Completed on 2026-10-21: the three unused CI secrets

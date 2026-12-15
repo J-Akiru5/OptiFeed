@@ -57,6 +57,8 @@ export const EXPORT_TABLES = [
 	"FeedRequest",
 	"DeviceStateEvent",
 	"CalibrationRun",
+	"CalibrationTestSeries",
+	"CalibrationSample",
 	"FeedingSchedule",
 	"FeedingAllocation",
 	"FeedEvent",
@@ -125,6 +127,8 @@ export const PRIMARY_KEYS = {
 	FeedLevelLog: "id",
 	WaterTempLog: "id",
 	CalibrationRun: "id",
+	CalibrationTestSeries: "id",
+	CalibrationSample: "id",
 	FeedingSchedule: "id",
 	FeedingAllocation: "id",
 	AssistantAction: "id",
@@ -197,6 +201,10 @@ export const FOREIGN_KEYS = {
 		{ column: "feedProfileId", table: "FeedProfile", target: "id", nullable: true },
 		{ column: "feedRequestId", table: "FeedRequest", target: "id", nullable: true },
 	],
+	CalibrationTestSeries: [
+		{ column: "calibrationRunId", table: "CalibrationRun", target: "id" },
+	],
+	CalibrationSample: [{ column: "seriesId", table: "CalibrationTestSeries", target: "id" }],
 	FeedingSchedule: [
 		{ column: "deviceId", table: "EnergyDevice", target: "id" },
 		{ column: "pondId", table: "Pond", target: "id" },

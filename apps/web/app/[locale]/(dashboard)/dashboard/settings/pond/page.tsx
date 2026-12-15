@@ -57,17 +57,18 @@ export default async function PondSettingsPage() {
 
 	// `pond.*` goes stale when a device is paired (saves queue ScheduleCommands);
 	// prefer the newest pending/sent command, then the last applied one.
-	const [currentConfig, writeAccess, latestBiomass, feedingLimits, firmwareGates] = await Promise.all([
-		resolveCurrentSchedule(pond.id, energyDevice?.id ?? null),
-		hasPermission("manage_farms_ponds"),
-		prisma.biomassLog.findFirst({
-			where: { pondId: pond.id },
-			orderBy: { recordedAt: "desc" },
-			select: { avgWeightKg: true },
-		}),
-		getFeedingLimits(),
-		getFirmwareGates(),
-	]);
+	const [currentConfig, writeAccess, latestBiomass, feedingLimits, firmwareGates] =
+		await Promise.all([
+			resolveCurrentSchedule(pond.id, energyDevice?.id ?? null),
+			hasPermission("manage_farms_ponds"),
+			prisma.biomassLog.findFirst({
+				where: { pondId: pond.id },
+				orderBy: { recordedAt: "desc" },
+				select: { avgWeightKg: true },
+			}),
+			getFeedingLimits(),
+			getFirmwareGates(),
+		]);
 	const profile = parsePondProfile(pond.notificationPrefs);
 
 	// #828: the pond override form needs both layers: what the pond stores and

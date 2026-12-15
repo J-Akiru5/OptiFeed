@@ -7,7 +7,11 @@ import {
 } from "@/components/calibration/CalibrationNumberField";
 import { dashboardButtonPrimary } from "@/components/dashboard/dashboard-classes";
 import { useReportUnsavedChanges } from "@/components/settings/unsaved-changes";
-import { DAILY_CAP_MIN_G, DEFAULT_DAILY_CAP_G, MAX_FEED_GRAMS_PER_DAY_PER_DEVICE } from "@/lib/limits";
+import {
+	DAILY_CAP_MIN_G,
+	DEFAULT_DAILY_CAP_G,
+	MAX_FEED_GRAMS_PER_DAY_PER_DEVICE,
+} from "@/lib/limits";
 import { cn } from "@/lib/utils";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";

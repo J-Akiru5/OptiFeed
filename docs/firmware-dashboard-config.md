@@ -256,7 +256,10 @@ heartbeat) are preserved on save.
 
 Superadmin → Settings → **OTA rollout policy** (#660): the ten `ota_*` keys that
 previously had no surface, generated from `FIRMWARE_OTA_FIELDS` (a `surface: "ota"`
-marker on the same field table). They write through `setFirmwareOtaPolicy`, which
+marker on the same field table). This includes the maintenance window, entered as
+whole minutes after local midnight (`ota_window_start_min` / `ota_window_end_min`;
+defaults 600/900 = 10:00–15:00), and validated as a pair so the start is always
+before the end. They write through `setFirmwareOtaPolicy`, which
 merges into the same `firmware.gates` row, refuses any id outside the ten, refuses
 `ota_window_start_min >= ota_window_end_min` instead of letting
 `normalizeFirmwareValues` repair it to the defaults, and writes one

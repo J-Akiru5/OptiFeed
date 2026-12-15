@@ -4548,12 +4548,12 @@
 						"hint": "Buong minuto mula {min} hanggang {max}. Walang dose na naka-iskedyul nang ganito kalapit sa update."
 					},
 					"ota_window_start_min": {
-						"label": "Simula ng quiet window (minuto ng araw)",
-						"hint": "Buong minuto mula {min} hanggang {max}, binibilang mula hatinggabi. Dapat bago ang katapusan ng window."
+						"label": "Simula ng OTA window (minuto pagkatapos ng hatinggabi)",
+						"hint": "Buong minuto mula {min} hanggang {max}. 600 = 10:00 at 900 = 15:00. Dapat bago ang katapusan ng window."
 					},
 					"ota_window_end_min": {
-						"label": "Katapusan ng quiet window (minuto ng araw)",
-						"hint": "Buong minuto mula {min} hanggang {max}, binibilang mula hatinggabi. Dapat pagkatapos ng simula ng window."
+						"label": "Katapusan ng OTA window (minuto pagkatapos ng hatinggabi)",
+						"hint": "Buong minuto mula {min} hanggang {max}. 600 = 10:00 at 900 = 15:00. Dapat pagkatapos ng simula ng window."
 					},
 					"ota_min_free_heap_bytes": {
 						"label": "Pinakamababang libreng heap bago mag-update (bytes)",

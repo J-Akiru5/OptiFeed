@@ -4685,12 +4685,12 @@
 						"hint": "Bug-os nga minuto halin {min} tubtob {max}. Wala sing dose nga ginaschedule sa sini kalapit sa update."
 					},
 					"ota_window_start_min": {
-						"label": "Pagsugod sang quiet window (minuto sang adlaw)",
-						"hint": "Bug-os nga minuto halin {min} tubtob {max}, ginabilang halin sa tungang gab-i. Dapat una sa katapusan sang window."
+						"label": "Pagsugod sang OTA window (minuto pagkatapos sang tungang gab-i)",
+						"hint": "Bug-os nga minuto halin {min} tubtob {max}. 600 = 10:00 kag 900 = 15:00. Dapat una sa katapusan sang window."
 					},
 					"ota_window_end_min": {
-						"label": "Katapusan sang quiet window (minuto sang adlaw)",
-						"hint": "Bug-os nga minuto halin {min} tubtob {max}, ginabilang halin sa tungang gab-i. Dapat matapos pagkatapos sang pagsugod sang window."
+						"label": "Katapusan sang OTA window (minuto pagkatapos sang tungang gab-i)",
+						"hint": "Bug-os nga minuto halin {min} tubtob {max}. 600 = 10:00 kag 900 = 15:00. Dapat matapos pagkatapos sang pagsugod sang window."
 					},
 					"ota_min_free_heap_bytes": {
 						"label": "Pinakamababa nga libre nga heap bag-o mag-update (bytes)",

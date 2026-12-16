@@ -36,28 +36,66 @@ test.describe("QA release-critical flows", () => {
 		await login(page);
 		await page.goto("/en/dashboard/schedule");
 
-		// The responsive schedule page can expose the same editor slot more than
-		// once before hydration settles; scope every operation to the first
-		// visible editor rather than matching two nodes.
+		// The clean e2e fixture has no feed profile or approved calibration, and
+		// the Configurable Feeding panel only offers the schedule form once an
+		// active profile exists. Create both through the panel first.
+		const stamp = Date.now();
+		const feedName = `e2e-qa-feed-${stamp}`;
+		const scheduleName = `e2e-qa-schedule-${stamp}`;
+		await page.getByLabel("Profile name").fill(feedName);
+		await page.getByLabel(/Feed classification/).fill("grower");
+		await page.getByRole("button", { name: "Create feed profile" }).click();
+		await expect(page.getByText("Feed profile saved.")).toBeVisible({ timeout: 20_000 });
+
+		const profileCard = page.locator("li").filter({ hasText: feedName }).first();
+		await expect(profileCard).toBeVisible();
+		const selectForCalibration = profileCard.getByRole("button", {
+			name: "Select for calibration",
+		});
+		if ((await selectForCalibration.count()) > 0) await selectForCalibration.click();
+
+		await page.getByRole("button", { name: "Add calibration run" }).click();
+		await expect(
+			page.getByText("Calibration run recorded. Approve it before syncing schedules."),
+		).toBeVisible({ timeout: 20_000 });
+		await page.getByRole("button", { name: "Approve" }).click();
+		await expect(page.getByText("Calibration approved.")).toBeVisible({ timeout: 20_000 });
+
+		// Create the configurable schedule. Custom grams avoid needing a biomass
+		// sample in the fresh fixture, and 0.5% keeps the persisted rate value
+		// easy to distinguish from the form's 2% default.
+		await page.getByLabel("Feed profile").selectOption({ label: feedName });
+		await page.getByLabel("Schedule name").fill(scheduleName);
 		const feedingRate = page.locator("#feedingRate:visible").first();
 		await expect(feedingRate).toBeVisible();
-
-		// The seed's 3 % ration (6600 g/day) is above both the relay window and
-		// the device's 2000 g/day ceiling, so any save of the seeded values is
-		// correctly rejected. 0.5 % is a valid, runnable schedule and lets this
-		// test prove persistence rather than re-testing the safety guard.
 		await feedingRate.fill("0.5");
-		await page.getByRole("button", { name: "Save Changes" }).first().click();
+		await page.getByLabel("Allocation mode").selectOption("custom");
+		const grams = page.getByLabel("Grams");
+		await expect(grams).toHaveCount(2);
+		await grams.nth(0).fill("100");
+		await grams.nth(1).fill("100");
+		await page.getByRole("button", { name: "Create schedule" }).click();
+		await expect(page.getByText("Schedule saved and queued for device sync.")).toBeVisible({
+			timeout: 20_000,
+		});
 
-		await expect(page.getByText("Changes saved!")).toBeVisible({ timeout: 20_000 });
-
-		// Pending commands are part of the current schedule, so the value and
-		// the sync state must both survive a full server render.
+		// The saved schedule, its values, and the pending config version must
+		// all survive a full server render.
 		await page.reload();
-		await expect(
-			page.getByText("Pending device sync").filter({ visible: true }).first(),
-		).toBeVisible();
+		const savedRow = page.locator("li").filter({ hasText: scheduleName }).first();
+		await expect(savedRow).toBeVisible();
+		await expect(savedRow.getByText(/Total: 200 g\/day/)).toBeVisible();
+		await expect(page.getByText("Pending", { exact: true }).first()).toBeVisible();
+		await savedRow.getByRole("button", { name: "Edit" }).click();
 		await expect(page.locator("#feedingRate:visible").first()).toHaveValue("0.5");
+
+		// Leave no schedule behind for the next run: duplicate feeding times
+		// across enabled schedules are rejected by the config compiler.
+		await savedRow.getByRole("button", { name: "Delete" }).click();
+		await savedRow.getByRole("button", { name: "Confirm delete" }).click();
+		await expect(
+			page.getByText("Schedule deleted and configuration queued for device sync."),
+		).toBeVisible({ timeout: 20_000 });
 	});
 
 	test("03 — a biomass sample saves and is visible in growth", async ({ page }) => {

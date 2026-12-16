@@ -208,6 +208,7 @@ vi.mock("@/lib/pond-selection", () => ({
 			id: "pond-1",
 			name: "Pond A",
 			ownerId: "farm-1",
+			farmId: "farm-row-1",
 			population: 1200,
 			feedsPerDay: 3,
 			feedingRatePct: 3,
@@ -277,7 +278,9 @@ vi.mock("@/lib/prisma", () => ({
 			count: vi.fn(async () => 0),
 			groupBy: vi.fn(async () => []),
 			findMany: vi.fn(async () => []),
+			findFirst: vi.fn(async () => null),
 		},
+		calibrationTestSeries: { findFirst: vi.fn(async () => null) },
 		feedProfile: {
 			findMany: vi.fn(async () => []),
 			findFirst: vi.fn(async () => null),
@@ -285,6 +288,8 @@ vi.mock("@/lib/prisma", () => ({
 		feedingSchedule: {
 			findFirst: vi.fn(async () => null),
 		},
+		membership: { findMany: vi.fn(async () => []) },
+		organization: { findMany: vi.fn(async () => []) },
 		feedEvent: {
 			findFirst: vi.fn(async () => null),
 			findMany: vi.fn(async () => []),

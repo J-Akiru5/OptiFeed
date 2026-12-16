@@ -69,6 +69,8 @@
 			"allocationMode": "Allocation mode",
 			"modeEqual": "Equal split",
 			"modeCustom": "Custom grams per time",
+			"calibration": "Calibration run",
+			"autoCalibration": "Auto (latest approved)",
 			"days": "Days of week",
 			"allDays": "Every day",
 			"time": "Feeding time",
@@ -2305,6 +2307,37 @@
 		"appSettings": {
 			"title": "App & Hardware Settings",
 			"desc": "Manage your device configuration and network settings.",
+			"feedTypeCalibration": {
+				"title": "Active feed type calibration",
+				"desc": "The approved rate for the feed type this feeder is using. Configured feeding schedules use this calibration, not the legacy device motor rate below.",
+				"activeFeedType": "Active feed type",
+				"noFeedType": "No feed type",
+				"status": {
+					"calibrated": "Calibrated",
+					"uncalibrated": "Not calibrated",
+					"missingProfile": "No feed type"
+				},
+				"approvedRate": "Approved rate",
+				"rateValue": "{rate} g/s",
+				"notCalibrated": "Not calibrated for this feed type",
+				"notCalibratedHint": "No accepted calibration test exists for this feed type on this feeder yet.",
+				"missingProfile": "No active feed type is set for this farm yet.",
+				"missingProfileHint": "Choose a feed type from Feed Selection so its calibration can be shown here.",
+				"lastCalibrated": "Last calibrated",
+				"testBasis": "Test basis",
+				"testBasisValue": "{grams} g over {seconds} s",
+				"testSeries": "Test series",
+				"testSeriesValue": "{samples} samples · mean {mean} g · median {median} g · ± {plusMinus} g (± {plusMinusPct}%)",
+				"testSeriesValueNoSpread": "{samples} samples · mean {mean} g · median {median} g",
+				"feedSelectionLink": "Choose feed type",
+				"scheduleLink": "Per-feed calibration",
+				"adminLink": "Open admin calibration"
+			},
+			"deviceRate": {
+				"title": "Device motor rate (manual & legacy feeding)",
+				"desc": "Measure or set the feeder motor's grams per second for manual feeding and legacy schedules.",
+				"note": "Feed-type calibration is shown above. Changing this device motor rate does not change any feed-type calibration, and configured feeding schedules keep using their approved feed-type rate."
+			},
 			"deviceStatus": "Device Status",
 			"deviceStatusDesc": "Current status of your ESP32 feeder device.",
 			"deviceRecordId": "Device record ID",

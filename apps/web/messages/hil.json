@@ -69,6 +69,8 @@
 			"allocationMode": "Paagi sang allocation",
 			"modeEqual": "Pareho nga bahin",
 			"modeCustom": "Custom nga gram kada oras",
+			"calibration": "Calibration run",
+			"autoCalibration": "Auto (katapusan nga aprubado)",
 			"days": "Mga adlaw sang semana",
 			"allDays": "Adlaw-adlaw",
 			"time": "Oras sang pagpakaon",
@@ -2363,6 +2365,37 @@
 		"appSettings": {
 			"title": "Mga Setting sang App kag Hardware",
 			"desc": "Dumalaha ang konpigurasyon sang imo device kag mga setting sang network.",
+			"feedTypeCalibration": {
+				"title": "Kalibrasyon sang aktibo nga klase sang pagkaon",
+				"desc": "Ang aprubado nga rate para sa klase sang pagkaon nga ginagamit sang feeder. Ang mga naka-configure nga schedule sang pagpakaon nagagamit sini nga calibration, indi ang legacy nga motor rate sang device sa idalom.",
+				"activeFeedType": "Aktibo nga klase sang pagkaon",
+				"noFeedType": "Wala sing klase sang pagkaon",
+				"status": {
+					"calibrated": "Na-calibrate",
+					"uncalibrated": "Wala pa ma-calibrate",
+					"missingProfile": "Wala sing klase sang pagkaon"
+				},
+				"approvedRate": "Aprubado nga rate",
+				"rateValue": "{rate} g/s",
+				"notCalibrated": "Wala pa ma-calibrate para sa ini nga klase sang pagkaon",
+				"notCalibratedHint": "Wala pa sang aprubado nga test sang calibration para sa ini nga klase sang pagkaon sa sini nga feeder.",
+				"missingProfile": "Wala pa sing aktibo nga klase sang pagkaon nga naka-set para sa sini nga farm.",
+				"missingProfileHint": "Pili-a ang klase sang pagkaon sa Feed Selection agud makita ang iya calibration dinhi.",
+				"lastCalibrated": "Katapusan nga pag-calibrate",
+				"testBasis": "Base sang test",
+				"testBasisValue": "{grams} g sa sulod sang {seconds} s",
+				"testSeries": "Serye sang test",
+				"testSeriesValue": "{samples} ka sample · mean {mean} g · median {median} g · ± {plusMinus} g (± {plusMinusPct}%)",
+				"testSeriesValueNoSpread": "{samples} ka sample · mean {mean} g · median {median} g",
+				"feedSelectionLink": "Pili-a ang klase sang pagkaon",
+				"scheduleLink": "Calibration kada feed",
+				"adminLink": "Buksa ang admin calibration"
+			},
+			"deviceRate": {
+				"title": "Motor rate sang device (manual kag legacy nga pagpakaon)",
+				"desc": "Sukda ukon i-set ang grams per second sang motor sang feeder para sa manual nga pagpakaon kag legacy nga schedule.",
+				"note": "Ang kalibrasyon sang klase sang pagkaon makita sa ibabaw. Ang pagbag-o sang motor rate sang device dinhi indi magabag-o sang bisan ano nga kalibrasyon sang klase sang pagkaon, kag ang mga naka-configure nga schedule sang pagpakaon nagapadayon sa paggamit sang ila aprubado nga rate."
+			},
 			"deviceStatus": "Estado sang Device",
 			"deviceStatusDesc": "Kasamtangan nga estado sang imo ESP32 feeder device.",
 			"deviceRecordId": "ID sang Rekord sang Device",

@@ -18,7 +18,8 @@ const { db, mocks } = vi.hoisted(() => {
 			findMany: vi.fn(),
 			updateMany: vi.fn(),
 		},
-		scheduleCommand: { updateMany: vi.fn(), create: vi.fn() },
+		scheduleCommand: { updateMany: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
+		pond: { findUnique: vi.fn() },
 		deviceStateEvent: { create: vi.fn() },
 		$transaction: vi.fn(),
 	};
@@ -31,6 +32,7 @@ const { db, mocks } = vi.hoisted(() => {
 			getCurrentPondOwnerId: vi.fn(),
 			revalidatePath: vi.fn(),
 			resolveDeviceDose: vi.fn(),
+			updateScheduleCommand: vi.fn(),
 		},
 	};
 });
@@ -45,11 +47,15 @@ vi.mock("@/lib/settings/feeding-caps", () => ({
 	getFeedingLimits: vi.fn().mockResolvedValue({ maxDispenseMs: 300_000, dailyCapFactor: 1 }),
 }));
 vi.mock("@/lib/feeding/derive", () => ({ resolveDeviceDose: mocks.resolveDeviceDose }));
+vi.mock("@/lib/actions/schedule", () => ({
+	updateScheduleCommand: mocks.updateScheduleCommand,
+}));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 
 import {
 	createFeedingSchedule,
 	deleteFeedingSchedule,
+	forceResyncDeviceConfig,
 	getFeedingSchedule,
 	listDeviceConfigVersions,
 	listFeedingSchedules,
@@ -155,7 +161,15 @@ beforeEach(() => {
 	db.deviceConfigVersion.updateMany.mockResolvedValue({ count: 0 });
 	db.scheduleCommand.updateMany.mockResolvedValue({ count: 0 });
 	db.scheduleCommand.create.mockResolvedValue({ id: "cmd-1" });
+	db.scheduleCommand.findFirst.mockResolvedValue(null);
+	db.pond.findUnique.mockResolvedValue({
+		scheduleStart: new Date("1970-01-01T06:00:00.000Z"),
+		scheduleEnd: new Date("1970-01-01T18:00:00.000Z"),
+		feedsPerDay: 3,
+		feedingRatePct: 2.5,
+	});
 	db.deviceStateEvent.create.mockResolvedValue({});
+	mocks.updateScheduleCommand.mockResolvedValue({ success: true, commandId: "cmd-legacy-1" });
 });
 
 describe("feeding schedule actions", () => {
@@ -388,5 +402,150 @@ describe("feeding schedule actions", () => {
 		expect(await listFeedingSchedules("device-1")).toHaveLength(1);
 		expect(await getFeedingSchedule("sched-1")).toMatchObject({ id: "sched-1" });
 		expect(await listDeviceConfigVersions("device-1")).toHaveLength(1);
+	});
+});
+
+describe("forceResyncDeviceConfig", () => {
+	it("enforces write access and the schedule permission", async () => {
+		mocks.requireWriteAccess.mockRejectedValueOnce(new Error("Write access required"));
+		await expect(forceResyncDeviceConfig("device-1")).rejects.toThrow(/Write access required/);
+		expect(db.energyDevice.findFirst).not.toHaveBeenCalled();
+
+		mocks.requirePermission.mockRejectedValueOnce(new Error("Forbidden"));
+		await expect(forceResyncDeviceConfig("device-1")).rejects.toThrow("Forbidden");
+		expect(mocks.requirePermission).toHaveBeenCalledWith("manage_schedule");
+		expect(db.energyDevice.findFirst).not.toHaveBeenCalled();
+	});
+
+	it("rejects a device outside the owner scope", async () => {
+		db.energyDevice.findFirst.mockResolvedValueOnce(null);
+		expect(await forceResyncDeviceConfig("device-1")).toEqual({
+			success: false,
+			error: "Device not found or access denied.",
+		});
+		expect(db.feedingSchedule.findFirst).not.toHaveBeenCalled();
+		expect(db.scheduleCommand.create).not.toHaveBeenCalled();
+	});
+
+	it("rebuilds configurable schedules into a new config version and pending command", async () => {
+		db.feedingSchedule.findFirst.mockResolvedValue({ id: "sched-1" });
+		db.feedingSchedule.findMany.mockResolvedValue([scheduleRow()]);
+
+		const result = await forceResyncDeviceConfig("device-1");
+
+		expect(result).toEqual({
+			success: true,
+			commandId: "cmd-1",
+			version: 1,
+			requiresV2: false,
+		});
+		expect(db.deviceConfigVersion.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ deviceId: "device-1", version: 1 }),
+			}),
+		);
+		expect(db.scheduleCommand.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ configVersionId: "cv-1", status: "pending" }),
+			}),
+		);
+		expect(mocks.updateScheduleCommand).not.toHaveBeenCalled();
+		expect(mocks.revalidatePath).toHaveBeenCalledWith(
+			"/[locale]/(dashboard)/dashboard/schedule",
+			"page",
+		);
+	});
+
+	it("returns compile errors without revalidating", async () => {
+		db.feedingSchedule.findFirst.mockResolvedValue({ id: "sched-1" });
+		db.feedingSchedule.findMany.mockResolvedValue([scheduleRow()]);
+		db.calibrationRun.findFirst.mockResolvedValue(null);
+
+		const result = await forceResyncDeviceConfig("device-1");
+
+		expect(result).toEqual({
+			success: false,
+			error: expect.stringContaining("No approved calibration exists for Grower"),
+		});
+		expect(db.deviceConfigVersion.create).not.toHaveBeenCalled();
+		expect(db.scheduleCommand.create).not.toHaveBeenCalled();
+		expect(mocks.revalidatePath).not.toHaveBeenCalled();
+	});
+
+	it("falls back to the latest legacy command values when no configurable schedule exists", async () => {
+		db.feedingSchedule.findFirst.mockResolvedValue(null);
+		db.scheduleCommand.findFirst
+			.mockResolvedValueOnce({
+				scheduleStart: new Date("1970-01-01T07:05:00.000Z"),
+				scheduleEnd: new Date("1970-01-01T17:30:00.000Z"),
+				feedsPerDay: 4,
+				feedingRatePct: 3.5,
+			})
+			.mockResolvedValueOnce({
+				scheduleStart: new Date("1970-01-01T06:00:00.000Z"),
+				scheduleEnd: new Date("1970-01-01T18:00:00.000Z"),
+				feedsPerDay: 2,
+				feedingRatePct: 2,
+			});
+
+		const result = await forceResyncDeviceConfig("device-1");
+
+		expect(mocks.updateScheduleCommand).toHaveBeenCalledWith("pond-1", "device-1", {
+			scheduleStart: "07:05",
+			scheduleEnd: "17:30",
+			feedsPerDay: 4,
+			feedingRatePct: 3.5,
+			buttonFeedGrams: 80,
+		});
+		expect(result).toEqual({ success: true, commandId: "cmd-legacy-1" });
+		expect(db.deviceConfigVersion.create).not.toHaveBeenCalled();
+	});
+
+	it("uses the last applied command when there is no pending or sent command", async () => {
+		db.feedingSchedule.findFirst.mockResolvedValue(null);
+		db.scheduleCommand.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+			scheduleStart: new Date("1970-01-01T05:15:00.000Z"),
+			scheduleEnd: new Date("1970-01-01T19:45:00.000Z"),
+			feedsPerDay: 2,
+			feedingRatePct: 1.25,
+		});
+
+		await forceResyncDeviceConfig("device-1");
+
+		expect(mocks.updateScheduleCommand).toHaveBeenCalledWith("pond-1", "device-1", {
+			scheduleStart: "05:15",
+			scheduleEnd: "19:45",
+			feedsPerDay: 2,
+			feedingRatePct: 1.25,
+			buttonFeedGrams: 80,
+		});
+	});
+
+	it("falls back to pond defaults when the device has no schedule command yet", async () => {
+		db.feedingSchedule.findFirst.mockResolvedValue(null);
+		db.scheduleCommand.findFirst.mockResolvedValue(null);
+
+		await forceResyncDeviceConfig("device-1");
+
+		expect(mocks.updateScheduleCommand).toHaveBeenCalledWith("pond-1", "device-1", {
+			scheduleStart: "06:00",
+			scheduleEnd: "18:00",
+			feedsPerDay: 3,
+			feedingRatePct: 2.5,
+			buttonFeedGrams: 80,
+		});
+	});
+
+	it("propagates legacy update errors", async () => {
+		db.feedingSchedule.findFirst.mockResolvedValue(null);
+		mocks.updateScheduleCommand.mockResolvedValueOnce({
+			success: false,
+			error: "A schedule with more than one feed needs a non-zero feeding window",
+		});
+
+		expect(await forceResyncDeviceConfig("device-1")).toEqual({
+			success: false,
+			error: "A schedule with more than one feed needs a non-zero feeding window",
+		});
 	});
 });

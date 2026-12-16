@@ -21,6 +21,7 @@ const actionMocks = vi.hoisted(() => ({
 	updateFeedingSchedule: vi.fn(),
 	setFeedingScheduleEnabled: vi.fn(),
 	deleteFeedingSchedule: vi.fn(),
+	forceResyncDeviceConfig: vi.fn(),
 }));
 
 vi.mock("@/lib/actions/feed-profiles", () => ({
@@ -35,6 +36,7 @@ vi.mock("@/lib/actions/feeding-schedules", () => ({
 	updateFeedingSchedule: actionMocks.updateFeedingSchedule,
 	setFeedingScheduleEnabled: actionMocks.setFeedingScheduleEnabled,
 	deleteFeedingSchedule: actionMocks.deleteFeedingSchedule,
+	forceResyncDeviceConfig: actionMocks.forceResyncDeviceConfig,
 }));
 
 import {
@@ -152,6 +154,11 @@ beforeEach(() => {
 		requiresV2: true,
 	});
 	actionMocks.deleteFeedingSchedule.mockResolvedValue({ success: true, version: 1 });
+	actionMocks.forceResyncDeviceConfig.mockResolvedValue({
+		success: true,
+		version: 3,
+		requiresV2: false,
+	});
 });
 
 afterEach(() => {
@@ -168,6 +175,13 @@ describe("ConfigurableFeedingPanel", () => {
 		expect(screen.getAllByText(/Every day/).length).toBeGreaterThan(0);
 		expect(screen.getByText("Acknowledged", { selector: "span" })).toBeInTheDocument();
 		expect(screen.getByText("Schema v2", { exact: false })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Force Resync" })).toBeEnabled();
+		expect(document.querySelector('[data-help="schedule-editor"]')).not.toBeNull();
+		expect(document.querySelector('[data-help="schedule-save"]')).not.toBeNull();
+		expect(screen.getByLabelText("Daily feeding rate (% of biomass)")).toHaveAttribute(
+			"id",
+			"feedingRate",
+		);
 	});
 
 	it("creates, edits and archives a feed profile", async () => {
@@ -318,6 +332,45 @@ describe("ConfigurableFeedingPanel", () => {
 		expect(refresh).toHaveBeenCalled();
 	});
 
+	it("forces a configuration resync for the device and refreshes", async () => {
+		actionMocks.forceResyncDeviceConfig.mockResolvedValue({
+			success: true,
+			version: 4,
+			requiresV2: true,
+		});
+		renderPanel();
+		const button = screen.getByRole("button", { name: "Force Resync" });
+		expect(button).toBeEnabled();
+		fireEvent.click(button);
+		await waitFor(() =>
+			expect(actionMocks.forceResyncDeviceConfig).toHaveBeenCalledWith("device-1"),
+		);
+		expect(await screen.findByText("Changes saved!")).toBeInTheDocument();
+		expect(await screen.findByText(/firmware schema v2/)).toBeInTheDocument();
+		expect(refresh).toHaveBeenCalled();
+	});
+
+	it("shows Force Resync server errors without refreshing", async () => {
+		actionMocks.forceResyncDeviceConfig.mockResolvedValue({
+			success: false,
+			error: "No approved calibration exists for Grower on this feeder.",
+		});
+		renderPanel();
+		fireEvent.click(screen.getByRole("button", { name: "Force Resync" }));
+		expect(
+			await screen.findByText("No approved calibration exists for Grower on this feeder."),
+		).toBeInTheDocument();
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("shows thrown Force Resync errors", async () => {
+		actionMocks.forceResyncDeviceConfig.mockRejectedValue(new Error("Forbidden"));
+		renderPanel();
+		fireEvent.click(screen.getByRole("button", { name: "Force Resync" }));
+		expect(await screen.findByText("Forbidden")).toBeInTheDocument();
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
 	it("shows readable server errors for profile, calibration and schedule failures", async () => {
 		actionMocks.createFeedProfile.mockResolvedValue({ success: false, error: "Duplicate name." });
 		actionMocks.createCalibrationRun.mockResolvedValue({
@@ -358,6 +411,7 @@ describe("ConfigurableFeedingPanel", () => {
 		expect(screen.getAllByText("No feed profiles yet", { exact: false }).length).toBeGreaterThan(0);
 		expect(screen.queryByRole("button", { name: "Create feed profile" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Create schedule" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Force Resync" })).toBeDisabled();
 		expect(screen.getByText("No configuration version has been queued yet.")).toBeInTheDocument();
 	});
 

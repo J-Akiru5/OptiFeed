@@ -124,13 +124,26 @@ describe("normalizeFirmwareValues", () => {
 
 	it("clamps an out-of-range stored value into the envelope", () => {
 		const value = normalizeFirmwareValues({
-			min_dispense_gap_s: 0,
+			min_dispense_gap_s: -5,
 			max_dispenses_per_hour: 99,
 			max_grams_per_day: 999_999,
 		});
 		expect(value.min_dispense_gap_s).toBe(1);
 		expect(value.max_dispenses_per_hour).toBe(60);
 		expect(value.max_grams_per_day).toBe(50_000);
+	});
+
+	it("preserves 0 as unlimited for the four per-device limits", () => {
+		const value = normalizeFirmwareValues({
+			min_dispense_gap_s: 0,
+			max_dispenses_per_hour: 0,
+			max_dispense_ms: 0,
+			motor_min_pulse_ms: 0,
+		});
+		expect(value.min_dispense_gap_s).toBe(0);
+		expect(value.max_dispenses_per_hour).toBe(0);
+		expect(value.max_dispense_ms).toBe(0);
+		expect(value.motor_min_pulse_ms).toBe(0);
 	});
 
 	it("repairs inverted hopper geometry and an inverted OTA window", () => {
@@ -146,16 +159,34 @@ describe("normalizeFirmwareValues", () => {
 		expect(value.ota_window_end_min).toBe(900);
 	});
 
-	it("clamps a stored motor floor instead of sending 0 to the device (#661)", () => {
-		// 0 would disable the floor on the device; the server never sends it.
-		expect(normalizeFirmwareValues({ motor_min_pulse_ms: 0 }).motor_min_pulse_ms).toBe(50);
+	it("preserves 0 as no motor floor and clamps positive values", () => {
+		expect(normalizeFirmwareValues({ motor_min_pulse_ms: 0 }).motor_min_pulse_ms).toBe(0);
+		expect(normalizeFirmwareValues({ motor_min_pulse_ms: 49 }).motor_min_pulse_ms).toBe(50);
 		expect(normalizeFirmwareValues({ motor_min_pulse_ms: 5000 }).motor_min_pulse_ms).toBe(2000);
-		// Absent: the compile-time default, never 0.
+		// Absent: the compile-time default.
 		expect(normalizeFirmwareValues({}).motor_min_pulse_ms).toBe(250);
 	});
 });
 
 describe("buildFirmwareConfig", () => {
+	it("passes 0 through as unlimited for the four per-device limits", () => {
+		const config = build(
+			{ maxDispenseMs: 0 },
+			{
+				...FIRMWARE_DEFAULTS,
+				min_dispense_gap_s: 0,
+				max_dispenses_per_hour: 0,
+				motor_min_pulse_ms: 0,
+			},
+		);
+		expect(config).toMatchObject({
+			min_dispense_gap_s: 0,
+			max_dispenses_per_hour: 0,
+			max_dispense_ms: 0,
+			motor_min_pulse_ms: 0,
+		});
+	});
+
 	it("sends a versioned object with every field inside its envelope", () => {
 		const config = build();
 		expect(config.version).toBe(FIRMWARE_CONFIG_VERSION);

@@ -20,14 +20,15 @@ import {
  *   1. Firmware field defaults / stored `firmware.gates` values establish the
  *      baseline (6/hour, 10 s gap, 300000 ms relay, 250 ms motor floor).
  *   2. Optional per-device `EnergyDevice` columns override that baseline when
- *      non-null. Values are clamped to the shared firmware envelope as a
- *      second line of defence (the write action validates strictly first).
- *   3. Platform `feeding.limits.maxDispenseMs` is a ceiling on the resolved
- *      relay time (it can only lower it).
+ *      non-null. 0 is the explicit unlimited/no-minimum sentinel on every
+ *      field; positive values are clamped to the shared firmware envelope as
+ *      a second line of defence (the write action validates strictly first).
+ *   3. Platform `feeding.limits.maxDispenseMs` is a ceiling on a positive
+ *      resolved relay time; an explicit per-device 0 is unlimited.
  *
- * `maxDispensesPerHour = 0` is an explicit unlimited sentinel; every consumer
- * must treat 0 as unlimited, never as "none allowed". The legacy daily feed
- * ceiling was removed by PR #1053 and is not resolved or enforced here.
+ * Every consumer must treat 0 as unlimited/no minimum, never as "none
+ * allowed". The legacy daily feed ceiling was removed by PR #1053 and is not
+ * resolved or enforced here.
  */
 
 export interface DeviceDispensingLimitColumns {
@@ -51,11 +52,11 @@ export interface DispensingLimitsInput {
 export interface ResolvedDispensingLimits {
 	/** Effective dispenses per rolling hour; 0 = unlimited. */
 	maxDispensesPerHour: number;
-	/** Minimum seconds between dispenses. */
+	/** Minimum seconds between dispenses; 0 = no minimum. */
 	minDispenseGapS: number;
-	/** Effective maximum relay on-time per dose, after the platform ceiling. */
+	/** Effective maximum relay on-time per dose; 0 = no relay-time cap. */
 	maxDispenseMs: number;
-	/** Minimum relay pulse the auger reliably turns. */
+	/** Minimum relay pulse the auger reliably turns; 0 = no floor. */
 	motorMinPulseMs: number;
 }
 
@@ -70,19 +71,19 @@ export const DISPENSING_LIMIT_CONSTRAINTS = {
 		min: MIN_DISPENSE_GAP_S_MIN,
 		max: MIN_DISPENSE_GAP_S_MAX,
 		defaultValue: DEFAULT_MIN_DISPENSE_GAP_S,
-		unlimitedAtZero: false,
+		unlimitedAtZero: true,
 	},
 	maxDispenseMs: {
 		min: MAX_DISPENSE_MS_MIN,
 		max: MAX_DISPENSE_MS,
 		defaultValue: DEFAULT_DEVICE_MAX_DISPENSE_MS,
-		unlimitedAtZero: false,
+		unlimitedAtZero: true,
 	},
 	motorMinPulseMs: {
 		min: MOTOR_MIN_PULSE_MS_MIN,
 		max: MOTOR_MIN_PULSE_MS_MAX,
 		defaultValue: DEFAULT_MOTOR_MIN_PULSE_MS,
-		unlimitedAtZero: false,
+		unlimitedAtZero: true,
 	},
 } as const;
 
@@ -105,12 +106,15 @@ function resolveOverride(
 	fallback: number,
 	min: number,
 	max: number,
+	unlimitedAtZero: boolean,
 ): number {
 	const candidate = finiteNumberOrNull(override);
 	if (candidate === null) {
 		return clampNumber(Math.round(fallback), min, max);
 	}
-	return clampNumber(Math.round(candidate), min, max);
+	const rounded = Math.round(candidate);
+	if (unlimitedAtZero && rounded === 0) return 0;
+	return clampNumber(rounded, min, max);
 }
 
 /**
@@ -136,25 +140,32 @@ export function resolveDispensingLimits(input: DispensingLimitsInput): ResolvedD
 		gates.max_dispenses_per_hour,
 		DISPENSING_LIMIT_CONSTRAINTS.maxDispensesPerHour.min,
 		MAX_DISPENSES_PER_HOUR_MAX,
+		true,
 	);
 	const minDispenseGapS = resolveOverride(
 		device.minDispenseGapS,
 		gates.min_dispense_gap_s,
 		MIN_DISPENSE_GAP_S_MIN,
 		MIN_DISPENSE_GAP_S_MAX,
+		true,
 	);
 	const deviceMaxDispenseMs = resolveOverride(
 		device.maxDispenseMs,
 		gates.max_dispense_ms,
 		MAX_DISPENSE_MS_MIN,
 		MAX_DISPENSE_MS,
+		true,
 	);
-	const maxDispenseMs = Math.min(deviceMaxDispenseMs, platformMaxDispenseMs);
+	// An explicit 0 on the device is unlimited and is not lowered by the
+	// platform ceiling; null/positive values still use the platform ceiling.
+	const maxDispenseMs =
+		deviceMaxDispenseMs === 0 ? 0 : Math.min(deviceMaxDispenseMs, platformMaxDispenseMs);
 	const motorMinPulseMs = resolveOverride(
 		device.motorMinPulseMs,
 		gates.motor_min_pulse_ms,
 		MOTOR_MIN_PULSE_MS_MIN,
 		MOTOR_MIN_PULSE_MS_MAX,
+		true,
 	);
 
 	return {
@@ -169,9 +180,9 @@ export function resolveDispensingLimits(input: DispensingLimitsInput): ResolvedD
 export function dispensingLimitError(field: DispensingLimitField): string {
 	const rule = DISPENSING_LIMIT_CONSTRAINTS[field];
 	if (field === "maxDispensesPerHour") {
-		return `${field} must be a whole number from 0 (unlimited) to ${rule.max}, or null for the default.`;
+		return `${field} must be 0 (unlimited), a whole number from 1 to ${rule.max}, or null for the default.`;
 	}
-	return `${field} must be a whole number from ${rule.min} to ${rule.max}, or null for the default.`;
+	return `${field} must be 0 (unlimited), a whole number from ${rule.min} to ${rule.max}, or null for the default.`;
 }
 
 export function validateDispensingLimitValue(
@@ -180,13 +191,11 @@ export function validateDispensingLimitValue(
 ): { ok: true; value: number | null } | { ok: false; error: string } {
 	if (value === null) return { ok: true, value: null };
 	const rule = DISPENSING_LIMIT_CONSTRAINTS[field];
-	if (
-		typeof value !== "number" ||
-		!Number.isFinite(value) ||
-		!Number.isInteger(value) ||
-		value < rule.min ||
-		value > rule.max
-	) {
+	if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
+		return { ok: false, error: dispensingLimitError(field) };
+	}
+	if (value === 0) return { ok: true, value: 0 };
+	if (value < rule.min || value > rule.max) {
 		return { ok: false, error: dispensingLimitError(field) };
 	}
 	return { ok: true, value };
@@ -199,7 +208,7 @@ export type DispensingLimitUpdateValidation =
 /**
  * Validate a partial per-device limits update. Omitted/undefined keys leave
  * the stored column unchanged; null resets it to the platform/firmware default;
- * 0 is accepted only for maxDispensesPerHour (unlimited).
+ * 0 is accepted on every field as the unlimited/no-minimum sentinel.
  */
 export function validateDispensingLimitUpdate(input: unknown): DispensingLimitUpdateValidation {
 	if (typeof input !== "object" || input === null || Array.isArray(input)) {

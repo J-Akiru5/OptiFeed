@@ -341,7 +341,11 @@ async function queueManualFeedRequest(
 	const maxDispenseMs = resolved.maxDispenseMs;
 	const feedGrams = requestedGrams;
 
-	if (device.gramsPerSecond > 0 && feedGrams / device.gramsPerSecond > maxDispenseMs / 1000) {
+	if (
+		maxDispenseMs > 0 &&
+		device.gramsPerSecond > 0 &&
+		feedGrams / device.gramsPerSecond > maxDispenseMs / 1000
+	) {
 		return {
 			ok: false,
 			code: "dispense_too_long",

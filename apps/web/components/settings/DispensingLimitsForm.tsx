@@ -1,15 +1,15 @@
 "use client";
 
 import {
-	CalibrationNumberField,
-	type CalibrationNumberParse,
-	type CalibrationNumberRules,
 	calibrationFieldGrid,
 	parseCalibrationNumber,
 } from "@/components/calibration/CalibrationNumberField";
 import {
 	dashboardButtonPrimary,
 	dashboardButtonSecondary,
+	dashboardField,
+	dashboardHint,
+	dashboardLabel,
 } from "@/components/dashboard/dashboard-classes";
 import { useReportUnsavedChanges } from "@/components/settings/unsaved-changes";
 import { cn } from "@/lib/utils";
@@ -18,13 +18,12 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
 /**
- * Per-device dispensing limits (#1049).
+ * Per-device dispensing limits (#1049 / #1065).
  *
- * Every field is optional: blank means "use the platform/firmware default" and
- * is sent as `null`. `maxDispensesPerHour` also accepts `0` for unlimited.
- * The relay-time field is shown in seconds and converted back to milliseconds
- * for the action, because operators think in seconds while the device stores
- * milliseconds.
+ * Every field is optional: blank means unlimited and is submitted as `0`.
+ * Positive values still stay inside the safe finite envelope. The form is
+ * deliberately plain (no steppers or range copy) for the faculty demo; the
+ * server validates the submitted values.
  */
 
 export interface DispensingLimitsInitial {
@@ -48,14 +47,6 @@ export interface DispensingLimitsFormProps {
 	canWrite?: boolean;
 }
 
-/** Firmware defaults shown when a field is blank (null). */
-export const DISPENSING_LIMIT_DEFAULTS = {
-	maxDispensesPerHour: 6,
-	minDispenseGapS: 10,
-	maxDispenseMs: 300_000,
-	motorMinPulseMs: 250,
-} as const;
-
 type InputField =
 	| "maxDispensesPerHour"
 	| "minDispenseGapS"
@@ -64,12 +55,20 @@ type InputField =
 
 type LimitInputs = Record<InputField, string>;
 
-const LIMIT_RULES = {
-	maxDispensesPerHour: { min: 0, max: 60, decimals: 0, step: 1 },
-	minDispenseGapS: { min: 1, max: 3600, decimals: 0, step: 1 },
-	maxDispenseSeconds: { min: 5, max: 3600, decimals: 0, step: 1 },
-	motorMinPulseMs: { min: 50, max: 2000, decimals: 0, step: 1 },
-} as const satisfies Record<InputField, CalibrationNumberRules>;
+interface LimitRule {
+	/** Smallest positive value accepted; 0 is always the unlimited sentinel. */
+	min: number;
+	max: number;
+}
+
+const LIMIT_RULES: Record<InputField, LimitRule> = {
+	maxDispensesPerHour: { min: 1, max: 60 },
+	minDispenseGapS: { min: 1, max: 3600 },
+	maxDispenseSeconds: { min: 5, max: 3600 },
+	motorMinPulseMs: { min: 50, max: 2000 },
+};
+
+type LimitParse = { status: "empty" } | { status: "valid"; value: number } | { status: "invalid" };
 
 const EMPTY_INPUTS: LimitInputs = {
 	maxDispensesPerHour: "",
@@ -78,20 +77,30 @@ const EMPTY_INPUTS: LimitInputs = {
 	motorMinPulseMs: "",
 };
 
-const NULL_LIMITS: DispensingLimitsInput = {
-	maxDispensesPerHour: null,
-	minDispenseGapS: null,
-	maxDispenseMs: null,
-	motorMinPulseMs: null,
+const UNLIMITED_LIMITS: DispensingLimitsInput = {
+	maxDispensesPerHour: 0,
+	minDispenseGapS: 0,
+	maxDispenseMs: 0,
+	motorMinPulseMs: 0,
 };
 
+function parseLimit(raw: string, rule: LimitRule): LimitParse {
+	const text = raw.trim();
+	if (text === "") return { status: "empty" };
+	const parsed = parseCalibrationNumber(text, { min: 0, max: rule.max, decimals: 0 });
+	if (parsed.status !== "valid") return { status: "invalid" };
+	if (parsed.value !== 0 && parsed.value < rule.min) return { status: "invalid" };
+	return { status: "valid", value: parsed.value };
+}
+
 function initialInputs(initial: DispensingLimitsInitial): LimitInputs {
+	const show = (value: number | null, divisor = 1) =>
+		value === null || value === 0 ? "" : String(value / divisor);
 	return {
-		maxDispensesPerHour:
-			initial.maxDispensesPerHour === null ? "" : String(initial.maxDispensesPerHour),
-		minDispenseGapS: initial.minDispenseGapS === null ? "" : String(initial.minDispenseGapS),
-		maxDispenseSeconds: initial.maxDispenseMs === null ? "" : String(initial.maxDispenseMs / 1000),
-		motorMinPulseMs: initial.motorMinPulseMs === null ? "" : String(initial.motorMinPulseMs),
+		maxDispensesPerHour: show(initial.maxDispensesPerHour),
+		minDispenseGapS: show(initial.minDispenseGapS),
+		maxDispenseSeconds: show(initial.maxDispenseMs, 1000),
+		motorMinPulseMs: show(initial.motorMinPulseMs),
 	};
 }
 
@@ -104,8 +113,8 @@ function snapshot(inputs: LimitInputs): string {
 	].join("|");
 }
 
-function valueOrNull(parsed: CalibrationNumberParse): number | null {
-	return parsed.status === "valid" ? parsed.value : null;
+function valueOrZero(parsed: LimitParse): number {
+	return parsed.status === "valid" ? parsed.value : 0;
 }
 
 export function DispensingLimitsForm({
@@ -123,40 +132,12 @@ export function DispensingLimitsForm({
 	const [isPending, startTransition] = useTransition();
 
 	const parsedLimits = {
-		maxDispensesPerHour: parseCalibrationNumber(
-			inputs.maxDispensesPerHour,
-			LIMIT_RULES.maxDispensesPerHour,
-		),
-		minDispenseGapS: parseCalibrationNumber(inputs.minDispenseGapS, LIMIT_RULES.minDispenseGapS),
-		maxDispenseSeconds: parseCalibrationNumber(
-			inputs.maxDispenseSeconds,
-			LIMIT_RULES.maxDispenseSeconds,
-		),
-		motorMinPulseMs: parseCalibrationNumber(inputs.motorMinPulseMs, LIMIT_RULES.motorMinPulseMs),
+		maxDispensesPerHour: parseLimit(inputs.maxDispensesPerHour, LIMIT_RULES.maxDispensesPerHour),
+		minDispenseGapS: parseLimit(inputs.minDispenseGapS, LIMIT_RULES.minDispenseGapS),
+		maxDispenseSeconds: parseLimit(inputs.maxDispenseSeconds, LIMIT_RULES.maxDispenseSeconds),
+		motorMinPulseMs: parseLimit(inputs.motorMinPulseMs, LIMIT_RULES.motorMinPulseMs),
 	};
-	const allValid =
-		parsedLimits.maxDispensesPerHour.status !== "invalid" &&
-		parsedLimits.minDispenseGapS.status !== "invalid" &&
-		parsedLimits.maxDispenseSeconds.status !== "invalid" &&
-		parsedLimits.motorMinPulseMs.status !== "invalid";
-
-	const formatPerHour = (value: number) =>
-		value === 0 ? t("dispensingLimitsUnlimited") : t("dispensingLimitsPerHourValue", { value });
-
-	const fieldHelp = (
-		hint: string,
-		parsed: CalibrationNumberParse,
-		format: (value: number) => string,
-		defaultText: string,
-	) => {
-		if (parsed.status === "empty") {
-			return `${hint} ${t("dispensingLimitsUsingDefault", { value: defaultText })}`;
-		}
-		if (parsed.status === "valid") {
-			return `${hint} ${t("dispensingLimitsUsingValue", { value: format(parsed.value) })}`;
-		}
-		return hint;
-	};
+	const allValid = Object.values(parsedLimits).every((parsed) => parsed.status !== "invalid");
 
 	const submit = (nextInput: DispensingLimitsInput, nextInputs: LimitInputs) => {
 		setError(null);
@@ -178,19 +159,18 @@ export function DispensingLimitsForm({
 
 	const handleSave = () => {
 		if (!canWrite || isPending || !allValid) return;
-		const maxDispenseSeconds = valueOrNull(parsedLimits.maxDispenseSeconds);
 		const nextInput: DispensingLimitsInput = {
-			maxDispensesPerHour: valueOrNull(parsedLimits.maxDispensesPerHour),
-			minDispenseGapS: valueOrNull(parsedLimits.minDispenseGapS),
-			maxDispenseMs: maxDispenseSeconds === null ? null : maxDispenseSeconds * 1000,
-			motorMinPulseMs: valueOrNull(parsedLimits.motorMinPulseMs),
+			maxDispensesPerHour: valueOrZero(parsedLimits.maxDispensesPerHour),
+			minDispenseGapS: valueOrZero(parsedLimits.minDispenseGapS),
+			maxDispenseMs: valueOrZero(parsedLimits.maxDispenseSeconds) * 1000,
+			motorMinPulseMs: valueOrZero(parsedLimits.motorMinPulseMs),
 		};
 		submit(nextInput, inputs);
 	};
 
 	const handleReset = () => {
 		if (!canWrite || isPending) return;
-		submit(NULL_LIMITS, EMPTY_INPUTS);
+		submit(UNLIMITED_LIMITS, EMPTY_INPUTS);
 	};
 
 	const fieldIds = {
@@ -200,84 +180,105 @@ export function DispensingLimitsForm({
 		motorMinPulseMs: `dispensingLimits-motorMinPulseMs-${deviceId}`,
 	};
 
+	const field = (options: {
+		id: keyof typeof fieldIds;
+		label: string;
+		unit: string;
+		help: string;
+		formKey: InputField;
+		parsed: LimitParse;
+	}) => {
+		const id = fieldIds[options.id];
+		const invalid = options.parsed.status === "invalid";
+		const helpId = `${id}-help`;
+		const errorId = `${id}-error`;
+		const describedBy = invalid ? `${helpId} ${errorId}` : helpId;
+		return (
+			<div className="min-w-0">
+				<label htmlFor={id} className={dashboardLabel}>
+					{options.label}
+				</label>
+				<div className="relative min-w-0">
+					<input
+						id={id}
+						type="number"
+						min={0}
+						step={1}
+						inputMode="numeric"
+						value={inputs[options.formKey]}
+						onChange={(event) =>
+							setInputs((current) => ({
+								...current,
+								[options.formKey]: event.target.value,
+							}))
+						}
+						disabled={!canWrite || isPending}
+						aria-invalid={invalid ? true : undefined}
+						aria-describedby={describedBy}
+						className={cn(
+							dashboardField,
+							"pr-14 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
+							invalid && "border-[#C42B3A] focus-visible:ring-[#C42B3A] dark:border-red-400",
+						)}
+					/>
+					<span
+						aria-hidden="true"
+						className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[11px] font-bold uppercase tracking-wide text-[#3D5568] dark:text-gray-400"
+					>
+						{options.unit}
+					</span>
+				</div>
+				<p id={helpId} className={dashboardHint}>
+					{options.help}
+				</p>
+				{invalid && (
+					<p
+						id={errorId}
+						role="alert"
+						className="mt-1 text-xs font-medium text-[#C42B3A] dark:text-red-300"
+					>
+						{t("dispensingLimitsInvalid")}
+					</p>
+				)}
+			</div>
+		);
+	};
+
 	return (
 		<div className="space-y-4" data-help="dispensing-limits">
 			<div className={calibrationFieldGrid}>
-				<CalibrationNumberField
-					id={fieldIds.maxDispensesPerHour}
-					label={t("dispensingLimitsMaxPerHourLabel")}
-					unit="/h"
-					value={inputs.maxDispensesPerHour}
-					onValueChange={(next) =>
-						setInputs((current) => ({ ...current, maxDispensesPerHour: next }))
-					}
-					disabled={!canWrite || isPending}
-					help={fieldHelp(
-						t("dispensingLimitsMaxPerHourHint"),
-						parsedLimits.maxDispensesPerHour,
-						formatPerHour,
-						t("dispensingLimitsPerHourValue", {
-							value: DISPENSING_LIMIT_DEFAULTS.maxDispensesPerHour,
-						}),
-					)}
-					{...LIMIT_RULES.maxDispensesPerHour}
-				/>
-
-				<CalibrationNumberField
-					id={fieldIds.minDispenseGapS}
-					label={t("dispensingLimitsMinGapLabel")}
-					unit="s"
-					value={inputs.minDispenseGapS}
-					onValueChange={(next) => setInputs((current) => ({ ...current, minDispenseGapS: next }))}
-					disabled={!canWrite || isPending}
-					help={fieldHelp(
-						t("dispensingLimitsMinGapHint"),
-						parsedLimits.minDispenseGapS,
-						(value) => t("dispensingLimitsSecondsValue", { value }),
-						t("dispensingLimitsSecondsValue", {
-							value: DISPENSING_LIMIT_DEFAULTS.minDispenseGapS,
-						}),
-					)}
-					{...LIMIT_RULES.minDispenseGapS}
-				/>
-
-				<CalibrationNumberField
-					id={fieldIds.maxDispenseSeconds}
-					label={t("dispensingLimitsMaxRelayLabel")}
-					unit="s"
-					value={inputs.maxDispenseSeconds}
-					onValueChange={(next) =>
-						setInputs((current) => ({ ...current, maxDispenseSeconds: next }))
-					}
-					disabled={!canWrite || isPending}
-					help={fieldHelp(
-						t("dispensingLimitsMaxRelayHint"),
-						parsedLimits.maxDispenseSeconds,
-						(value) => t("dispensingLimitsSecondsValue", { value }),
-						t("dispensingLimitsSecondsValue", {
-							value: DISPENSING_LIMIT_DEFAULTS.maxDispenseMs / 1000,
-						}),
-					)}
-					{...LIMIT_RULES.maxDispenseSeconds}
-				/>
-
-				<CalibrationNumberField
-					id={fieldIds.motorMinPulseMs}
-					label={t("dispensingLimitsMotorPulseLabel")}
-					unit="ms"
-					value={inputs.motorMinPulseMs}
-					onValueChange={(next) => setInputs((current) => ({ ...current, motorMinPulseMs: next }))}
-					disabled={!canWrite || isPending}
-					help={fieldHelp(
-						t("dispensingLimitsMotorPulseHint"),
-						parsedLimits.motorMinPulseMs,
-						(value) => t("dispensingLimitsMillisecondsValue", { value }),
-						t("dispensingLimitsMillisecondsValue", {
-							value: DISPENSING_LIMIT_DEFAULTS.motorMinPulseMs,
-						}),
-					)}
-					{...LIMIT_RULES.motorMinPulseMs}
-				/>
+				{field({
+					id: "maxDispensesPerHour",
+					label: t("dispensingLimitsMaxPerHourLabel"),
+					unit: "/h",
+					help: t("dispensingLimitsMaxPerHourHint"),
+					formKey: "maxDispensesPerHour",
+					parsed: parsedLimits.maxDispensesPerHour,
+				})}
+				{field({
+					id: "minDispenseGapS",
+					label: t("dispensingLimitsMinGapLabel"),
+					unit: "s",
+					help: t("dispensingLimitsMinGapHint"),
+					formKey: "minDispenseGapS",
+					parsed: parsedLimits.minDispenseGapS,
+				})}
+				{field({
+					id: "maxDispenseSeconds",
+					label: t("dispensingLimitsMaxRelayLabel"),
+					unit: "s",
+					help: t("dispensingLimitsMaxRelayHint"),
+					formKey: "maxDispenseSeconds",
+					parsed: parsedLimits.maxDispenseSeconds,
+				})}
+				{field({
+					id: "motorMinPulseMs",
+					label: t("dispensingLimitsMotorPulseLabel"),
+					unit: "ms",
+					help: t("dispensingLimitsMotorPulseHint"),
+					formKey: "motorMinPulseMs",
+					parsed: parsedLimits.motorMinPulseMs,
+				})}
 			</div>
 
 			{error && (

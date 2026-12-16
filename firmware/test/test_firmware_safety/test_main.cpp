@@ -291,6 +291,39 @@ void test_dispense_gate_zero_daily_and_hourly_are_unlimited(void) {
                         (int)gate.evaluate(11000, 100.0f, 25000UL, 1000000.0f));
 }
 
+void test_dispense_gate_zero_gap_relay_pulse_are_unlimited(void) {
+  DispenseGate gate;
+  DispenseLimits limits;
+  limits.minGapMs = 0;
+  limits.maxPerHour = 0;
+  limits.maxGramsPerDose = 1.0e9f;
+  limits.maxGramsPerDay = 0.0f;
+  limits.maxDispenseMs = 0;
+  limits.minPulseMs = 0;
+  gate.configure(limits);
+
+  // A 1-hour, 50 kg dose is accepted when every limit is the 0 sentinel.
+  TEST_ASSERT_EQUAL_INT(
+      (int)Refusal::NONE,
+      (int)gate.evaluate(1000, 50000.0f, 3600000UL, 100000.0f));
+  gate.recordStart(1000);
+  // Back-to-back and a 1 ms pulse are also accepted with all three disabled.
+  TEST_ASSERT_EQUAL_INT((int)Refusal::NONE,
+                        (int)gate.evaluate(1000, 1.0f, 1UL, 100000.0f));
+
+  // Positive values still enforce the relay, pulse and gap guards.
+  limits.minGapMs = 5000;
+  limits.maxDispenseMs = 1000000;
+  limits.minPulseMs = 10;
+  gate.configure(limits);
+  TEST_ASSERT_EQUAL_INT((int)Refusal::TOO_SOON,
+                        (int)gate.evaluate(2000, 100.0f, 25000UL, 0.0f));
+  TEST_ASSERT_EQUAL_INT((int)Refusal::DOSE_TOO_LONG,
+                        (int)gate.evaluate(20000, 100.0f, 1000001UL, 0.0f));
+  TEST_ASSERT_EQUAL_INT((int)Refusal::DOSE_TOO_SHORT,
+                        (int)gate.evaluate(20000, 100.0f, 9UL, 0.0f));
+}
+
 void test_dispense_gate_hourly_ceiling_up_to_sixty(void) {
   DispenseGate gate;
   DispenseLimits limits;
@@ -758,6 +791,7 @@ int main(int, char **) {
   RUN_TEST(test_dispense_gate_hourly_ceiling);
   RUN_TEST(test_dispense_gate_daily_cap_and_absolute_limits);
   RUN_TEST(test_dispense_gate_zero_daily_and_hourly_are_unlimited);
+  RUN_TEST(test_dispense_gate_zero_gap_relay_pulse_are_unlimited);
   RUN_TEST(test_dispense_gate_hourly_ceiling_up_to_sixty);
   RUN_TEST(test_dispense_gate_calibration_exception);
   RUN_TEST(test_refusal_reasons_match_the_server_contract);

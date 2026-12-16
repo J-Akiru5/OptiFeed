@@ -441,8 +441,23 @@ describe("setFirmwareGates (I-100)", () => {
 		});
 	});
 
-	it("refuses a value outside the envelope", async () => {
-		const result = await setFirmwareGates({ min_dispense_gap_s: 0 }, REASON);
+	it("accepts 0 as unlimited for the configurable dispensing gates", async () => {
+		const result = await setFirmwareGates(
+			{ min_dispense_gap_s: 0, max_dispenses_per_hour: 0, motor_min_pulse_ms: 0 },
+			REASON,
+		);
+		expect(result).toMatchObject({
+			success: true,
+			value: expect.objectContaining({
+				min_dispense_gap_s: 0,
+				max_dispenses_per_hour: 0,
+				motor_min_pulse_ms: 0,
+			}),
+		});
+	});
+
+	it("refuses a positive value outside the envelope", async () => {
+		const result = await setFirmwareGates({ min_dispense_gap_s: 3601 }, REASON);
 		expect(result).toEqual({ error: expect.stringContaining("min_dispense_gap_s") });
 		expect(tx.platformSetting.upsert).not.toHaveBeenCalled();
 	});

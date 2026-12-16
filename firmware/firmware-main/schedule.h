@@ -44,7 +44,10 @@ static const float kScheduleMinRateGps = 0.5f;
 static const float kScheduleMaxRateGps = 50.0f;
 static const float kScheduleHardMaxGramsPerDay = 50000.0f;
 static const float kScheduleHardMaxGramsPerDose = 50000.0f;
-static const uint32_t kScheduleHardMaxDispenseMs = 3600000UL;
+// 50,000 g at the slowest supported rate (0.5 g/s) is 100,000,000 ms. This is
+// the protocol sanity ceiling; the effective relay-time limit comes from the
+// device config (0 = unlimited).
+static const uint32_t kScheduleHardMaxDispenseMs = 100000000UL;
 static const int kScheduleChecksumLength = 64;
 
 enum class ScheduleParseStatus : uint8_t {

@@ -66,6 +66,9 @@ void test_feed_limits_per_request_and_relay_time(void) {
   TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::DURATION_TOO_LONG,
                         (int)offlineCheckFeed(1000.0f, 2.0f, 0.0f, 5000.0f, false,
                                               400000UL));
+  // #1065: max_dispense_ms = 0 removes the offline relay-time cap.
+  TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::OK,
+                        (int)offlineCheckFeed(1000.0f, 2.0f, 0.0f, 5000.0f, false, 0UL));
 
   // Zero/negative/NaN grams are invalid.
   TEST_ASSERT_EQUAL_INT((int)OfflineFeedCheck::INVALID_GRAMS,

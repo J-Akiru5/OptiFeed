@@ -184,8 +184,8 @@ export function compileSchedule(
 			`The approved calibration rate ${context.rateGPerSecond} g/s is outside the device's 0.5–50 g/s dispensing envelope.`,
 		);
 	}
-	if (!Number.isFinite(context.maxDispenseMs) || context.maxDispenseMs <= 0) {
-		throw new Error("The device relay-time envelope must be positive.");
+	if (!Number.isFinite(context.maxDispenseMs) || context.maxDispenseMs < 0) {
+		throw new Error("The device relay-time envelope cannot be negative.");
 	}
 
 	const perMealG = allocations.length > 0 ? dailyFeedG / allocations.length : 0;
@@ -198,12 +198,12 @@ export function compileSchedule(
 				`${allocation.timeLocal} rounds to a zero gram amount or relay time. Increase the feeding amount or rate.`,
 			);
 		}
-		if (durationMs < minPulseMs) {
+		if (minPulseMs > 0 && durationMs < minPulseMs) {
 			throw new Error(
 				`${grams} g at ${context.rateGPerSecond} g/s needs ${durationMs} ms of relay, below the ${minPulseMs} ms minimum pulse. Increase the feeding amount or calibrated rate.`,
 			);
 		}
-		if (durationMs > context.maxDispenseMs) {
+		if (context.maxDispenseMs > 0 && durationMs > context.maxDispenseMs) {
 			throw new Error(
 				`${grams} g at ${context.rateGPerSecond} g/s needs ${Math.ceil(durationMs / 1000)} s, over the ${Math.ceil(context.maxDispenseMs / 1000)} s relay-time limit.`,
 			);

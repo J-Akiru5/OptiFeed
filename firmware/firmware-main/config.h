@@ -29,11 +29,13 @@
     `max_grams_per_day` = 0 means unlimited, so a dose is bounded only by the
     relay-time envelope (`grams_per_second * max_dispense_ms`);
   - `max_dispenses_per_hour` = 0 means unlimited and skips the rolling-hour
-    check; `min_dispense_gap_s` always applies;
+    check; `min_dispense_gap_s` = 0 means no minimum gap;
+  - `max_dispense_ms` = 0 means no relay-time ceiling;
   - #661: `motor_min_pulse_ms` is a floor as well as a bound. A dose whose
     computed relay on-time is shorter than it is refused
     (`dose_below_min_pulse`) instead of energizing the relay for a pulse the
-    auger cannot start from.
+    auger cannot start from. 0 disables this floor; positive values keep the
+    safe envelope.
 
   Arduino-free enough to unit-test on the host: only ArduinoJson is used, and
   the native test environment installs it.
@@ -58,11 +60,13 @@ static const int kConfigContractVersion = 1;
 */
 #define FW_CONFIG_FIELDS(X)                                                          \
   /* Feed safety gates (class B, editable in the superadmin config centre) */        \
+  /* 0 = no minimum gap; positive values are whole seconds 1..3600 */                \
   X(minDispenseGapS, "min_dispense_gap_s", 1.0f, 3600.0f, true, 10.0f)               \
   /* 0 = unlimited; positive values are whole numbers 1..60 */                       \
   X(maxDispensesPerHour, "max_dispenses_per_hour", 0.0f, 60.0f, true, 6.0f)          \
   /* 0 = unlimited; otherwise 1..50000 (0 < value < 1 is rejected) */                \
   X(maxGramsPerDay, "max_grams_per_day", 0.0f, 50000.0f, false, 5000.0f)             \
+  /* 0 = no relay-time cap; positive values are whole ms 5000..3600000 */            \
   X(maxDispenseMs, "max_dispense_ms", 5000.0f, 3600000.0f, true, 300000.0f)          \
   X(calibrationMaxGrams, "calibration_max_grams", 100.0f, 5000.0f, false, 5000.0f)   \
   X(calibrationMaxDispenseMs, "calibration_max_dispense_ms", 10000.0f, 600000.0f,    \
@@ -74,7 +78,7 @@ static const int kConfigContractVersion = 1;
     3.0f)                                                                            \
   X(safeModeQuietS, "safe_mode_quiet_s", 60.0f, 86400.0f, true, 1800.0f)             \
   X(safeModeHealthyClearS, "safe_mode_healthy_clear_s", 60.0f, 86400.0f, true, 600.0f) \
-  /* Motor floor (#661): shortest relay on-time the auger reliably turns. */         \
+  /* Motor floor (#661): 0 = no floor; positive values are whole ms 50..2000 */      \
   X(motorMinPulseMs, "motor_min_pulse_ms", 50.0f, 2000.0f, true, 250.0f)             \
   /* Per-device feeding values (class B, from the device row) */                     \
   X(gramsPerFeeding, "grams_per_feeding", 1.0f, 5000.0f, false, 150.0f)              \
@@ -172,6 +176,22 @@ inline const ConfigFieldSpec *findConfigSpec(const char *key) {
     if (strcmp(specs[i].key, key) == 0) return &specs[i];
   }
   return nullptr;
+}
+
+/* Fields where 0 is the explicit unlimited/no-minimum sentinel. Positive
+   values still use the safe finite envelope in configSpecs(). */
+inline bool fieldAllowsZero(const char *key) {
+  if (key == nullptr) return false;
+  return strcmp(key, "min_dispense_gap_s") == 0 ||
+         strcmp(key, "max_dispenses_per_hour") == 0 ||
+         strcmp(key, "max_grams_per_day") == 0 ||
+         strcmp(key, "max_dispense_ms") == 0 ||
+         strcmp(key, "motor_min_pulse_ms") == 0;
+}
+
+inline bool configValueWithin(const ConfigFieldSpec &spec, float value) {
+  if (value == 0.0f && fieldAllowsZero(spec.key)) return true;
+  return value >= spec.minValue && value <= spec.maxValue;
 }
 
 /** The compile-time defaults: identical to the values firmware 1.6.x used. */
@@ -281,7 +301,7 @@ inline ConfigStatus applyConfigPatch(const ConfigPatch &patch, const DeviceConfi
   for (uint8_t i = 0; i < configFieldCount(); i++) {
     if (!patch.present[i]) continue;
     const float value = patch.values[i];
-    if (!(value >= specs[i].minValue && value <= specs[i].maxValue)) {
+    if (!configValueWithin(specs[i], value)) {
       if (rejectedKey != nullptr) *rejectedKey = specs[i].key;
       return ConfigStatus::OUT_OF_RANGE;
     }
@@ -322,7 +342,11 @@ inline ConfigStatus applyConfigPatch(const ConfigPatch &patch, const DeviceConfi
  */
 inline float effectiveMaxGramsPerDoseAtRate(const DeviceConfig &config, float rate) {
   const float safeRate = rate > 0.0f ? rate : 0.0f;
-  const float byTime = (config.maxDispenseMs / 1000.0f) * safeRate;
+  // maxDispenseMs = 0 removes the relay-time bound instead of making the
+  // derived per-dose ceiling zero (which would refuse every dose).
+  const float byTime = config.maxDispenseMs > 0.0f
+                           ? (config.maxDispenseMs / 1000.0f) * safeRate
+                           : 1.0e9f;
 #ifdef DEMO_UNLIMITED_DISPENSE
   // Demo/bench image: the daily gram ceiling does not bound a single dose.
   // Applied here so both the scalar path and the per-feed explicit-duration

@@ -128,7 +128,8 @@ inline OfflineFeedCheck offlineCheckFeed(
                          ? gramsPerSecond
                          : 4.0f;
   const double durationMs = ((double)grams / (double)rate) * 1000.0;
-  if (!isfinite(durationMs) || durationMs > (double)maxDispenseMs + 0.0001) {
+  if (maxDispenseMs > 0 &&
+      (!isfinite(durationMs) || durationMs > (double)maxDispenseMs + 0.0001)) {
     return OfflineFeedCheck::DURATION_TOO_LONG;
   }
   if (samplingDay) return OfflineFeedCheck::SAMPLING_DAY;

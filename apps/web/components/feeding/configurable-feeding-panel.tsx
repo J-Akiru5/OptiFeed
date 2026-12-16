@@ -12,6 +12,7 @@ import {
 import {
 	createFeedingSchedule,
 	deleteFeedingSchedule,
+	forceResyncDeviceConfig,
 	setFeedingScheduleEnabled,
 	updateFeedingSchedule,
 } from "@/lib/actions/feeding-schedules";
@@ -134,6 +135,7 @@ export function ConfigurableFeedingPanel({
 }: ConfigurableFeedingPanelProps) {
 	const t = useTranslations("feedingConfig");
 	const tSel = useTranslations("feedSelection");
+	const tSchedule = useTranslations("dashboard.schedule");
 	const tDates = useTranslations("dates");
 	const router = useRouter();
 	const [isPending, startTransition] = useTransition();
@@ -583,6 +585,26 @@ export function ConfigurableFeedingPanel({
 			}
 			setSchedules((current) => current.filter((item) => item.id !== scheduleId));
 			setStatusMessage(t("schedules.deleteSuccess"));
+			if (result.requiresV2) setNotice(t("requiresV2"));
+			router.refresh();
+		});
+	}
+
+	function forceResync() {
+		setErrorMessage(null);
+		setStatusMessage(null);
+		setNotice(null);
+		startTransition(async () => {
+			const result = await runServerAction(
+				() => forceResyncDeviceConfig(deviceId),
+				tSchedule("error"),
+			);
+			if (!result) return;
+			if (!result.success) {
+				setErrorMessage(result.error || tSchedule("error"));
+				return;
+			}
+			setStatusMessage(tSchedule("saved"));
 			if (result.requiresV2) setNotice(t("requiresV2"));
 			router.refresh();
 		});
@@ -1057,7 +1079,7 @@ export function ConfigurableFeedingPanel({
 			</div>
 
 			{/* Schedules */}
-			<div className="space-y-3">
+			<div className="space-y-3" data-help="schedule-editor">
 				<h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
 					{t("schedules.title")}
 				</h3>
@@ -1227,6 +1249,7 @@ export function ConfigurableFeedingPanel({
 								{t("schedules.feedingRate")}
 							</span>
 							<input
+								id="feedingRate"
 								type="number"
 								min="0.1"
 								max="100"
@@ -1375,6 +1398,7 @@ export function ConfigurableFeedingPanel({
 							<button
 								type="submit"
 								disabled={isPending}
+								data-help="schedule-save"
 								className="inline-flex items-center gap-2 rounded-lg bg-[var(--ofd-base)] px-4 py-2 text-sm font-medium text-white hover:bg-[#1a4a6e] disabled:opacity-50"
 							>
 								{isPending ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
@@ -1400,15 +1424,27 @@ export function ConfigurableFeedingPanel({
 					<h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
 						{t("sync.title")}
 					</h3>
-					<button
-						type="button"
-						onClick={() => router.refresh()}
-						disabled={isPending}
-						className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5"
-					>
-						<RefreshCw size={12} />
-						{t("sync.refresh")}
-					</button>
+					<div className="flex flex-wrap items-center gap-2">
+						<button
+							type="button"
+							onClick={() => router.refresh()}
+							disabled={isPending}
+							className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5"
+						>
+							<RefreshCw size={12} />
+							{t("sync.refresh")}
+						</button>
+						<button
+							type="button"
+							onClick={forceResync}
+							disabled={!canWrite || isPending}
+							data-testid="force-resync-button"
+							className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5"
+						>
+							{isPending ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+							{tSchedule("forceResync")}
+						</button>
+					</div>
 				</div>
 				<p className="text-xs text-gray-500 dark:text-gray-400">{t("sync.note")}</p>
 				{versions.length === 0 ? (

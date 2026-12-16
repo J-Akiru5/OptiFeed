@@ -69,6 +69,8 @@
 			"allocationMode": "Paraan ng allocation",
 			"modeEqual": "Pantay na hatian",
 			"modeCustom": "Custom na gram kada oras",
+			"calibration": "Calibration run",
+			"autoCalibration": "Auto (huling aprubado)",
 			"days": "Mga araw ng linggo",
 			"allDays": "Araw-araw",
 			"time": "Oras ng pagpapakain",
@@ -297,6 +299,37 @@
 	},
 	"dashboard": {
 		"appSettings": {
+			"feedTypeCalibration": {
+				"title": "Kalibrasyon ng aktibong uri ng feed",
+				"desc": "Ang aprubadong rate para sa uri ng feed na ginagamit ng feeder na ito. Ginagamit ng mga naka-configure na iskedyul ng pagpapakain ang kalibrasyong ito, hindi ang legacy na motor rate ng device sa ibaba.",
+				"activeFeedType": "Aktibong uri ng feed",
+				"noFeedType": "Walang uri ng feed",
+				"status": {
+					"calibrated": "Kalibrado",
+					"uncalibrated": "Hindi pa kalibrado",
+					"missingProfile": "Walang uri ng feed"
+				},
+				"approvedRate": "Aprubadong rate",
+				"rateValue": "{rate} g/s",
+				"notCalibrated": "Hindi pa kalibrado para sa uri ng feed na ito",
+				"notCalibratedHint": "Wala pang aprubadong test ng kalibrasyon para sa uri ng feed na ito sa feeder na ito.",
+				"missingProfile": "Wala pang nakatakdang aktibong uri ng feed para sa farm na ito.",
+				"missingProfileHint": "Pumili ng uri ng feed sa Feed Selection para makita ang kalibrasyon nito dito.",
+				"lastCalibrated": "Huling pag-calibrate",
+				"testBasis": "Batayan ng pagsubok",
+				"testBasisValue": "{grams} g sa loob ng {seconds} s",
+				"testSeries": "Serye ng pagsubok",
+				"testSeriesValue": "{samples} sample · mean {mean} g · median {median} g · ± {plusMinus} g (± {plusMinusPct}%)",
+				"testSeriesValueNoSpread": "{samples} sample · mean {mean} g · median {median} g",
+				"feedSelectionLink": "Pumili ng uri ng feed",
+				"scheduleLink": "Kalibrasyon bawat feed",
+				"adminLink": "Buksan ang admin calibration"
+			},
+			"deviceRate": {
+				"title": "Motor rate ng device (manual at legacy na pagpapakain)",
+				"desc": "Sukatin o itakda ang grams per second ng motor ng feeder para sa manual na pagpapakain at legacy na iskedyul.",
+				"note": "Nasa itaas ang kalibrasyon ng uri ng feed. Ang pagbabago ng motor rate ng device dito ay hindi nagbabago ng anumang kalibrasyon ng uri ng feed, at patuloy na ginagamit ng mga naka-configure na iskedyul ng pagpapakain ang kanilang aprubadong rate."
+			},
 			"hopperEmptyGreaterThanFull": "Dapat mas malaki ang distansya kapag walang laman kaysa sa distansya kapag puno.",
 			"hopperFilter": "Filter ng hopper sensor",
 			"hopperFilterDesc": "Paano nililinis ng device ang ultrasonic reading: tinatanggihan ang echo noise, pinapakinis ang distansya, at pinapabagal ang pagbabago ng estado ng hopper. Inilalapat ng unit ang bagong value sa susunod na poll.",

@@ -212,9 +212,21 @@ describe("feeding schedule page (#247)", () => {
 			gramsPerFeeding: 150,
 			gramsPerSecond: 4,
 		} as never);
+		vi.mocked(prisma.feedProfile.findMany).mockResolvedValue([
+			{
+				id: "profile-1",
+				name: "Grower",
+				classification: "grower",
+				minAvgWeightG: null,
+				maxAvgWeightG: null,
+				pelletSizeMm: null,
+				description: null,
+				archivedAt: null,
+			},
+		] as never);
 	});
 
-	it("puts the editor and calibration beside a sticky controls rail from xl", async () => {
+	it("puts the configurable feeding panel and calibration beside a sticky controls rail from xl", async () => {
 		const html = renderToStaticMarkup(await SchedulePage());
 
 		expect(html).toContain("max-w-7xl");
@@ -223,7 +235,7 @@ describe("feeding schedule page (#247)", () => {
 		expect(html).toContain('aria-label="Feeder status and controls"');
 	});
 
-	it("keeps every schedule help anchor and the offline notice", async () => {
+	it("keeps every schedule help anchor and the offline notice without the legacy editor", async () => {
 		const html = renderToStaticMarkup(await SchedulePage());
 
 		for (const target of [
@@ -236,6 +248,7 @@ describe("feeding schedule page (#247)", () => {
 		}
 		expect(html).toContain("Device Offline");
 		expect(html).toContain("Feed Now");
+		expect(html).not.toContain("Edit Schedule");
 		// The daily feed ceiling was removed, so no remaining-allowance hint renders.
 		expect(html).not.toContain("remaining daily ceiling");
 	});
@@ -263,10 +276,10 @@ describe("feeding schedule page (#247)", () => {
 	it("keeps the mobile stacking order below xl", async () => {
 		const html = renderToStaticMarkup(await SchedulePage());
 
-		// Same order farmers had before: calibration, notices, controls, editor.
+		// Same order farmers had before: calibration, notices, panel and controls.
 		expect(html).toContain("order-1");
 		expect(html).toContain("order-2");
 		expect(html).toContain("order-3");
-		expect(html).toContain("order-4");
+		expect(html).not.toContain("order-4");
 	});
 });

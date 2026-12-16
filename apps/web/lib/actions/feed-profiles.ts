@@ -124,6 +124,9 @@ async function readContext(): Promise<{ ownerId: string; farmId: string | null }
 
 function revalidateFeedProfiles(): void {
 	revalidatePath("/[locale]/(dashboard)/dashboard/schedule", "page");
+	// The hardware page shows the active feed type and its latest accepted
+	// calibration, so profile edits and calibration saves must refresh it too.
+	revalidatePath("/[locale]/(dashboard)/dashboard/settings/hardware", "page");
 }
 
 function isUniqueConstraintError(error: unknown): boolean {

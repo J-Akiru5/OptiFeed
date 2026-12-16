@@ -116,16 +116,16 @@ leave. In particular:
 
 | Guard | Bound |
 |---|---|
-| relay on-time | `max_dispense_ms` 5,000-3,600,000 ms (1 h sanity envelope) |
+| relay on-time | `max_dispense_ms` 0 = unlimited, otherwise 5,000-3,600,000 ms (1 h finite envelope) |
 | calibration | ≤ 5,000 g and ≤ 600,000 ms (10 min) |
 | daily guard | `max_grams_per_day` 0 = unlimited, otherwise 1-50,000 g |
-| minimum dose gap | >= 1 s |
+| minimum dose gap | 0 = no minimum, otherwise >= 1 s |
 | doses per rolling hour | 0 = unlimited, otherwise 1-60 |
 | safe-mode threshold | 2–10 abnormal resets in the 60 s–24 h window |
 | post-brownout hold | ≥ 10 s (it can be lengthened, never disabled) |
 | OTA near-feed guard | ≥ 5 min either side of a scheduled feed (never disabled) |
 | relay overrun trip | 2,000 ms, compile-time, never configurable |
-| motor minimum pulse | `motor_min_pulse_ms` 50–2,000 ms (a shorter dose is refused, never rounded up) |
+| motor minimum pulse | `motor_min_pulse_ms` 0 = no floor, otherwise 50-2,000 ms (a shorter dose is refused, never rounded up) |
 | pins, NVS namespace `optifeed`, TLS roots, OTA public keys | compile-time |
 
 A per-field bound is not the only check: `hopper_full_cm < hopper_empty_cm` and
@@ -177,10 +177,10 @@ change.
 | Config values | Source |
 |---|---|
 | `max_grams_per_day` | `resolveDailyCapG({ EnergyDevice.dailyCapG, hopperCapacityG, dailyCapFactor })` - the same single daily-cap calculation as the dashboard; `0` stays unlimited instead of becoming a cap |
-| `max_dispense_ms` | per-device resolved relay limit: `EnergyDevice.maxDispenseMs` (or the gate default `300,000`) capped by the platform ceiling `feeding.limits.maxDispenseMs` (5,000-3,600,000 ms) |
+| `max_dispense_ms` | per-device resolved relay limit: `EnergyDevice.maxDispenseMs` (0 = unlimited; positive values are capped by the platform ceiling `feeding.limits.maxDispenseMs`, 5,000-3,600,000 ms; null uses the gate default `300,000`) |
 | `grams_per_feeding`, `button_feed_grams`, `grams_per_second`, `temp_offset_c` | `EnergyDevice` columns |
 | `hopper_full_cm`, `hopper_empty_cm` | `EnergyDevice` columns (null → default geometry) |
-| `min_dispense_gap_s`, `max_dispenses_per_hour`, `motor_min_pulse_ms` | `PlatformSetting` `firmware.gates` defaults overlaid by the optional `EnergyDevice` columns (`minDispenseGapS`, `maxDispensesPerHour` with `0` = unlimited, `motorMinPulseMs`); null inherits the default. Edited in Device settings > Hardware by a role holding `control_feeder` |
+| `min_dispense_gap_s`, `max_dispenses_per_hour`, `motor_min_pulse_ms` | `PlatformSetting` `firmware.gates` defaults overlaid by the optional `EnergyDevice` columns (`minDispenseGapS`, `maxDispensesPerHour`, `maxDispenseMs`, `motorMinPulseMs`); `0` = unlimited/no minimum on every field, null inherits the default. The Hardware form saves blank as `0`. Edited in Device settings > Hardware by a role holding `control_feeder` |
 | `brownout_hold_s`, `safe_mode_*` | `PlatformSetting` `firmware.gates`, edited in Superadmin > Settings > Firmware safety gates |
 | `ota_check_interval_s`, `ota_min_uptime_s`, `ota_min_rssi_dbm`, `ota_feed_guard_min`, `ota_window_start_min`, `ota_window_end_min`, `ota_min_free_heap_bytes`, `ota_no_data_timeout_ms`, `ota_download_timeout_ms`, `ota_health_check_timeout_ms` | `PlatformSetting` `firmware.gates` (same row as the gates), edited in Superadmin → Settings → OTA rollout policy (#660) |
 | `weak_after_min`, `offline_after_min` | `PlatformSetting` `device.status` (I-95), diagnostics only: the server still classifies connectivity and E36 keeps alerts on the platform policy |
@@ -218,16 +218,14 @@ filter warns at the organization's threshold instead of the compile-time 20 %.
 
 `EnergyDevice` carries four additive nullable columns beside `dailyCapG`:
 `maxDispensesPerHour`, `minDispenseGapS`, `maxDispenseMs` and
-`motorMinPulseMs`. `NULL` inherits the platform/firmware default;
-`dailyCapG = 0` and `maxDispensesPerHour = 0` are the explicit unlimited
-sentinels. Server resolution lives in `lib/settings/dispensing-limits.ts` and
+`motorMinPulseMs`. `NULL` inherits the platform/firmware default; `0` is the explicit unlimited/no-minimum sentinel on every field (daily grams, hourly dispenses, gap, relay time and motor pulse). The Hardware settings **Dispensing limits** form saves a blank field as `0` (#1065). Server resolution lives in `lib/settings/dispensing-limits.ts` and
 folds the platform `feeding.limits` ceiling and the `firmware.gates` default
 together with the per-device override before every command, schedule,
 calibration and config-sync check. The device firmware receives the resolved
 values in the same `config` object and validates them against the widened
 envelope above; an invalid whole object is rejected and the last-good NVS copy
 stays in force. The v2 schedule schema uses the same sanity envelope (50,000 g
-per day or dose, 3,600,000 ms per dose).
+per day or dose, 100,000,000 ms per dose, the protocol ceiling for 50,000 g at 0.5 g/s).
 
 Device settings > Hardware exposes the daily ceiling (with an **Unlimited**
 option stored as `0`) and a **Dispensing limits** form for the four optional
@@ -239,10 +237,7 @@ and append a `DeviceStateEvent` audit entry in the same transaction
 its own `PlatformAuditLog` entry; it can only tighten a device, never raise the
 firmware envelope. Calibration keeps its separate 5,000 g / 600,000 ms ceiling.
 
-Zero is valid only as an unlimited sentinel for daily grams and hourly
-dispenses. Gap, relay and pulse reject zero; negative, NaN, fractional and
-above-envelope inputs are rejected with field-level feedback rather than clamped
-on the device.
+Zero is valid as the unlimited/no-minimum sentinel on all four per-device fields. Positive values must stay inside the safe finite envelopes (gap 1-3,600 s, relay 5,000-3,600,000 ms, pulse 50-2,000 ms); negative, NaN, fractional, above-envelope and below-finite-minimum positive values are rejected with field-level feedback rather than clamped on the device.
 
 ## Superadmin UI
 
@@ -357,7 +352,7 @@ which recomputes it and records both in the `hopper_calibrated` event.
 max_grams_per_dose = min(max_grams_per_day, max_dispense_ms / 1000 * grams_per_second)
 ```
 
-When `max_grams_per_day = 0` (unlimited), the daily term is omitted and the dose is bounded only by the relay-time envelope (`grams_per_second * max_dispense_ms`), never by zero. Otherwise a dose up to the remaining daily ceiling is accepted, still bounded by the relay-time envelope. A dose that would run past the envelope is refused with `dose_time_exceeds_cap`; `grams_out_of_range` now only covers a non-positive
+When `max_grams_per_day = 0` (unlimited), the daily term is omitted. When `max_dispense_ms = 0` (unlimited), the relay-time term is also omitted and the firmware uses a large protocol safety value instead of zero, so a dose is never silently refused. Otherwise a dose up to the remaining daily ceiling is accepted, still bounded by the positive relay-time envelope. A dose that would run past the envelope is refused with `dose_time_exceeds_cap`; `grams_out_of_range` now only covers a non-positive
 dose or one above the derived ceiling. The server keeps its own relay-time check
 when queueing a manual feed, so a request that cannot physically run is never
 queued.
@@ -373,7 +368,7 @@ firmware refuses a dose below it.
 | | |
 |---|---|
 | Key | `motor_min_pulse_ms` |
-| Envelope | 50–2,000 ms, whole milliseconds |
+| Envelope | 0 = no floor, otherwise 50-2,000 ms, whole milliseconds |
 | Default | 250 ms |
 | Applied from | `EnergyDevice.motorMinPulseMs` when set, otherwise `PlatformSetting` `firmware.gates`; edited in Device settings > Hardware or Superadmin > Settings > Firmware safety gates |
 | Enforced in | `fw::DispenseGate::evaluate` (`firmware/firmware-main/safety.h`), limits filled by `applyConfigToRuntime()` |
@@ -393,10 +388,7 @@ conservative starting point, not a platform-wide measurement. A sub-floor
 manual request is not pre-blocked by the app - the device refuses it with
 `dose_below_min_pulse` and the existing refusal handling closes the request.
 
-**Why not 0.** 0 would disable the floor, so the envelope starts at 50 ms and an
-out-of-range value rejects the whole object (and the whole NVS blob) while the
-last-good/default value stays. A missing value resolves to the default, never to
-"no floor". Nothing is clamped on the device.
+**What 0 means.** 0 disables the floor (#1065, explicit owner decision); positive values use the 50-2,000 ms envelope and out-of-range positives reject the whole object (and the whole NVS blob) while the last-good/default value stays. A missing value resolves to the default. Nothing is clamped on the device.
 
 **Why 2,000 ms.** A calibration test dose is a whole number of seconds and at
 least 3 s (`CALIBRATION_TEST_SECONDS_MIN`), so the floor always sits below the

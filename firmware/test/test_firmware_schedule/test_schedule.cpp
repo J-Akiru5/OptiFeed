@@ -261,8 +261,8 @@ void test_invalid_schedule_fields_are_rejected_without_partial_apply() {
       "\"config\":{\"version\":2,\"rev\":1,\"schema_version\":2,\"paused\":false,"
       "\"schedules\":[{\"id\":\"s1\",\"enabled\":true,\"allocationMode\":\"equal\","
       "\"feedingRatePct\":1,\"daysOfWeek\":127,\"feedProfileId\":\"p\","
-      "\"gramsPerSecond\":0.5,\"dailyFeedG\":2000,"
-      "\"allocations\":[{\"timeLocal\":\"06:00\",\"grams\":2000,\"durationMs\":4000000}]}]}}";
+      "\"gramsPerSecond\":0.5,\"dailyFeedG\":50000,"
+      "\"allocations\":[{\"timeLocal\":\"06:00\",\"grams\":50000,\"durationMs\":100000001}]}]}}";
   TEST_ASSERT_EQUAL_INT((int)ScheduleParseStatus::OUT_OF_RANGE,
                         (int)parseResponse(tooLongDuration, config, rejected));
   TEST_ASSERT_EQUAL_STRING("durationMs", rejected);
@@ -358,7 +358,7 @@ void test_envelope_limits_reject_oversized_schedules() {
 void test_widened_schedule_envelope_accepts_values_above_old_caps() {
   TEST_ASSERT_EQUAL_FLOAT(50000.0f, kScheduleHardMaxGramsPerDay);
   TEST_ASSERT_EQUAL_FLOAT(50000.0f, kScheduleHardMaxGramsPerDose);
-  TEST_ASSERT_EQUAL_UINT32(3600000UL, kScheduleHardMaxDispenseMs);
+  TEST_ASSERT_EQUAL_UINT32(100000000UL, kScheduleHardMaxDispenseMs);
 
   // 6,000 g per dose/day and a 1,500,000 ms relay were rejected before #1049.
   ScheduleConfig config = emptyScheduleConfig();
@@ -385,6 +385,13 @@ void test_widened_schedule_envelope_accepts_values_above_old_caps() {
       (int)ScheduleParseStatus::OK,
       (int)parseSingleAllocation(4.0f, 14400.0f, 14400.0f, 3600000UL, boundary, rejected));
   TEST_ASSERT_EQUAL_UINT32(3600000UL, boundary.schedules[0].allocations[0].durationMs);
+
+  // 50,000 g at 0.5 g/s is the protocol ceiling (100,000,000 ms) and is accepted.
+  boundary = emptyScheduleConfig();
+  TEST_ASSERT_EQUAL_INT(
+      (int)ScheduleParseStatus::OK,
+      (int)parseSingleAllocation(0.5f, 50000.0f, 50000.0f, 100000000UL, boundary, rejected));
+  TEST_ASSERT_EQUAL_UINT32(100000000UL, boundary.schedules[0].allocations[0].durationMs);
 }
 
 void test_widened_schedule_envelope_rejects_absurd_values() {
@@ -403,10 +410,10 @@ void test_widened_schedule_envelope_rejects_absurd_values() {
       (int)parseSingleAllocation(50.0f, 50000.0f, 50001.0f, 1000020UL, config, rejected));
   TEST_ASSERT_EQUAL_STRING("grams", rejected);
 
-  // Relay duration above the 3,600,000 ms sanity envelope.
+  // Relay duration above the 100,000,000 ms protocol sanity envelope.
   TEST_ASSERT_EQUAL_INT(
       (int)ScheduleParseStatus::OUT_OF_RANGE,
-      (int)parseSingleAllocation(0.5f, 2000.0f, 2000.0f, 4000000UL, config, rejected));
+      (int)parseSingleAllocation(0.5f, 50000.0f, 50000.0f, 100000001UL, config, rejected));
   TEST_ASSERT_EQUAL_STRING("durationMs", rejected);
 }
 

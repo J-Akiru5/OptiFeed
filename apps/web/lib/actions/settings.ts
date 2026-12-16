@@ -419,8 +419,8 @@ const DISPENSING_LIMIT_COLUMNS = [
  *
  * Partial update: omitted fields keep their stored column; `null` resets a
  * column to the platform/firmware default (6/hour, 10 s, 300000 ms, 250 ms);
- * `maxDispensesPerHour` accepts 0 as the unlimited sentinel. All other fields
- * must be whole numbers inside the shared firmware envelope. The same
+ * 0 is accepted on every field as the unlimited/no-minimum sentinel, while
+ * positive values must be whole numbers inside the shared firmware envelope. The same
  * `control_feeder` permission and owner-scoped device lookup as other feeding
  * controls apply, and the update plus its `dispensing_limits_changed` audit row commit
  * together with before/after values.

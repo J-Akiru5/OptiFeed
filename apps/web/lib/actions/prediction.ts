@@ -110,6 +110,7 @@ export async function applyPredictedGrams(
 			gates: firmwareGates,
 		});
 		if (
+			resolved.maxDispenseMs > 0 &&
 			device.gramsPerSecond > 0 &&
 			safeGrams / device.gramsPerSecond > resolved.maxDispenseMs / 1000
 		) {

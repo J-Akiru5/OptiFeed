@@ -124,19 +124,20 @@ class DispenseGate {
   Refusal evaluate(unsigned long nowMs, float grams, unsigned long durationMs,
                    float dailyGrams, const DispenseLimits &limits) const {
     if (!(grams > 0.0f) || grams > limits.maxGramsPerDose) return Refusal::GRAMS_OUT_OF_RANGE;
-    if (durationMs > limits.maxDispenseMs) return Refusal::DOSE_TOO_LONG;
+    // 0 = unlimited/no minimum for the relay-time, motor-floor and gap guards.
+    if (limits.maxDispenseMs > 0 && durationMs > limits.maxDispenseMs) {
+      return Refusal::DOSE_TOO_LONG;
+    }
     // #661: the floor. `durationMs == minPulseMs` is accepted (the boundary is
-    // a usable pulse); anything shorter is refused, not stretched: silently
-    // rounding a dose up would dispense more than the operator asked for.
-    // The config envelope stops the value reaching 0, so the floor cannot be
-    // disabled from the dashboard.
-    if (durationMs < limits.minPulseMs) return Refusal::DOSE_TOO_SHORT;
+    // a usable pulse); anything shorter is refused, not stretched. 0 disables
+    // the floor; positive values remain inside the safe config envelope.
+    if (limits.minPulseMs > 0 && durationMs < limits.minPulseMs) return Refusal::DOSE_TOO_SHORT;
 #ifndef DEMO_UNLIMITED_DISPENSE
     if (limits.maxGramsPerDay > 0.0f &&
         dailyGrams + grams > limits.maxGramsPerDay) {
       return Refusal::DAILY_CAP;
     }
-    if (count_ > 0) {
+    if (limits.minGapMs > 0 && count_ > 0) {
       const unsigned long last = starts_[(next_ + kSlots - 1) % kSlots];
       if ((nowMs - last) < limits.minGapMs) return Refusal::TOO_SOON;
     }

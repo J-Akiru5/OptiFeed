@@ -58,6 +58,8 @@ export interface FirmwareFieldSpec {
 	/** Absolute envelope: the firmware refuses anything outside it. */
 	min: number;
 	max: number;
+	/** Explicit 0 is accepted as the unlimited/no-minimum sentinel. */
+	allowZero?: boolean;
 	/** Whole numbers only (the firmware rejects a fractional value). */
 	integer: boolean;
 	/** Compile-time value; an untouched setting changes no behaviour. */
@@ -90,10 +92,12 @@ export interface FirmwareFieldSpec {
 export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 	// Feed safety gates - editable in Superadmin -> Settings -> Feed safety gates.
 	{
+		// 0 means no minimum gap; positive values stay inside the safe envelope.
 		id: "min_dispense_gap_s",
 		key: "min_dispense_gap_s",
 		min: MIN_DISPENSE_GAP_S_MIN,
 		max: MIN_DISPENSE_GAP_S_MAX,
+		allowZero: true,
 		integer: true,
 		defaultValue: DEFAULT_MIN_DISPENSE_GAP_S,
 		group: "gate",
@@ -122,10 +126,12 @@ export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 		editable: false,
 	},
 	{
+		// 0 means no relay-time ceiling; positive values stay inside the safe envelope.
 		id: "max_dispense_ms",
 		key: "max_dispense_ms",
 		min: MAX_DISPENSE_MS_MIN,
 		max: MAX_DISPENSE_MS,
+		allowZero: true,
 		integer: true,
 		defaultValue: DEFAULT_DEVICE_MAX_DISPENSE_MS,
 		group: "device",
@@ -202,15 +208,15 @@ export const FIRMWARE_FIELDS: readonly FirmwareFieldSpec[] = [
 		editable: true,
 	},
 	{
-		// #661: the motor floor. 250 ms is 1 g at the shipped 4 g/s rate, the
+		// #661: the motor floor. 0 means no floor; positive values stay inside
+		// the safe envelope. 250 ms is 1 g at the shipped 4 g/s rate, the
 		// smallest dose any feeding field allows, so the default refuses nothing
-		// the console can request today. Lower it only to the measured shortest
-		// pulse that still turns this auger; a sub-floor dose is refused with
-		// `dose_below_min_pulse` rather than dispensed short.
+		// the console can request today.
 		id: "motor_min_pulse_ms",
 		key: "motor_min_pulse_ms",
 		min: MOTOR_MIN_PULSE_MS_MIN,
 		max: MOTOR_MIN_PULSE_MS_MAX,
+		allowZero: true,
 		integer: true,
 		defaultValue: DEFAULT_MOTOR_MIN_PULSE_MS,
 		group: "gate",
@@ -718,6 +724,7 @@ export function clampFirmwareValue(field: FirmwareFieldSpec, value: unknown): nu
 		typeof value === "string" && value.trim() !== "" ? Number(value) : (value as number);
 	if (typeof candidate !== "number" || !Number.isFinite(candidate)) return field.defaultValue;
 	const rounded = field.integer ? Math.round(candidate) : candidate;
+	if (field.allowZero && rounded === 0) return 0;
 	return Math.min(Math.max(rounded, field.min), field.max);
 }
 
@@ -725,6 +732,7 @@ export function clampFirmwareValue(field: FirmwareFieldSpec, value: unknown): nu
 export function isWithinFirmwareField(field: FirmwareFieldSpec, value: unknown): boolean {
 	if (typeof value !== "number" || !Number.isFinite(value)) return false;
 	if (field.integer && !Number.isInteger(value)) return false;
+	if (field.allowZero && value === 0) return true;
 	return value >= field.min && value <= field.max;
 }
 

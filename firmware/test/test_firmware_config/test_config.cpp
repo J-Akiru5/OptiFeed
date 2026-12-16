@@ -235,10 +235,10 @@ void test_out_of_range_field_rejects_the_whole_object(void) {
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
   TEST_ASSERT_EQUAL_STRING("max_grams_per_day", badKey);
 
-  // The dashboard can never shorten the safety gap below 1 s...
+  // ...raise the gap above 3600 s...
   status = ConfigStatus::OK;
   badKey = nullptr;
-  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"min_dispense_gap_s\":0}}", status, badKey,
+  applyJson("{\"config\":{\"version\":1,\"rev\":9,\"min_dispense_gap_s\":3601}}", status, badKey,
             defaultDeviceConfig());
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
   TEST_ASSERT_EQUAL_STRING("min_dispense_gap_s", badKey);
@@ -358,12 +358,12 @@ void test_invalid_object_keeps_the_last_good_config(void) {
   TEST_ASSERT_EQUAL_FLOAT(600000.0f, rejected.maxDispenseMs);
   TEST_ASSERT_EQUAL_FLOAT(400.0f, rejected.motorMinPulseMs);
 
-  // A below-minimum gap rejects the whole object and keeps the last-good copy.
+  // An above-maximum gap rejects the whole object and keeps the last-good copy.
   status = ConfigStatus::OK;
   badKey = nullptr;
   const DeviceConfig rejectedGap = applyJson(
       "{\"config\":{\"version\":1,\"rev\":43,\"max_grams_per_day\":0,"
-      "\"min_dispense_gap_s\":0}}",
+      "\"min_dispense_gap_s\":3601}}",
       status, badKey, lastGood);
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
   TEST_ASSERT_EQUAL_STRING("min_dispense_gap_s", badKey);
@@ -410,13 +410,19 @@ void test_motor_min_pulse_envelope_and_default(void) {
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK, (int)status);
   TEST_ASSERT_EQUAL_FLOAT(2000.0f, config.motorMinPulseMs);
 
-  // 0 would disable the floor and 4,000 ms would refuse every realistic dose;
-  // one out-of-range field rejects the whole object and keeps the default.
+  // 0 disables the floor and is accepted (#1065); 49 and 2001 are out of the
+  // positive envelope and reject the whole object, keeping the last-good copy.
   const char *badKey = nullptr;
   const DeviceConfig before = defaultDeviceConfig();
   status = ConfigStatus::OK;
-  const DeviceConfig rejected = applyJson(
+  const DeviceConfig noFloor = applyJson(
       "{\"config\":{\"version\":1,\"rev\":1,\"motor_min_pulse_ms\":0}}", status, badKey, before);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK, (int)status);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, noFloor.motorMinPulseMs);
+
+  status = ConfigStatus::OK;
+  const DeviceConfig rejected = applyJson(
+      "{\"config\":{\"version\":1,\"rev\":1,\"motor_min_pulse_ms\":49}}", status, badKey, before);
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE, (int)status);
   TEST_ASSERT_EQUAL_STRING("motor_min_pulse_ms", badKey);
   TEST_ASSERT_EQUAL_FLOAT(250.0f, rejected.motorMinPulseMs);
@@ -611,9 +617,11 @@ void test_corrupt_nvs_copy_falls_back_to_defaults(void) {
   deserializeJson(doc, "{\"min_dispense_gap_s\":0,\"max_grams_per_day\":50001}");
   DeviceConfig restored;
   const char *badKey = nullptr;
+  // #1065: gap 0 is a valid unlimited value; the daily cap above 50,000 g is
+  // the out-of-range field that rejects the blob.
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE,
                         (int)restoreConfig(doc, restored, &badKey));
-  TEST_ASSERT_EQUAL_STRING("min_dispense_gap_s", badKey);
+  TEST_ASSERT_EQUAL_STRING("max_grams_per_day", badKey);
 
   JsonDocument badDaily;
   deserializeJson(badDaily, "{\"max_grams_per_day\":0.5}");
@@ -626,13 +634,39 @@ void test_corrupt_nvs_copy_falls_back_to_defaults(void) {
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::MALFORMED,
                         (int)restoreConfig(malformed, restored, &badKey));
 
-  // #661: a stored floor below the envelope (0 would disable the guard) rejects
-  // the whole blob, so the caller keeps the compile-time default.
+  // A positive stored floor below the envelope rejects the whole blob, so the
+  // caller keeps the compile-time default. 0 is accepted as no floor (#1065).
   JsonDocument badFloor;
-  deserializeJson(badFloor, "{\"motor_min_pulse_ms\":0}");
+  deserializeJson(badFloor, "{\"motor_min_pulse_ms\":49}");
   TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OUT_OF_RANGE,
                         (int)restoreConfig(badFloor, restored, &badKey));
   TEST_ASSERT_EQUAL_STRING("motor_min_pulse_ms", badKey);
+
+  JsonDocument noFloor;
+  deserializeJson(noFloor, "{\"motor_min_pulse_ms\":0,\"min_dispense_gap_s\":0,"
+                           "\"max_dispense_ms\":0}");
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK,
+                        (int)restoreConfig(noFloor, restored, nullptr));
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, restored.motorMinPulseMs);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, restored.minDispenseGapS);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, restored.maxDispenseMs);
+}
+
+void test_zero_unlimited_on_all_dispensing_limits(void) {
+  ConfigStatus status = ConfigStatus::OK;
+  const DeviceConfig config = applyJson(
+      "{\"config\":{\"version\":1,\"rev\":9,\"min_dispense_gap_s\":0,"
+      "\"max_dispenses_per_hour\":0,\"max_grams_per_day\":0,"
+      "\"max_dispense_ms\":0,\"motor_min_pulse_ms\":0}}",
+      status);
+  TEST_ASSERT_EQUAL_INT((int)ConfigStatus::OK, (int)status);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, config.minDispenseGapS);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, config.maxDispensesPerHour);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, config.maxGramsPerDay);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, config.maxDispenseMs);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, config.motorMinPulseMs);
+  // A zero relay ceiling must not collapse the derived per-dose gram ceiling.
+  TEST_ASSERT_TRUE(effectiveMaxGramsPerDose(config) > 100000.0f);
 }
 
 void test_partial_nvs_copy_fills_gaps_with_defaults(void) {
@@ -665,6 +699,7 @@ int main(int, char **) {
   RUN_TEST(test_nan_patch_is_rejected);
   RUN_TEST(test_out_of_range_field_rejects_the_whole_object);
   RUN_TEST(test_widened_envelope_and_zero_unlimited_bounds);
+  RUN_TEST(test_zero_unlimited_on_all_dispensing_limits);
   RUN_TEST(test_invalid_object_keeps_the_last_good_config);
   RUN_TEST(test_inverted_hopper_geometry_is_rejected);
   RUN_TEST(test_inverted_ota_window_is_rejected);

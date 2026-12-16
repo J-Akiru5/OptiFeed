@@ -427,8 +427,12 @@ export async function runTargetCheck(
 			gates: firmwareGates,
 		});
 		// A calibration target still stays inside both the configured per-device
-		// relay limit and the calibration envelope.
-		const maxDispenseMs = Math.min(resolved.maxDispenseMs, CALIBRATION_MAX_DISPENSE_MS);
+		// relay limit and the calibration envelope. 0 means the device has no
+		// relay-time ceiling, so only the calibration envelope applies.
+		const maxDispenseMs =
+			resolved.maxDispenseMs === 0
+				? CALIBRATION_MAX_DISPENSE_MS
+				: Math.min(resolved.maxDispenseMs, CALIBRATION_MAX_DISPENSE_MS);
 		const durationMs = Math.round((checkGrams / device.gramsPerSecond) * 1000);
 		if (durationMs > maxDispenseMs) {
 			return {

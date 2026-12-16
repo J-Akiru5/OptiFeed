@@ -502,11 +502,15 @@ describe("saveFeedTypeCalibration", () => {
 		});
 	});
 
-	it("revalidates the schedule and admin calibration pages", async () => {
+	it("revalidates the schedule, hardware and admin calibration pages", async () => {
 		await saveFeedTypeCalibration(input);
 
 		expect(mocks.revalidatePath).toHaveBeenCalledWith(
 			"/[locale]/(dashboard)/dashboard/schedule",
+			"page",
+		);
+		expect(mocks.revalidatePath).toHaveBeenCalledWith(
+			"/[locale]/(dashboard)/dashboard/settings/hardware",
 			"page",
 		);
 		expect(mocks.revalidatePath).toHaveBeenCalledWith(
@@ -882,11 +886,15 @@ describe("saveFeedTypeCalibrationSeries", () => {
 		expect(seriesCall.data.samples.create).toHaveLength(1);
 	});
 
-	it("revalidates the schedule and admin calibration pages", async () => {
+	it("revalidates the schedule, hardware and admin calibration pages", async () => {
 		await saveFeedTypeCalibrationSeries(demoInput);
 
 		expect(mocks.revalidatePath).toHaveBeenCalledWith(
 			"/[locale]/(dashboard)/dashboard/schedule",
+			"page",
+		);
+		expect(mocks.revalidatePath).toHaveBeenCalledWith(
+			"/[locale]/(dashboard)/dashboard/settings/hardware",
 			"page",
 		);
 		expect(mocks.revalidatePath).toHaveBeenCalledWith(

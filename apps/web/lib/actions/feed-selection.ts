@@ -32,12 +32,16 @@ import { revalidatePath } from "next/cache";
 
 const DASHBOARD_PATH = "/[locale]/(dashboard)/dashboard";
 const SCHEDULE_PATH = "/[locale]/(dashboard)/dashboard/schedule";
+const HARDWARE_PATH = "/[locale]/(dashboard)/dashboard/settings/hardware";
 
 type ActionResult = { success: boolean; error?: string };
 
 function revalidateFeedingPages(): void {
 	revalidatePath(DASHBOARD_PATH, "page");
 	revalidatePath(SCHEDULE_PATH, "page");
+	// Selecting a feed type changes the active feed-type calibration shown on
+	// the hardware settings page.
+	revalidatePath(HARDWARE_PATH, "page");
 }
 
 /** The device, scoped to the caller's farm. Null means "not found or denied". */

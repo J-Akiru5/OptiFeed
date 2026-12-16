@@ -1,6 +1,5 @@
 import { LogFeedDialog } from "@/components/LogFeedDialog";
 import { ScheduleControls } from "@/components/ScheduleControls";
-import { ScheduleEditor } from "@/components/ScheduleEditor";
 import { ConfigurableFeedingPanel } from "@/components/feeding/configurable-feeding-panel";
 import { FeedSelectionCard } from "@/components/feeding/feed-selection-card";
 import { StuckRequestBanner } from "@/components/StuckRequestBanner";
@@ -250,11 +249,12 @@ export default async function SchedulePage() {
 			)}
 
 			{/* Below `xl` this is one column in the order farmers already had:
-			    time calibration, device notices, feed controls, then the editor.
-			    From `xl` the notices and controls move into a sticky rail and the
-			    editor keeps the wide column (#247). The `contents` wrappers let
-			    the same DOM serve both layouts, with `order-*` restoring the
-			    mobile order (same pattern as the dashboard control room). */}
+			    time calibration, device notices, feed controls, then the
+			    configurable feeding panel. From `xl` the notices and controls
+			    move into a sticky rail and the panel keeps the wide column
+			    (#247). The `contents` wrappers let the same DOM serve both
+			    layouts, with `order-*` restoring the mobile order (same pattern
+			    as the dashboard control room). */}
 			<div className="flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
 				<div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6">
 					<div className="order-1 scroll-mt-24 xl:order-none" id="schedule-calibration">
@@ -319,21 +319,6 @@ export default async function SchedulePage() {
 							})}
 						/>
 					</div>
-					{feedingSchedules.length === 0 && (
-						<div className="order-4 xl:order-none">
-							<ScheduleEditor
-								pondId={pond.id}
-								deviceId={energyDevice.id}
-								initialStart={currentCommand?.scheduleStart ?? fmtTime(pond.scheduleStart)}
-								initialEnd={currentCommand?.scheduleEnd ?? fmtTime(pond.scheduleEnd)}
-								initialFeedsPerDay={currentCommand?.feedsPerDay ?? pond.feedsPerDay}
-								initialFeedingRatePct={currentCommand?.feedingRatePct ?? pond.feedingRatePct}
-								pendingCommand={serializeCommand(pendingCommand)}
-								latestAppliedCommand={serializeCommand(latestAppliedCommand)}
-								canWrite={can.canManageSchedule}
-							/>
-						</div>
-					)}
 				</div>
 
 				<aside

@@ -2,6 +2,7 @@
 
 import { getCurrentPondOwnerId, requireWriteAccess } from "@/lib/auth/session";
 import { requirePermission } from "@/lib/auth/permissions";
+import { updateScheduleCommand } from "@/lib/actions/schedule";
 import {
 	checksumPayload,
 	compileDevicePayload,
@@ -41,6 +42,10 @@ function asJson<T>(value: T): Prisma.JsonObject {
 
 function timeToDate(value: string | null): Date {
 	return new Date(`1970-01-01T${value ?? "00:00"}:00.000Z`);
+}
+
+function utcDateToClock(date: Date): string {
+	return `${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
 }
 
 async function deviceForOwner(db: Db, deviceId: string, ownerId: string) {
@@ -286,6 +291,111 @@ async function rebuildDeviceSchedule(db: Db, deviceId: string): Promise<SyncResu
 				error instanceof Error ? error.message : "Could not compile the feeding configuration.",
 		};
 	}
+}
+
+/**
+ * Force a device configuration resync.
+ *
+ * Devices with configurable FeedingSchedule rows compile a fresh
+ * DeviceConfigVersion + pending ScheduleCommand from the current schedules.
+ * Devices still on the legacy two-time schedule (no FeedingSchedule rows yet)
+ * re-queue the current schedule command values through the legacy command
+ * path, so Force Resync works before the first configurable schedule exists.
+ */
+export async function forceResyncDeviceConfig(deviceId: string): Promise<SyncResult> {
+	await requireWriteAccess();
+	await requirePermission("manage_schedule");
+	const normalizedDeviceId = typeof deviceId === "string" ? deviceId.trim() : "";
+	if (!normalizedDeviceId) return { success: false, error: "Device is required." };
+	const ownerId = await getCurrentPondOwnerId();
+	const device = await deviceForOwner(prisma, normalizedDeviceId, ownerId);
+	if (!device) return { success: false, error: "Device not found or access denied." };
+	if (!device.pondId) {
+		return { success: false, error: "Assign the device to a pond before editing schedules." };
+	}
+	if (device.pond?.isFallow) {
+		return {
+			success: false,
+			error:
+				"This pond is fallow after harvest. Start the next grow-out cycle before editing schedules.",
+		};
+	}
+
+	const existingSchedule = await prisma.feedingSchedule.findFirst({
+		where: { deviceId: normalizedDeviceId },
+		select: { id: true },
+	});
+
+	if (existingSchedule) {
+		try {
+			const result = await prisma.$transaction(
+				async (tx) => {
+					const rebuilt = await rebuildDeviceSchedule(tx, normalizedDeviceId);
+					if (!rebuilt.success) {
+						throw new ScheduleCompileError(
+							rebuilt.error ?? "Could not compile the feeding configuration.",
+						);
+					}
+					return rebuilt;
+				},
+				{ timeout: 20_000 },
+			);
+			revalidateSchedulePage();
+			return result;
+		} catch (error) {
+			if (error instanceof ScheduleCompileError) return { success: false, error: error.message };
+			return {
+				success: false,
+				error:
+					error instanceof Error ? error.message : "Could not resync the feeding configuration.",
+			};
+		}
+	}
+
+	// Legacy fallback: no configurable FeedingSchedule rows yet. The newest
+	// pending/sent command wins, then the last applied command, then the pond
+	// defaults — the same precedence the schedule page uses.
+	const pondId = device.pondId;
+	const [pendingCommand, appliedCommand, pond] = await Promise.all([
+		prisma.scheduleCommand.findFirst({
+			where: { deviceId: normalizedDeviceId, status: { in: ["pending", "sent"] } },
+			orderBy: { createdAt: "desc" },
+			select: {
+				scheduleStart: true,
+				scheduleEnd: true,
+				feedsPerDay: true,
+				feedingRatePct: true,
+			},
+		}),
+		prisma.scheduleCommand.findFirst({
+			where: { deviceId: normalizedDeviceId, status: "applied" },
+			orderBy: { appliedAt: "desc" },
+			select: {
+				scheduleStart: true,
+				scheduleEnd: true,
+				feedsPerDay: true,
+				feedingRatePct: true,
+			},
+		}),
+		prisma.pond.findUnique({
+			where: { id: pondId },
+			select: {
+				scheduleStart: true,
+				scheduleEnd: true,
+				feedsPerDay: true,
+				feedingRatePct: true,
+			},
+		}),
+	]);
+	if (!pond) return { success: false, error: "Pond not found or access denied." };
+	const current = pendingCommand ?? appliedCommand;
+	return updateScheduleCommand(pondId, normalizedDeviceId, {
+		scheduleStart: utcDateToClock(current?.scheduleStart ?? pond.scheduleStart),
+		scheduleEnd: utcDateToClock(current?.scheduleEnd ?? pond.scheduleEnd),
+		feedsPerDay: current?.feedsPerDay ?? pond.feedsPerDay,
+		feedingRatePct: current?.feedingRatePct ?? pond.feedingRatePct,
+		buttonFeedGrams: device.buttonFeedGrams,
+	});
 }
 
 export async function listFeedingSchedules(deviceId: string) {

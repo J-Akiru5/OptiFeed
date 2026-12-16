@@ -4,6 +4,10 @@ import { HopperCalibrationForm } from "@/components/HopperCalibrationForm";
 import { type HopperFilterEchoReport, HopperFilterForm } from "@/components/HopperFilterForm";
 import { TemperatureCalibrationForm } from "@/components/TemperatureCalibrationForm";
 import {
+	ActiveFeedTypeCalibrationSummary,
+	loadActiveFeedTypeCalibrationSummary,
+} from "@/components/calibration/ActiveFeedTypeCalibrationSummary";
+import {
 	CalibrationHistory,
 	type CalibrationHistoryRow,
 	type TemperatureCalibrationRow,
@@ -35,6 +39,7 @@ import {
 } from "@/lib/actions/settings";
 import { getCurrentPermissions, writeCapabilities } from "@/lib/auth/permissions";
 import { canWrite } from "@/lib/auth/session";
+import { isCurrentTenantAdmin } from "@/lib/auth/tenant-admin";
 import { computeCalibrationDrift } from "@/lib/calibration/drift";
 import { loadCalibrationDriftWindow } from "@/lib/calibration/drift-data";
 import { getRecalibrationStatus } from "@/lib/calibration/recalibration";
@@ -72,6 +77,7 @@ import {
 	Activity,
 	CalendarClock,
 	Cpu,
+	Gauge,
 	Hand,
 	History,
 	RefreshCw,
@@ -112,6 +118,19 @@ async function loadActiveFeedRequest(deviceId: string): Promise<{ updatedAt: Dat
 
 function formatGrams(grams: number): string {
 	return `${String(Number(grams.toFixed(1)))} g`;
+}
+
+/**
+ * The admin calibration console is tenant-admin only. The link is hidden unless
+ * the existing fail-closed helper confirms access; any read failure hides it
+ * rather than taking the hardware page down.
+ */
+async function canOpenAdminCalibration(): Promise<boolean> {
+	try {
+		return await isCurrentTenantAdmin();
+	} catch {
+		return false;
+	}
 }
 
 // The firmware names its setup SoftAP `<AP_PREFIX>XXXX` using the last four hex
@@ -190,6 +209,9 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 	let pondName: string | null = null;
 	let heroPond: FeederHeroPond | null = null;
 	let switcherOptions: DeviceSwitcherOption[] = [];
+	// The selected device's pond, kept for the active feed-type calibration
+	// readout (farm scoping and owner scoping both come from this guarded row).
+	let pondContext: { id: string; farmId: string; ownerId: string } | null = null;
 	try {
 		// #403: every feeder on the caller's ACTIVE ponds can be configured here,
 		// chosen with `?device=`. The list is owner-scoped, so a foreign or stale
@@ -239,6 +261,9 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 		if (pond) {
 			pondIsFallow = Boolean(pond.isFallow);
 			pondName = pond.name;
+			if (pond.farmId && pond.ownerId) {
+				pondContext = { id: pond.id, farmId: pond.farmId, ownerId: pond.ownerId };
+			}
 			heroPond = {
 				id: pond.id,
 				isFallow: Boolean(pond.isFallow),
@@ -508,6 +533,21 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 	const dueLabel = recalibration.dueAt
 		? formatFarmDateTime(recalibration.dueAt, tDates).fullDate
 		: null;
+
+	// Active feed-type calibration for the selected feeder: the approved rate of
+	// the newest accepted CalibrationRun for the active feed type, not the legacy
+	// EnergyDevice.gramsPerSecond scalar that the device-rate form edits. It runs
+	// after the page's other reads so their query order stays unchanged.
+	const feedTypeCalibration =
+		energyDevice && pondContext
+			? await loadActiveFeedTypeCalibrationSummary({
+					deviceId: energyDevice.id,
+					pondId: pondContext.id,
+					farmId: pondContext.farmId,
+					ownerId: pondContext.ownerId,
+				})
+			: null;
+	const showAdminCalibrationLink = feedTypeCalibration ? await canOpenAdminCalibration() : false;
 
 	const isDeviceOffline = connection.isOffline;
 	const hopperOffline = hopper?.isOffline ?? isDeviceOffline;
@@ -810,6 +850,22 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 					calibration: (
 						<>
 							{!energyDevice && noDeviceState}
+							{/* Active feed-type calibration */}
+							{energyDevice && feedTypeCalibration && (
+								<DashboardSection
+									id="feed-type-calibration"
+									title={t("feedTypeCalibration.title")}
+									description={t("feedTypeCalibration.desc")}
+									icon={Gauge}
+								>
+									{
+										await ActiveFeedTypeCalibrationSummary({
+											data: feedTypeCalibration,
+											showAdminLink: showAdminCalibrationLink,
+										})
+									}
+								</DashboardSection>
+							)}
 							{/* Hopper Calibration */}
 							{energyDevice && (
 								<DashboardSection
@@ -868,14 +924,20 @@ export default async function HardwareSettingsPage({ searchParams }: HardwareSet
 								</DashboardSection>
 							)}
 
-							{/* Duration Calibration */}
+							{/* Device motor rate (manual & legacy feeding) */}
 							{energyDevice && (
 								<DashboardSection
 									id="calibration"
-									title={t("calibration.title")}
-									description={t("calibration.desc")}
+									title={t("deviceRate.title")}
+									description={t("deviceRate.desc")}
 									icon={Timer}
 								>
+									<p
+										role="note"
+										className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-200"
+									>
+										{t("deviceRate.note")}
+									</p>
 									<DurationCalibrationForm
 										deviceId={energyDevice.id}
 										currentGramsPerSecond={energyDevice.gramsPerSecond}

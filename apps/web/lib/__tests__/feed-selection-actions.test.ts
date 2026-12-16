@@ -179,7 +179,15 @@ describe("setFeedSelectionMode", () => {
 				metadata: { mode: "automatic", feedProfileId: "profile-7" },
 			}),
 		});
-		expect(mocks.revalidatePath).toHaveBeenCalled();
+		expect(mocks.revalidatePath).toHaveBeenCalledWith(
+			"/[locale]/(dashboard)/dashboard/settings/hardware",
+			"page",
+		);
+		expect(mocks.revalidatePath).toHaveBeenCalledWith("/[locale]/(dashboard)/dashboard", "page");
+		expect(mocks.revalidatePath).toHaveBeenCalledWith(
+			"/[locale]/(dashboard)/dashboard/schedule",
+			"page",
+		);
 		expect(mocks.requirePermission).toHaveBeenCalledWith("manage_schedule");
 	});
 

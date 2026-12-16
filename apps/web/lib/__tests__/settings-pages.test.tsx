@@ -81,6 +81,7 @@ vi.mock("@/lib/pond-selection", () => ({
 		id: "pond-1",
 		name: "Pond 1",
 		ownerId: "farm-1",
+		farmId: "farm-row-1",
 		isFallow: false,
 		devices: [{ id: "dev-1" }],
 		feedingRatePct: 3,
@@ -97,6 +98,7 @@ vi.mock("@/lib/pond-selection", () => ({
 			id: "pond-1",
 			name: "Pond 1",
 			ownerId: "farm-1",
+			farmId: "farm-row-1",
 			isFallow: false,
 			devices: [{ id: "dev-1" }],
 			feedingRatePct: 3,
@@ -171,17 +173,23 @@ vi.mock("@/lib/prisma", () => ({
 			count: vi.fn(async () => 0),
 			groupBy: vi.fn(async () => []),
 			findMany: vi.fn(async () => []),
+			findFirst: vi.fn(async () => null),
 		},
+		calibrationTestSeries: { findFirst: vi.fn(async () => null) },
+		feedProfile: { findMany: vi.fn(async () => []) },
+		feedingSchedule: { findFirst: vi.fn(async () => null) },
 		feedEvent: {
 			findFirst: vi.fn(async () => null),
 			findMany: vi.fn(async () => []),
 			aggregate: vi.fn(async () => ({ _sum: { grams: 0 } })),
 		},
 		deviceStateEvent: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-		biomassLog: { findFirst: vi.fn(async () => null) },
+		biomassLog: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
 		fcrReport: { findFirst: vi.fn(async () => null) },
 		feedLevelLog: { findMany: vi.fn(async () => []) },
 		user: { findMany: vi.fn(async () => []) },
+		membership: { findMany: vi.fn(async () => []) },
+		organization: { findMany: vi.fn(async () => []) },
 	},
 }));
 
@@ -303,6 +311,44 @@ describe("hardware settings page", () => {
 		expect(html).toContain("Temperature Offset (°C)");
 		expect(html).toContain("Current level");
 		expect(html).toContain("62%");
+	});
+
+	it("shows the active feed-type calibration and labels the legacy device-rate form separately", async () => {
+		vi.mocked(prisma.feedProfile.findMany).mockResolvedValueOnce([
+			{
+				id: "profile-grower",
+				name: "Grower",
+				classification: "grower",
+				minAvgWeightG: 100,
+				maxAvgWeightG: 500,
+			},
+		] as never);
+		vi.mocked(prisma.calibrationRun.findFirst).mockResolvedValueOnce({
+			id: "run-1",
+			deviceId: "dev-1",
+			feedProfileId: "profile-grower",
+			durationMs: 3_000,
+			measuredGrams: 45,
+			gramsPerSecondAfter: 15,
+			accepted: true,
+			createdById: null,
+			createdAt: new Date("2026-12-10T08:00:00.000Z"),
+		} as never);
+
+		const html = renderToStaticMarkup(
+			await HardwareSettingsPage({ searchParams: Promise.resolve({}) }),
+		);
+
+		expect(html).toContain("Active feed type calibration");
+		expect(html).toContain("Grower");
+		expect(html).toContain("15 g/s");
+		expect(html).toContain("45 g over 3 s");
+		expect(html).toContain('href="/dashboard/schedule"');
+		// The legacy device scalar form stays functional but is clearly demoted.
+		expect(html).toContain("Device motor rate (manual &amp; legacy feeding)");
+		expect(html).toContain("Feed-type calibration is shown above.");
+		expect(html).toContain('data-help="calibration-form"');
+		expect(html).toContain("12.5 g/s");
 	});
 
 	it("still shows the setup AP name derived from the device MAC", async () => {
